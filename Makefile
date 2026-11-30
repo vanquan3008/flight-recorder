@@ -2,7 +2,7 @@ SQLC_IMAGE := sqlc/sqlc:1.31.1
 GOIMPORTS_VERSION := v0.48.0
 GOIMPORTS := go -C backend run golang.org/x/tools/cmd/goimports@$(GOIMPORTS_VERSION) -local github.com/vanquan3008/tracepilot
 
-.PHONY: build test test-race bench-pipeline bench-postgres vet staticcheck vulncheck fmt fmt-check size-check sqlc-generate sqlc-vet sqlc-check web-install web-check web-test web-build web-dev web-ci ci run dev start migrate migrate-postgres migrate-clickhouse migrate-all migrate-status migrate-version clean test-docker load-docker
+.PHONY: build test test-race bench-pipeline bench-postgres vet staticcheck vulncheck fmt fmt-check size-check sqlc-generate sqlc-vet sqlc-check web-install web-check web-test web-build web-dev web-ci ci run dev start migrate migrate-postgres migrate-clickhouse migrate-all migrate-status migrate-version clean
 
 FRONTEND_NPM := npm --prefix frontend
 
@@ -107,11 +107,3 @@ migrate-version:
 clean:
 	go -C backend clean
 	rm -rf bin
-
-# Full check in containers (Docker Compose or podman compose): backend, frontend, stack and Playwright.
-test-docker:
-	./scripts/test-docker.sh
-
-# Stack plus the capacity load test (500 spans/s + 500 logs/s for 60 s).
-load-docker:
-	STAGES=stack,load ./scripts/test-docker.sh
