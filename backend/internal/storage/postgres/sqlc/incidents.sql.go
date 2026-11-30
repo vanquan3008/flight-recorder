@@ -57,40 +57,60 @@ func (q *Queries) AddIncidentOccurrences(ctx context.Context, arg AddIncidentOcc
 	return err
 }
 
-const findIncidentInWindow = `-- name: FindIncidentInWindow :one
-SELECT id, last_seen_at FROM incidents
-WHERE project_id = $1
-  AND environment_id = $2
-  AND fingerprint = $3
-  AND last_seen_at BETWEEN $4::timestamptz AND $5::timestamptz
-ORDER BY last_seen_at DESC, id DESC
-LIMIT 1
+const findIncidentsInWindows = `-- name: FindIncidentsInWindows :many
+SELECT probe.position::integer AS position, found.id, found.last_seen_at
+FROM generate_subscripts($1::text[], 1) AS probe(position)
+CROSS JOIN LATERAL (
+    SELECT id, last_seen_at FROM incidents
+    WHERE project_id = $2
+      AND environment_id = $3
+      AND fingerprint = ($1::text[])[probe.position]
+      AND last_seen_at BETWEEN ($4::timestamptz[])[probe.position]
+                           AND ($5::timestamptz[])[probe.position]
+    ORDER BY last_seen_at DESC, id DESC
+    LIMIT 1
+) AS found
 `
 
-type FindIncidentInWindowParams struct {
+type FindIncidentsInWindowsParams struct {
+	Fingerprints  []string
 	ProjectID     string
 	EnvironmentID string
-	Fingerprint   string
-	WindowStart   time.Time
-	WindowEnd     time.Time
+	WindowStarts  []time.Time
+	WindowEnds    []time.Time
 }
 
-type FindIncidentInWindowRow struct {
+type FindIncidentsInWindowsRow struct {
+	Position   int32
 	ID         string
 	LastSeenAt time.Time
 }
 
-func (q *Queries) FindIncidentInWindow(ctx context.Context, arg FindIncidentInWindowParams) (FindIncidentInWindowRow, error) {
-	row := q.db.QueryRow(ctx, findIncidentInWindow,
+// For each probe, the incident of that fingerprint last seen within its window, if any.
+func (q *Queries) FindIncidentsInWindows(ctx context.Context, arg FindIncidentsInWindowsParams) ([]FindIncidentsInWindowsRow, error) {
+	rows, err := q.db.Query(ctx, findIncidentsInWindows,
+		arg.Fingerprints,
 		arg.ProjectID,
 		arg.EnvironmentID,
-		arg.Fingerprint,
-		arg.WindowStart,
-		arg.WindowEnd,
+		arg.WindowStarts,
+		arg.WindowEnds,
 	)
-	var i FindIncidentInWindowRow
-	err := row.Scan(&i.ID, &i.LastSeenAt)
-	return i, err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FindIncidentsInWindowsRow{}
+	for rows.Next() {
+		var i FindIncidentsInWindowsRow
+		if err := rows.Scan(&i.Position, &i.ID, &i.LastSeenAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getIncident = `-- name: GetIncident :one
@@ -399,6 +419,8 @@ JOIN incidents AS scoped_incident
 JOIN events AS event
   ON event.project_id = occurrence.project_id
  AND event.id = occurrence.event_id
+ -- An occurrence keeps its event's timestamp, which selects one daily partition.
+ AND event.occurred_at = occurrence.occurred_at
  AND event.environment_id = $1
 WHERE occurrence.project_id = $2
   AND occurrence.incident_id = $3
@@ -660,13 +682,16 @@ func (q *Queries) ListRecordedOccurrenceEventIDs(ctx context.Context, arg ListRe
 	return items, nil
 }
 
-const lockIncidentFingerprint = `-- name: LockIncidentFingerprint :exec
-SELECT pg_advisory_xact_lock(hashtext($1::text))
+const lockIncidentFingerprints = `-- name: LockIncidentFingerprints :exec
+SELECT pg_advisory_xact_lock(hashtext(lock_key))
+FROM unnest($1::text[]) WITH ORDINALITY AS fingerprint(lock_key, position)
+ORDER BY position
 `
 
-// Serializes writers of one fingerprint until the transaction ends.
-func (q *Queries) LockIncidentFingerprint(ctx context.Context, lockKey string) error {
-	_, err := q.db.Exec(ctx, lockIncidentFingerprint, lockKey)
+// Serializes writers of the given fingerprints until the transaction ends. Locks are taken in the
+// order given, which callers sort, so two batches cannot deadlock on each other.
+func (q *Queries) LockIncidentFingerprints(ctx context.Context, lockKeys []string) error {
+	_, err := q.db.Exec(ctx, lockIncidentFingerprints, lockKeys)
 	return err
 }
 
@@ -689,36 +714,52 @@ func (q *Queries) LockIncidentStatus(ctx context.Context, arg LockIncidentStatus
 	return status, err
 }
 
-const reopenResolvedIncident = `-- name: ReopenResolvedIncident :execrows
+const reopenResolvedIncidents = `-- name: ReopenResolvedIncidents :many
 UPDATE incidents SET status = 'OPEN', updated_at = $1
-WHERE incidents.project_id = $2 AND incidents.id = $3 AND incidents.status = 'RESOLVED'
-  AND $4::timestamptz > COALESCE((
+FROM generate_subscripts($3::uuid[], 1) AS candidate(position)
+WHERE incidents.project_id = $2
+  AND incidents.id = ($3::uuid[])[candidate.position]
+  AND incidents.status = 'RESOLVED'
+  AND ($4::timestamptz[])[candidate.position] > COALESCE((
       SELECT max(changed_at) FROM incident_status_changes AS change
       WHERE change.project_id = incidents.project_id AND change.incident_id = incidents.id AND change.status = 'RESOLVED'
   ), '-infinity'::timestamptz)
+RETURNING incidents.id
 `
 
-type ReopenResolvedIncidentParams struct {
-	ReopenedAt    time.Time
-	ProjectID     string
-	ID            string
-	LatestEventAt time.Time
+type ReopenResolvedIncidentsParams struct {
+	ReopenedAt     time.Time
+	ProjectID      string
+	IncidentIds    []string
+	LatestEventAts []time.Time
 }
 
-// Reopens a RESOLVED incident only when the failure happened after it was
-// resolved, so late events from before the fix never undo it. IGNORED stays
-// ignored. Reports how many rows changed so callers record history once.
-func (q *Queries) ReopenResolvedIncident(ctx context.Context, arg ReopenResolvedIncidentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, reopenResolvedIncident,
+// Reopens each RESOLVED incident whose failure happened after it was resolved, so late events from
+// before the fix never undo it. IGNORED stays ignored. Returns the incidents it reopened, so callers
+// record history once.
+func (q *Queries) ReopenResolvedIncidents(ctx context.Context, arg ReopenResolvedIncidentsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, reopenResolvedIncidents,
 		arg.ReopenedAt,
 		arg.ProjectID,
-		arg.ID,
-		arg.LatestEventAt,
+		arg.IncidentIds,
+		arg.LatestEventAts,
 	)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setIncidentStatus = `-- name: SetIncidentStatus :exec

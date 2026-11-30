@@ -36,6 +36,8 @@ JOIN incidents AS scoped_incident
 JOIN events AS event
   ON event.project_id = occurrence.project_id
  AND event.id = occurrence.event_id
+ -- An occurrence keeps its event's timestamp, which selects one daily partition.
+ AND event.occurred_at = occurrence.occurred_at
  AND event.environment_id = @environment_id
 WHERE occurrence.project_id = @project_id
   AND occurrence.incident_id = @incident_id
@@ -96,33 +98,46 @@ WHERE project_id = @project_id AND environment_id = @environment_id AND id = @id
 INSERT INTO incident_status_changes (id, project_id, incident_id, previous_status, status, actor_user_id, changed_at)
 VALUES (@id, @project_id, @incident_id, @previous_status, @status, sqlc.narg(actor_user_id), @changed_at);
 
--- Reopens a RESOLVED incident only when the failure happened after it was
--- resolved, so late events from before the fix never undo it. IGNORED stays
--- ignored. Reports how many rows changed so callers record history once.
--- name: ReopenResolvedIncident :execrows
+-- Reopens each RESOLVED incident whose failure happened after it was resolved, so late events from
+-- before the fix never undo it. IGNORED stays ignored. Returns the incidents it reopened, so callers
+-- record history once.
+-- name: ReopenResolvedIncidents :many
 UPDATE incidents SET status = 'OPEN', updated_at = @reopened_at
-WHERE incidents.project_id = @project_id AND incidents.id = @id AND incidents.status = 'RESOLVED'
-  AND @latest_event_at::timestamptz > COALESCE((
+FROM generate_subscripts(@incident_ids::uuid[], 1) AS candidate(position)
+WHERE incidents.project_id = @project_id
+  AND incidents.id = (@incident_ids::uuid[])[candidate.position]
+  AND incidents.status = 'RESOLVED'
+  AND (@latest_event_ats::timestamptz[])[candidate.position] > COALESCE((
       SELECT max(changed_at) FROM incident_status_changes AS change
       WHERE change.project_id = incidents.project_id AND change.incident_id = incidents.id AND change.status = 'RESOLVED'
-  ), '-infinity'::timestamptz);
+  ), '-infinity'::timestamptz)
+RETURNING incidents.id;
 
--- Serializes writers of one fingerprint until the transaction ends.
--- name: LockIncidentFingerprint :exec
-SELECT pg_advisory_xact_lock(hashtext(@lock_key::text));
+-- Serializes writers of the given fingerprints until the transaction ends. Locks are taken in the
+-- order given, which callers sort, so two batches cannot deadlock on each other.
+-- name: LockIncidentFingerprints :exec
+SELECT pg_advisory_xact_lock(hashtext(lock_key))
+FROM unnest(@lock_keys::text[]) WITH ORDINALITY AS fingerprint(lock_key, position)
+ORDER BY position;
 
 -- name: ListRecordedOccurrenceEventIDs :many
 SELECT event_id FROM incident_occurrences
 WHERE project_id = @project_id AND event_id = ANY(@event_ids::uuid[]);
 
--- name: FindIncidentInWindow :one
-SELECT id, last_seen_at FROM incidents
-WHERE project_id = @project_id
-  AND environment_id = @environment_id
-  AND fingerprint = @fingerprint
-  AND last_seen_at BETWEEN @window_start::timestamptz AND @window_end::timestamptz
-ORDER BY last_seen_at DESC, id DESC
-LIMIT 1;
+-- For each probe, the incident of that fingerprint last seen within its window, if any.
+-- name: FindIncidentsInWindows :many
+SELECT probe.position::integer AS position, found.id, found.last_seen_at
+FROM generate_subscripts(@fingerprints::text[], 1) AS probe(position)
+CROSS JOIN LATERAL (
+    SELECT id, last_seen_at FROM incidents
+    WHERE project_id = @project_id
+      AND environment_id = @environment_id
+      AND fingerprint = (@fingerprints::text[])[probe.position]
+      AND last_seen_at BETWEEN (@window_starts::timestamptz[])[probe.position]
+                           AND (@window_ends::timestamptz[])[probe.position]
+    ORDER BY last_seen_at DESC, id DESC
+    LIMIT 1
+) AS found;
 
 -- name: InsertIncident :exec
 INSERT INTO incidents (

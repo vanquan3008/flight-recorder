@@ -80,7 +80,7 @@ func RunWith(ctx context.Context, databaseURL, operation string, steps int, opti
 			}
 			return fmt.Sprintf("version: %d, dirty: %t", state.Version, state.Dirty), nil
 		}
-		return state.String(), nil
+		return fmt.Sprintf("version: %d, target: %d, dirty: %t, pending: %v", state.Version, state.Target, state.Dirty, state.Pending), nil
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err

@@ -42,8 +42,9 @@ func (store *PartitionStore) DropExpiredTelemetryPartitions(ctx context.Context,
 	return events, nil
 }
 
-// clickHousePartitionLockKey serializes ClickHouse partition drops across replicas.
-const clickHousePartitionLockKey = 7_203_411_002
+// clickHousePartitionLockKey serializes ClickHouse partition drops across replicas. Each advisory
+// lock key in the application is distinct; 7_203_411_002 belongs to scope provisioning.
+const clickHousePartitionLockKey = 7_203_411_004
 
 // WithLongestRetention runs work with the cutoff every project's policy has
 // passed, holding the policy catalog lock until work returns. It skips work when
@@ -52,6 +53,9 @@ func (store *PartitionStore) WithLongestRetention(ctx context.Context, now time.
 	return pgx.BeginFunc(ctx, store.pool, func(tx pgx.Tx) error {
 		queries := store.queries.WithTx(tx)
 		if err := queries.AcquireTransactionLock(ctx, clickHousePartitionLockKey); err != nil {
+			return err
+		}
+		if err := queries.AllowIdleTransaction(ctx); err != nil {
 			return err
 		}
 		if err := queries.LockProjectRetentionCatalog(ctx); err != nil {
@@ -104,6 +108,9 @@ func (store *PartitionStore) WithProjectRetention(ctx context.Context, projectID
 func (store *PartitionStore) withProjectRetention(ctx context.Context, projectID string, now time.Time, fallback time.Duration, work func(*sqlcstore.Queries, time.Time) error) error {
 	return pgx.BeginFunc(ctx, store.pool, func(tx pgx.Tx) error {
 		queries := store.queries.WithTx(tx)
+		if err := queries.AllowIdleTransaction(ctx); err != nil {
+			return err
+		}
 		days, err := queries.LockProjectRetention(ctx, projectID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

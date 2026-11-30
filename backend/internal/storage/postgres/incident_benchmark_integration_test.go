@@ -13,10 +13,19 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
-// BenchmarkStoreErrorEventsIntegration measures an error storm: every span in
-// the batch fails, spread over a few distinct failures, so each batch opens or
-// extends incidents inside the ingest transaction.
+// BenchmarkStoreErrorEventsIntegration measures the incident writes of one ingest batch. "storm":
+// every span fails, spread over a few distinct failures. "mixed": the failing spans of an ordinary
+// batch, a few each of many distinct failures.
 func BenchmarkStoreErrorEventsIntegration(b *testing.B) {
+	for _, shape := range []struct {
+		name                        string
+		batchSize, distinctFailures int
+	}{{"storm", 256, 8}, {"mixed", 24, 12}} {
+		b.Run(shape.name, func(b *testing.B) { benchmarkStoreErrorEvents(b, shape.batchSize, shape.distinctFailures) })
+	}
+}
+
+func benchmarkStoreErrorEvents(b *testing.B, batchSize, distinctFailures int) {
 	if os.Getenv("TRACEPILOT_INTEGRATION_TEST") != "1" {
 		b.Skip("set TRACEPILOT_INTEGRATION_TEST=1 against a migrated disposable PostgreSQL database")
 	}
@@ -40,8 +49,7 @@ func BenchmarkStoreErrorEventsIntegration(b *testing.B) {
 	}
 	b.Cleanup(func() { cleanupIntegrationScope(b, database, ingestion.ProjectID) })
 
-	const batchSize, distinctFailures = 256, 8
-	startedAt := time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
+	startedAt := time.Now().UTC().Add(-time.Hour)
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {
 		events := make([]telemetry.Event, batchSize)

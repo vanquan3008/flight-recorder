@@ -21,6 +21,17 @@ func (q *Queries) AcquireTransactionLock(ctx context.Context, lockKey int64) err
 	return err
 }
 
+const allowIdleTransaction = `-- name: AllowIdleTransaction :exec
+SELECT set_config('idle_in_transaction_session_timeout', '0', true)
+`
+
+// Retention holds this transaction open while ClickHouse deletes; the caller's deadline bounds it,
+// so the session's idle-in-transaction limit must not end it first.
+func (q *Queries) AllowIdleTransaction(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, allowIdleTransaction)
+	return err
+}
+
 const countEventsBefore = `-- name: CountEventsBefore :one
 SELECT count(*) FROM events WHERE occurred_at < $1::timestamptz
 `
@@ -228,4 +239,15 @@ LOCK TABLE projects IN SHARE MODE
 func (q *Queries) LockProjectRetentionCatalog(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockProjectRetentionCatalog)
 	return err
+}
+
+const tryTransactionLock = `-- name: TryTransactionLock :one
+SELECT pg_try_advisory_xact_lock($1::bigint)::boolean
+`
+
+func (q *Queries) TryTransactionLock(ctx context.Context, lockKey int64) (bool, error) {
+	row := q.db.QueryRow(ctx, tryTransactionLock, lockKey)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }

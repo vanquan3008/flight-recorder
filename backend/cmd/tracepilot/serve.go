@@ -135,6 +135,7 @@ func runServer(arguments []string) int {
 
 	streamHub := live.NewHub()
 	ingestionPipeline.SetOnPersist(streamHub.BroadcastEvents)
+	detect := buildObservabilityDetectionFunc(scopes, telemetryStore, database, selfMetrics, time.Now)
 
 	serverDependencies := httpapi.Dependencies{
 		Logger:  logger,
@@ -167,7 +168,9 @@ func runServer(arguments []string) int {
 		{"management-server", true, managementServer.Run},
 		{"otlp-server", true, otlpServer.Run},
 		{"intelligence", false, func(ctx context.Context) error {
-			return intelligence.Run(ctx, logger, buildObservabilityDetectionFunc(scopes, telemetryStore, database, selfMetrics, time.Now), intelligence.DefaultInterval)
+			return intelligence.Run(ctx, logger, func(ctx context.Context) (int, error) {
+				return database.WithDetectionLease(ctx, detect)
+			}, intelligence.DefaultInterval)
 		}},
 		{"partition-maintenance", false, func(ctx context.Context) error {
 			return partition.Run(ctx, logger, database, cfg.Database.PartitionWindowDays, cfg.Database.PartitionCheckInterval)

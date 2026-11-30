@@ -33,7 +33,9 @@ WHERE project_id = @project_id AND id = @id AND webhook_id = @webhook_id;
 -- name: ClaimDueDeliveries :many
 WITH claim AS (
     SELECT d.id FROM webhook_deliveries d
-    WHERE (
+    -- The status list matches webhook_deliveries_due_idx, so finished deliveries are not read.
+    WHERE d.status IN ('pending', 'sending')
+      AND (
             (d.status = 'pending' AND d.next_attempt_at <= now())
          OR (d.status = 'sending' AND d.updated_at < now() - interval '6 minutes')
           )

@@ -3,6 +3,14 @@
 -- name: AcquireTransactionLock :exec
 SELECT pg_advisory_xact_lock(@lock_key::bigint);
 
+-- name: TryTransactionLock :one
+SELECT pg_try_advisory_xact_lock(@lock_key::bigint)::boolean;
+
+-- Retention holds this transaction open while ClickHouse deletes; the caller's deadline bounds it,
+-- so the session's idle-in-transaction limit must not end it first.
+-- name: AllowIdleTransaction :exec
+SELECT set_config('idle_in_transaction_session_timeout', '0', true);
+
 -- name: ListChildPartitions :many
 SELECT child.relname::text AS name
 FROM pg_catalog.pg_inherits
