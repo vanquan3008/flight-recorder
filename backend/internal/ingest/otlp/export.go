@@ -68,7 +68,7 @@ func handleGRPC[Response proto.Message](ctx context.Context, receiver *Receiver,
 	if authError != nil {
 		return response, authError
 	}
-	release, admitError := receiver.admitGRPC()
+	release, admitError := receiver.admitGRPC(ctx)
 	if admitError != nil {
 		return response, admitError
 	}

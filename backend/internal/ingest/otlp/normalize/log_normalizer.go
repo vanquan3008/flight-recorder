@@ -15,6 +15,8 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
+var errLogBodyLimit = errors.New("log body exceeds byte limit")
+
 // logRecord falls back to the observed time; a body over the value limit
 // rejects the record.
 func (normalizer *Normalizer) logRecord(resource *resourcepb.Resource, resourceSchemaURL string, scope *commonpb.InstrumentationScope, scopeSchemaURL string, record *logspb.LogRecord) (telemetry.Event, error) {
@@ -28,12 +30,20 @@ func (normalizer *Normalizer) logRecord(resource *resourcepb.Resource, resourceS
 	if addError := attributes.addAll(record.GetAttributes()); addError != nil {
 		return telemetry.Event{}, addError
 	}
-	body, bodyError := attributes.value(record.GetBody(), 0)
+	bodyNormalizer := *normalizer
+	bodyNormalizer.configuration.MaxAttributeValueBytes = normalizer.configuration.MaxLogBodyBytes
+	if len(record.GetBody().GetStringValue()) > normalizer.configuration.MaxLogBodyBytes {
+		return telemetry.Event{}, errLogBodyLimit
+	}
+	body, bodyError := newAttributeBuilder(&bodyNormalizer).value(record.GetBody(), 0)
 	if bodyError != nil {
 		return telemetry.Event{}, bodyError
 	}
 	bodyJSON, marshalError := json.Marshal(body)
-	if marshalError != nil || len(bodyJSON) > normalizer.configuration.MaxAttributeValueBytes {
+	if len(bodyJSON) > normalizer.configuration.MaxLogBodyBytes {
+		return telemetry.Event{}, errLogBodyLimit
+	}
+	if marshalError != nil {
 		return telemetry.Event{}, errors.New("log body is invalid")
 	}
 	if textError := normalizer.validateText(resourceSchemaURL, scope.GetName(), scope.GetVersion(), scopeSchemaURL, record.GetSeverityText(), record.GetEventName()); textError != nil {
@@ -44,9 +54,6 @@ func (normalizer *Normalizer) logRecord(resource *resourcepb.Resource, resourceS
 		return telemetry.Event{}, originError
 	}
 	bodyText := fmt.Sprint(body)
-	if addError := attributes.addSynthetic("log.body", body); addError != nil {
-		return telemetry.Event{}, addError
-	}
 	timestampNanos := record.GetTimeUnixNano()
 	if timestampNanos == 0 {
 		timestampNanos = record.GetObservedTimeUnixNano()

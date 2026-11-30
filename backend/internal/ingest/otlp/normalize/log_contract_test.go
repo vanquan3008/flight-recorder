@@ -2,6 +2,7 @@ package normalize
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,41 @@ import (
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 )
+
+func TestLogBodyHasItsOwnLimitAndAttributesStayBounded(t *testing.T) {
+	configuration := normalizetest.Config()
+	configuration.MaxLogBodyBytes = 64 << 10
+	normalizer := New(configuration)
+	resource := &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "api")}}
+	record := &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano()), Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: strings.Repeat("x", 8<<10)}}}
+	if event, err := normalizer.logRecord(resource, "", nil, "", record); err != nil || len(event.LogBody.(string)) != 8<<10 {
+		t.Fatalf("large body rejected: %v", err)
+	}
+	record.Attributes = []*commonpb.KeyValue{normalizetest.StringKeyValue("large", strings.Repeat("x", 8<<10))}
+	if _, err := normalizer.logRecord(resource, "", nil, "", record); err == nil {
+		t.Fatal("attribute limit was raised with body limit")
+	}
+	record.Attributes = nil
+	record.Body = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: strings.Repeat("x", 65<<10)}}
+	if _, err := normalizer.logRecord(resource, "", nil, "", record); err == nil {
+		t.Fatal("oversized body accepted")
+	}
+}
+
+func TestLogRejectionReasonsDistinguishLimitsFromInvalidContent(t *testing.T) {
+	configuration := normalizetest.Config()
+	configuration.MaxLogBodyBytes = 32
+	configuration.MaxRecordsPerRequest = 2
+	reasons := []string{}
+	records := []*logspb.LogRecord{
+		{TimeUnixNano: uint64(time.Now().UnixNano()), Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: strings.Repeat("x", 33)}}},
+		{}, {},
+	}
+	_, rejected := New(configuration).Logs([]*logspb.ResourceLogs{{ScopeLogs: []*logspb.ScopeLogs{{LogRecords: records}}}}, func(reason string) { reasons = append(reasons, reason) })
+	if rejected != 3 || !reflect.DeepEqual(reasons, []string{"body_limit", "validation", "record_limit"}) {
+		t.Fatalf("rejected=%d, reasons=%v", rejected, reasons)
+	}
+}
 
 func TestLogIDsIncludeEnvironment(t *testing.T) {
 	configuration := normalizetest.Config()

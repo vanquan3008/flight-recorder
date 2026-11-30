@@ -9,6 +9,8 @@ import (
 
 	"golang.org/x/sync/semaphore"
 
+	"github.com/vanquan3008/tracepilot/internal/admission"
+
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 )
@@ -22,6 +24,7 @@ type MetricsStoreFunc func(context.Context, []telemetry.MetricDataPoint) error
 type MetricsPipeline struct {
 	queue         chan metricBatch
 	byteBudget    *semaphore.Weighted
+	projectBytes  *admission.Projects
 	maxBytes      int64
 	store         MetricsStoreFunc
 	batchSize     int
@@ -48,9 +51,10 @@ type MetricsPipelineConfig struct {
 }
 
 type metricBatch struct {
-	points []telemetry.MetricDataPoint
-	bytes  int64
-	ack    chan error
+	points         []telemetry.MetricDataPoint
+	bytes          int64
+	ack            chan error
+	releaseProject func()
 }
 
 func NewMetricsPipeline(cfg MetricsPipelineConfig, store MetricsStoreFunc) *MetricsPipeline {
@@ -67,14 +71,15 @@ func NewMetricsPipeline(cfg MetricsPipelineConfig, store MetricsStoreFunc) *Metr
 		cfg.QueueMaxBytes = 64 << 20
 	}
 	return &MetricsPipeline{
-		queue:      make(chan metricBatch, cfg.QueueSize),
-		byteBudget: semaphore.NewWeighted(cfg.QueueMaxBytes),
-		maxBytes:   cfg.QueueMaxBytes,
-		store:      store,
-		batchSize:  cfg.BatchSize,
-		workers:    cfg.Workers,
-		metrics:    cfg.Metrics,
-		maxQueued:  int64(cfg.QueueSize) * int64(cfg.BatchSize),
+		queue:        make(chan metricBatch, cfg.QueueSize),
+		byteBudget:   semaphore.NewWeighted(cfg.QueueMaxBytes),
+		projectBytes: admission.NewProjects(cfg.QueueMaxBytes),
+		maxBytes:     cfg.QueueMaxBytes,
+		store:        store,
+		batchSize:    cfg.BatchSize,
+		workers:      cfg.Workers,
+		metrics:      cfg.Metrics,
+		maxQueued:    int64(cfg.QueueSize) * int64(cfg.BatchSize),
 	}
 }
 
@@ -139,19 +144,26 @@ func (p *MetricsPipeline) admit(points []telemetry.MetricDataPoint) (metricBatch
 	for _, point := range points {
 		bytes += estimateMetricBytes(point)
 	}
-	if bytes > p.maxBytes {
+	if bytes > p.projectBytes.Limit(points[0].ProjectID) {
 		p.queued.Add(-count)
 		return metricBatch{}, errOversizedBatch
 	}
+	releaseProject, allowed := p.projectBytes.TryAcquire(points[0].ProjectID, bytes)
+	if !allowed {
+		p.queued.Add(-count)
+		return metricBatch{}, p.reject(len(points), "project_bytes", ErrUnavailable)
+	}
 	if !p.byteBudget.TryAcquire(bytes) {
+		releaseProject()
 		p.queued.Add(-count)
 		return metricBatch{}, p.reject(len(points), "queue_bytes", errors.New("metrics pipeline byte budget is full"))
 	}
-	batch := metricBatch{points: points, bytes: bytes, ack: make(chan error, 1)}
+	batch := metricBatch{points: points, bytes: bytes, ack: make(chan error, 1), releaseProject: releaseProject}
 	select {
 	case p.queue <- batch:
 		return batch, nil
 	default:
+		releaseProject()
 		p.byteBudget.Release(bytes)
 		p.queued.Add(-count)
 		return metricBatch{}, p.reject(len(points), "queue_full", errors.New("metrics pipeline queue is full"))
@@ -208,76 +220,5 @@ func (p *MetricsPipeline) Shutdown(ctx context.Context) error {
 			p.cancelWorkers()
 		}
 		return ctx.Err()
-	}
-}
-
-func (p *MetricsPipeline) worker(ctx context.Context) {
-	defer p.waitGroup.Done()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case first, open := <-p.queue:
-			if !open {
-				return
-			}
-			batches := []metricBatch{first}
-			points := len(first.points)
-
-		collect:
-			for points < p.batchSize {
-				select {
-				case <-ctx.Done():
-					p.flush(ctx, batches)
-					return
-				case more, open := <-p.queue:
-					if !open {
-						break collect
-					}
-					batches = append(batches, more)
-					points += len(more.points)
-				default:
-					break collect
-				}
-			}
-			p.flush(ctx, batches)
-		}
-	}
-}
-
-func (p *MetricsPipeline) flush(ctx context.Context, batches []metricBatch) {
-	totalPoints := 0
-	for _, batch := range batches {
-		totalPoints += len(batch.points)
-	}
-
-	points := make([]telemetry.MetricDataPoint, 0, totalPoints)
-	for _, batch := range batches {
-		points = append(points, batch.points...)
-	}
-
-	storeCtx, cancel := context.WithTimeout(ctx, batchStoreTimeout)
-	defer cancel()
-
-	writeError := p.store(storeCtx, points)
-
-	if errors.Is(writeError, telemetry.ErrInvalidEvent) && len(batches) > 1 {
-		for _, batch := range batches {
-			p.flush(ctx, []metricBatch{batch})
-		}
-		return
-	}
-
-	if writeError != nil && !errors.Is(writeError, telemetry.ErrInvalidEvent) && p.metrics != nil {
-		p.metrics.ObserveRejected("metrics", "storage", len(points))
-	}
-
-	for _, batch := range batches {
-		p.queued.Add(-int64(len(batch.points)))
-		p.byteBudget.Release(batch.bytes)
-		select {
-		case batch.ack <- writeError:
-		default:
-		}
 	}
 }

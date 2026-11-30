@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/vanquan3008/tracepilot/internal/admission"
 	"github.com/vanquan3008/tracepilot/internal/auth"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/api"
@@ -76,8 +77,9 @@ type Guard struct {
 // gate is a bounded pool of slots. Log reads and sign-ins have their own, so they never wait behind
 // slow PostgreSQL queries.
 type gate struct {
-	name  string
-	slots chan struct{}
+	name     string
+	slots    chan struct{}
+	projects *admission.Projects
 }
 
 func New(configuration Config, store Store, logger *slog.Logger, registry *metrics.Registry) *Guard {
@@ -104,7 +106,7 @@ func New(configuration Config, store Store, logger *slog.Logger, registry *metri
 }
 
 func newGate(name string, size int) gate {
-	return gate{name: name, slots: make(chan struct{}, size)}
+	return gate{name: name, slots: make(chan struct{}, size), projects: admission.NewProjects(int64(size))}
 }
 
 // Admit wraps a route's handler in the admission its route declares.
@@ -135,6 +137,14 @@ func (guard *Guard) scoped(scope string, pool gate, handle api.Handler) http.Han
 		if !ok || !guard.selectEnvironment(responseWriter, request, &principal) {
 			return
 		}
+		projectContext, cancelProject := context.WithTimeout(request.Context(), gateWait)
+		releaseProject, projectError := pool.projects.Acquire(projectContext, principal.ProjectID, 1)
+		cancelProject()
+		if projectError != nil {
+			writeOverloaded(responseWriter)
+			return
+		}
+		defer releaseProject()
 		release, admitted := guard.admit(request.Context(), pool)
 		if !admitted {
 			writeOverloaded(responseWriter)

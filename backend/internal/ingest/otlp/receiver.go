@@ -3,12 +3,14 @@ package otlp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 
 	collectorlogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	collectormetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	collectortracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 
+	"github.com/vanquan3008/tracepilot/internal/admission"
 	"github.com/vanquan3008/tracepilot/internal/auth"
 	"github.com/vanquan3008/tracepilot/internal/config"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
@@ -42,7 +44,8 @@ type Receiver struct {
 	// pipeline. Without it every concurrent request holds its decoded payload
 	// plus per-record metadata, so memory grows with client concurrency instead
 	// of staying under the configured budget. nil means unlimited.
-	slots chan struct{}
+	slots    chan struct{}
+	projects *admission.Projects
 }
 
 func NewReceiver(
@@ -56,7 +59,7 @@ func NewReceiver(
 	if configuration.MaxConcurrentRequests > 0 {
 		slots = make(chan struct{}, configuration.MaxConcurrentRequests)
 	}
-	return &Receiver{
+	receiver := &Receiver{
 		slots:           slots,
 		normalizer:      normalize.New(configuration),
 		projectID:       configuration.ProjectID,
@@ -66,6 +69,10 @@ func NewReceiver(
 		authenticate:    authenticate,
 		guard:           newAuthGuard(configuration.AuthFailureLimit, configuration.AuthFailureWindow),
 	}
+	if slots != nil {
+		receiver.projects = admission.NewProjects(int64(cap(slots)))
+	}
+	return receiver
 }
 
 // WithTrustedProxies names the reverse proxies whose X-Forwarded-For is
@@ -83,14 +90,28 @@ func (receiver *Receiver) clientAddress(remoteAddr string, forwarded []string) s
 
 // admit reserves a request slot without waiting. A rejected request is
 // retryable: nothing was decoded or acknowledged on its behalf.
-func (receiver *Receiver) admit() (release func(), admitted bool) {
+func (receiver *Receiver) admit(contexts ...context.Context) (release func(), admitted bool) {
 	if receiver.slots == nil {
 		return func() {}, true
 	}
+	project := receiver.projectID
+	if len(contexts) > 0 {
+		if scope, ok := contexts[0].Value(scopeContextKey{}).(config.IngestionConfig); ok {
+			project = scope.ProjectID
+		}
+	}
+	releaseProject, allowed := receiver.projects.TryAcquire(project, 1)
+	if !allowed {
+		return nil, false
+	}
+	if len(contexts) > 0 && contexts[0].Value(grpcAdmissionKey{}) != nil {
+		return releaseProject, true
+	}
 	select {
 	case receiver.slots <- struct{}{}:
-		return func() { <-receiver.slots }, true
+		return func() { <-receiver.slots; releaseProject() }, true
 	default:
+		releaseProject()
 		return nil, false
 	}
 }
@@ -112,16 +133,20 @@ func (receiver *Receiver) exportTraces(ctx context.Context, request *collectortr
 }
 
 func (receiver *Receiver) exportLogs(ctx context.Context, request *collectorlogspb.ExportLogsServiceRequest) (*collectorlogspb.ExportLogsServiceResponse, error) {
-	events, rejected := receiver.normalizerFor(ctx).Logs(request.GetResourceLogs())
+	reasons := make(map[string]int)
+	events, rejected := receiver.normalizerFor(ctx).Logs(request.GetResourceLogs(), func(reason string) {
+		reasons[reason]++
+		receiver.metrics.ObserveRejected("logs", reason, 1)
+	})
 	persisted, invalid, submitError := receiver.pipeline.Submit(ctx, events)
-	if settleError := receiver.settle("logs", persisted, rejected, invalid, submitError); settleError != nil {
+	if settleError := receiver.settle("logs", persisted, 0, invalid, submitError); settleError != nil {
 		return nil, settleError
 	}
 	response := &collectorlogspb.ExportLogsServiceResponse{}
 	if rejected+invalid > 0 {
 		response.PartialSuccess = &collectorlogspb.ExportLogsPartialSuccess{
 			RejectedLogRecords: int64(rejected + invalid),
-			ErrorMessage:       rejectionMessage("log records", invalid),
+			ErrorMessage:       rejectionMessage("log records", invalid) + fmt.Sprintf("; body_limit=%d, record_limit=%d, validation=%d", reasons["body_limit"], reasons["record_limit"], reasons["validation"]),
 		}
 	}
 	return response, nil

@@ -1,7 +1,6 @@
 package normalize
 
 import (
-	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -25,6 +24,9 @@ type Normalizer struct {
 // New builds a normalizer that stamps every record with the configured scope and redacts the
 // configured keys.
 func New(configuration config.IngestionConfig) *Normalizer {
+	if configuration.MaxLogBodyBytes <= 0 {
+		configuration.MaxLogBodyBytes = configuration.MaxAttributeValueBytes
+	}
 	redactedKeys := make(map[string]struct{}, len(configuration.RedactedKeys))
 	for _, key := range configuration.RedactedKeys {
 		redactedKeys[strings.ToLower(strings.TrimSpace(key))] = struct{}{}
@@ -58,21 +60,31 @@ func (normalizer *Normalizer) Traces(resourceSpans []*tracepb.ResourceSpans) ([]
 }
 
 // Logs normalizes every log record of the request and counts the ones it rejected.
-func (normalizer *Normalizer) Logs(resourceLogs []*logspb.ResourceLogs) ([]telemetry.Event, int) {
+func (normalizer *Normalizer) Logs(resourceLogs []*logspb.ResourceLogs, onReject ...func(string)) ([]telemetry.Event, int) {
 	events := make([]telemetry.Event, 0)
 	rejected := 0
+	reject := func(reason string) {
+		rejected++
+		if len(onReject) > 0 && onReject[0] != nil {
+			onReject[0](reason)
+		}
+	}
 	sequence := 0
 	for _, resourceGroup := range resourceLogs {
 		for _, scopeGroup := range resourceGroup.GetScopeLogs() {
 			for _, record := range scopeGroup.GetLogRecords() {
 				sequence++
 				if sequence > normalizer.configuration.MaxRecordsPerRequest {
-					rejected++
+					reject("record_limit")
 					continue
 				}
 				event, normalizeError := normalizer.logRecord(resourceGroup.GetResource(), resourceGroup.GetSchemaUrl(), scopeGroup.GetScope(), scopeGroup.GetSchemaUrl(), record)
 				if normalizeError != nil {
-					rejected++
+					reason := "validation"
+					if errors.Is(normalizeError, errLogBodyLimit) {
+						reason = "body_limit"
+					}
+					reject(reason)
 					continue
 				}
 				events = append(events, event)
@@ -88,54 +100,6 @@ func (normalizer *Normalizer) attributeValues(attributes []*commonpb.KeyValue) (
 		return nil, addError
 	}
 	return builder.values, nil
-}
-
-func (normalizer *Normalizer) normalizeSpanEvents(events []*tracepb.Span_Event) ([]telemetry.SpanEvent, error) {
-	result := make([]telemetry.SpanEvent, 0, len(events))
-	for _, event := range events {
-		if event.GetTimeUnixNano() > maxSignedNanoseconds {
-			return nil, errors.New("span event timestamp is invalid")
-		}
-		if textError := normalizer.validateText(event.GetName()); textError != nil {
-			return nil, textError
-		}
-		attributes, attributesError := normalizer.attributeValues(event.GetAttributes())
-		if attributesError != nil {
-			return nil, attributesError
-		}
-		result = append(result, telemetry.SpanEvent{
-			Timestamp:         unixNanos(event.GetTimeUnixNano()),
-			Name:              event.GetName(),
-			Attributes:        attributes,
-			DroppedAttributes: event.GetDroppedAttributesCount(),
-		})
-	}
-	return result, nil
-}
-
-func (normalizer *Normalizer) normalizeSpanLinks(links []*tracepb.Span_Link) ([]telemetry.SpanLink, error) {
-	result := make([]telemetry.SpanLink, 0, len(links))
-	for _, link := range links {
-		if !validIdentifier(link.GetTraceId(), 16, false) || !validIdentifier(link.GetSpanId(), 8, false) {
-			return nil, errors.New("span link identity is invalid")
-		}
-		if textError := normalizer.validateText(link.GetTraceState()); textError != nil {
-			return nil, textError
-		}
-		attributes, attributesError := normalizer.attributeValues(link.GetAttributes())
-		if attributesError != nil {
-			return nil, attributesError
-		}
-		result = append(result, telemetry.SpanLink{
-			TraceID:           hex.EncodeToString(link.GetTraceId()),
-			SpanID:            hex.EncodeToString(link.GetSpanId()),
-			TraceState:        link.GetTraceState(),
-			Flags:             link.GetFlags(),
-			Attributes:        attributes,
-			DroppedAttributes: link.GetDroppedAttributesCount(),
-		})
-	}
-	return result, nil
 }
 
 func unixNanos(value uint64) time.Time {

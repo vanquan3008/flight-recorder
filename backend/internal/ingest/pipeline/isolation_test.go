@@ -2,14 +2,104 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
+
+func TestFailedScopeDoesNotDelayOrRetryAHealthyScope(t *testing.T) {
+	release := make(chan struct{})
+	var healthyCalls atomic.Int64
+	pipe := New(Config{QueueSize: 16, QueueMaxBytes: 1 << 20, BatchSize: 2, Workers: 1, EnqueueTimeout: time.Second, BatchTimeout: time.Second, FlushInterval: time.Second},
+		func(ctx context.Context, events []telemetry.Event) error {
+			if len(events) != 1 {
+				t.Error("scopes were mixed in storage")
+			}
+			if events[0].ProjectID == "healthy" {
+				healthyCalls.Add(1)
+				return nil
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return errors.New("failed project")
+		}, nil)
+	pipe.Start()
+	t.Cleanup(func() { close(release); _ = pipe.Shutdown(context.Background()) })
+	bad := make(chan error, 1)
+	go func() {
+		_, _, err := pipe.Submit(context.Background(), []telemetry.Event{{ProjectID: "failed"}})
+		bad <- err
+	}()
+	good := make(chan error, 1)
+	go func() {
+		_, _, err := pipe.Submit(context.Background(), []telemetry.Event{{ProjectID: "healthy"}})
+		good <- err
+	}()
+	select {
+	case err := <-good:
+		if err != nil || healthyCalls.Load() != 1 {
+			t.Fatalf("healthy scope: calls=%d, %v", healthyCalls.Load(), err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("healthy scope waited behind the failing scope")
+	}
+}
+
+func TestLargeRequestContinuesAfterTheInitialAdmissionDeadline(t *testing.T) {
+	pipe := New(Config{QueueSize: 4, QueueMaxBytes: 1 << 20, BatchSize: 2, Workers: 1, EnqueueTimeout: 10 * time.Millisecond, BatchTimeout: time.Second, FlushInterval: time.Millisecond},
+		func(context.Context, []telemetry.Event) error { time.Sleep(25 * time.Millisecond); return nil }, nil)
+	pipe.Start()
+	defer func() { _ = pipe.Shutdown(context.Background()) }()
+	events := make([]telemetry.Event, 7)
+	for index := range events {
+		events[index].ProjectID = "large"
+	}
+	persisted, rejected, err := pipe.Submit(context.Background(), events)
+	if err != nil || persisted != 7 || rejected != 0 {
+		t.Fatalf("large request could not make progress: %d, %d, %v", persisted, rejected, err)
+	}
+}
+
+func TestShutdownCancelsPendingSplitRequestAdmission(t *testing.T) {
+	started := make(chan struct{}, 1)
+	pipe := New(Config{QueueSize: 4, QueueMaxBytes: 1 << 20, BatchSize: 2, Workers: 1, EnqueueTimeout: time.Second, BatchTimeout: time.Minute, FlushInterval: time.Millisecond},
+		func(ctx context.Context, _ []telemetry.Event) error {
+			started <- struct{}{}
+			<-ctx.Done()
+			return ctx.Err()
+		}, nil)
+	pipe.Start()
+	done := make(chan struct{})
+	go func() {
+		events := make([]telemetry.Event, 7)
+		for index := range events {
+			events[index].ProjectID = "large"
+		}
+		_, _, _ = pipe.Submit(context.Background(), events)
+		close(done)
+	}()
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	before := time.Now()
+	_ = pipe.Shutdown(ctx)
+	if time.Since(before) > time.Second {
+		t.Fatal("shutdown waited for admission's long timeout")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("split request did not stop")
+	}
+}
 
 func TestInvalidEventIsIsolatedFromItsBatch(t *testing.T) {
 	var mutex sync.Mutex

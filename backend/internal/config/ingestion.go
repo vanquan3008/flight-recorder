@@ -32,6 +32,7 @@ type IngestionConfig struct {
 	MaxConcurrentRequests  int           `config:"max_concurrent_requests"`
 	MaxAttributesPerRecord int           `config:"max_attributes_per_record"`
 	MaxAttributeValueBytes int           `config:"max_attribute_value_bytes"`
+	MaxLogBodyBytes        int           `config:"max_log_body_bytes"`
 	MaxAttributeDepth      int           `config:"max_attribute_depth"`
 	RedactedKeys           []string      `config:"redacted_keys"`
 	AuthFailureLimit       int           `config:"auth_failure_limit"`
@@ -84,6 +85,9 @@ func (ingestion IngestionConfig) validateScope(validator *validator) {
 }
 
 func (ingestion IngestionConfig) validateLimits(validator *validator) {
+	if ingestion.MaxLogBodyBytes <= 0 || int64(ingestion.MaxLogBodyBytes) > ingestion.MaxRequestBytes {
+		validator.add("ingestion.max_log_body_bytes", "must be positive and <= max_request_bytes")
+	}
 	if ingestion.MaxRequestBytes <= 0 || ingestion.MaxRequestBytes > maxIngestionRequestBytes {
 		validator.add("ingestion.max_request_bytes", "must be between 1 and 67108864")
 	}

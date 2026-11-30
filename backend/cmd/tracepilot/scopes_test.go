@@ -134,8 +134,8 @@ func TestMixedBatchesAreStoredPerScopeAndRefusedWhole(t *testing.T) {
 		return nil
 	})
 	events := []telemetry.Event{
-		{ProjectID: "alpha", Environment: "production"}, {ProjectID: "alpha", Environment: "production"},
-		{ProjectID: "alpha", Environment: "staging"}, {ProjectID: "default", Environment: "development"},
+		{ProjectID: "alpha", Environment: "production", EnvironmentID: "alpha-prod"}, {ProjectID: "alpha", Environment: "production", EnvironmentID: "alpha-prod"},
+		{ProjectID: "alpha", Environment: "staging", EnvironmentID: "alpha-stage"}, {ProjectID: "default", Environment: "development", EnvironmentID: "env-default"},
 	}
 	if err := store(context.Background(), events); err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestMixedBatchesAreStoredPerScopeAndRefusedWhole(t *testing.T) {
 	}
 
 	stored = nil
-	err := store(context.Background(), append(events, telemetry.Event{ProjectID: "alpha", Environment: "deleted"}))
+	err := store(context.Background(), append(events, telemetry.Event{ProjectID: "alpha", Environment: "deleted", EnvironmentID: "deleted"}))
 	if !errors.Is(err, telemetry.ErrInvalidEvent) || len(stored) != 0 {
 		t.Fatalf("error %v, stored %v; an unresolvable scope must refuse the batch before any write, so the pipeline can isolate it", err, stored)
 	}

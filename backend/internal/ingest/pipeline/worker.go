@@ -71,6 +71,28 @@ func (pipeline *Pipeline) worker(ctx context.Context) {
 // from many requests, so when storage rejects event content the batch is split
 // until the invalid events are isolated; the rest still commit.
 func (pipeline *Pipeline) persist(ctx context.Context, batch []item) {
+	groups := make(map[[2]string][]item)
+	for _, queued := range batch {
+		key := [2]string{queued.event.ProjectID, queued.event.EnvironmentID}
+		groups[key] = append(groups[key], queued)
+	}
+	if len(groups) > 1 {
+		jobs := make(chan []item, len(groups))
+		for _, group := range groups {
+			jobs <- group
+		}
+		close(jobs)
+		var workers sync.WaitGroup
+		for range min(2, len(groups)) {
+			workers.Go(func() {
+				for group := range jobs {
+					pipeline.persist(ctx, group)
+				}
+			})
+		}
+		workers.Wait()
+		return
+	}
 	storeError := pipeline.storeWithRetry(ctx, batch)
 	if errors.Is(storeError, telemetry.ErrInvalidEvent) && len(batch) > 1 {
 		middle := len(batch) / 2
@@ -87,6 +109,9 @@ func (pipeline *Pipeline) persist(ctx context.Context, batch []item) {
 	}
 	for _, queued := range batch {
 		pipeline.releaseBytes(queued.bytes)
+		if queued.releaseProject != nil {
+			queued.releaseProject()
+		}
 		queued.ack <- storeError
 	}
 }
@@ -146,6 +171,9 @@ func (pipeline *Pipeline) rejectRemaining(reason error) {
 	}
 	for queued := range pipeline.queue {
 		pipeline.releaseBytes(queued.bytes)
+		if queued.releaseProject != nil {
+			queued.releaseProject()
+		}
 		queued.ack <- reason
 	}
 }

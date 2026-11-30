@@ -3,6 +3,8 @@ package logs
 
 import (
 	"context"
+	"errors"
+	"sync"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/incident"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
@@ -10,9 +12,6 @@ import (
 
 type WriteEvents func(context.Context, []telemetry.Event) error
 
-// Persist writes logs and spans to the telemetry store, then the failures among
-// them to the incident store, and acknowledges only after every write succeeds.
-// A retry may repeat an already committed write; stores deduplicate by event ID.
 func Persist(ctx context.Context, events []telemetry.Event, writeLogs, writeSpans, writeFailures WriteEvents) error {
 	var logs, spans, failures []telemetry.Event
 	for _, event := range events {
@@ -28,16 +27,21 @@ func Persist(ctx context.Context, events []telemetry.Event, writeLogs, writeSpan
 			failures = append(failures, event)
 		}
 	}
-	for _, write := range []struct {
-		events []telemetry.Event
-		store  WriteEvents
-	}{{logs, writeLogs}, {spans, writeSpans}, {failures, writeFailures}} {
-		if len(write.events) == 0 {
-			continue
-		}
-		if err := write.store(ctx, write.events); err != nil {
-			return err
-		}
+	var group sync.WaitGroup
+	var logError, spanError error
+	if len(logs) > 0 {
+		group.Go(func() { logError = writeLogs(ctx, logs) })
 	}
-	return nil
+	if len(spans) > 0 {
+		group.Go(func() { spanError = writeSpans(ctx, spans) })
+	}
+	group.Wait()
+	// Both errors are kept: one may be invalid content, which the caller isolates by splitting.
+	if err := errors.Join(logError, spanError); err != nil {
+		return err
+	}
+	if len(failures) == 0 {
+		return nil
+	}
+	return writeFailures(ctx, failures)
 }

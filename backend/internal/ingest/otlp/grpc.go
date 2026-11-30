@@ -33,6 +33,7 @@ const (
 
 func newGRPCServer(receiver *Receiver, maxRecvMsgSize, maxConcurrentStreams int, tlsConfig *tls.Config) *grpc.Server {
 	options := []grpc.ServerOption{
+		grpc.InTapHandle(receiver.admitGRPCTransport),
 		grpc.MaxRecvMsgSize(maxRecvMsgSize),
 		grpc.MaxConcurrentStreams(uint32(max(maxConcurrentStreams, 1))),
 		grpc.ConnectionTimeout(grpcConnectionTimeout),
@@ -94,8 +95,8 @@ func (receiver *Receiver) grpcClient(ctx context.Context) string {
 	}
 	return receiver.clientAddress(remote, forwarded)
 }
-func (receiver *Receiver) admitGRPC() (func(), error) {
-	release, admitted := receiver.admit()
+func (receiver *Receiver) admitGRPC(ctx context.Context) (func(), error) {
+	release, admitted := receiver.admit(ctx)
 	if !admitted {
 		return nil, status.Error(codes.Unavailable, "OTLP receiver is at its concurrent request limit")
 	}

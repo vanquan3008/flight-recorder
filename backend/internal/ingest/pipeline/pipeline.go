@@ -10,6 +10,8 @@ import (
 
 	"golang.org/x/sync/semaphore"
 
+	"github.com/vanquan3008/tracepilot/internal/admission"
+
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 )
@@ -30,9 +32,10 @@ type Config struct {
 }
 
 type item struct {
-	event telemetry.Event
-	ack   chan error
-	bytes int64
+	event          telemetry.Event
+	ack            chan error
+	bytes          int64
+	releaseProject func()
 }
 
 type Pipeline struct {
@@ -40,6 +43,8 @@ type Pipeline struct {
 	slotBudget         *semaphore.Weighted
 	slotCapacity       int64
 	byteBudget         *semaphore.Weighted
+	projectBytes       *admission.Projects
+	projectSlots       *admission.Projects
 	maxBytes           int64
 	inflightBytes      atomic.Int64
 	inflightEvents     atomic.Int64
@@ -55,6 +60,8 @@ type Pipeline struct {
 	accepting          bool
 	waitGroup          sync.WaitGroup
 	cancelWorkers      context.CancelFunc
+	admissionContext   context.Context
+	cancelAdmissions   context.CancelFunc
 	startOnce          sync.Once
 	shutdownOnce       sync.Once
 	shutdownMetricOnce sync.Once
@@ -66,19 +73,24 @@ type Pipeline struct {
 // so admitted events never block on the channel.
 func New(configuration Config, store StoreFunc, metricRegistry *metrics.Registry) *Pipeline {
 	slotCapacity := int64(max(configuration.QueueSize, 1) + max(configuration.Workers, 0)*max(configuration.BatchSize, 0))
+	admissionContext, cancelAdmissions := context.WithCancel(context.Background())
 	return &Pipeline{
-		queue:          make(chan item, slotCapacity),
-		slotBudget:     semaphore.NewWeighted(slotCapacity),
-		slotCapacity:   slotCapacity,
-		byteBudget:     semaphore.NewWeighted(configuration.QueueMaxBytes),
-		maxBytes:       configuration.QueueMaxBytes,
-		enqueueTimeout: configuration.EnqueueTimeout,
-		batchSize:      configuration.BatchSize,
-		batchTimeout:   configuration.BatchTimeout,
-		flushInterval:  configuration.FlushInterval,
-		workers:        configuration.Workers,
-		store:          store,
-		metrics:        metricRegistry,
+		queue:            make(chan item, slotCapacity),
+		slotBudget:       semaphore.NewWeighted(slotCapacity),
+		slotCapacity:     slotCapacity,
+		byteBudget:       semaphore.NewWeighted(configuration.QueueMaxBytes),
+		projectBytes:     admission.NewProjects(configuration.QueueMaxBytes),
+		projectSlots:     admission.NewProjects(slotCapacity),
+		maxBytes:         configuration.QueueMaxBytes,
+		enqueueTimeout:   configuration.EnqueueTimeout,
+		batchSize:        configuration.BatchSize,
+		batchTimeout:     configuration.BatchTimeout,
+		flushInterval:    configuration.FlushInterval,
+		workers:          configuration.Workers,
+		store:            store,
+		metrics:          metricRegistry,
+		admissionContext: admissionContext,
+		cancelAdmissions: cancelAdmissions,
 	}
 }
 
@@ -107,124 +119,11 @@ func (pipeline *Pipeline) Ready() bool {
 	return pipeline.accepting
 }
 
-// Submit waits until accepted events have committed. This is the Phase 2
-// durability boundary: returning success never means "only queued in memory".
-// It reports committed events, events storage rejected as invalid (retrying
-// them cannot help), and an error for temporary failures that must be retried.
-//
-// A request is admitted as a whole: queue slots and bytes for all of its events
-// are reserved before any event is queued, so an overloaded pipeline rejects it
-// without persisting work the client will send again. Only a request larger
-// than the whole queue is admitted in parts.
-func (pipeline *Pipeline) Submit(ctx context.Context, events []telemetry.Event) (persisted, rejected int, err error) {
-	if len(events) == 0 {
-		return 0, 0, nil
-	}
-	admissionContext, cancelAdmission := context.WithTimeout(ctx, pipeline.enqueueTimeout)
-	defer cancelAdmission()
-
-	ack := make(chan error, len(events))
-	accepted := 0
-	// Events that can never fit the byte budget are rejected like events storage
-	// refuses: retrying the request cannot help, so it must not fail with 503.
-	oversized := 0
-	wait := func(admissionError error) (int, int, error) {
-		persisted, rejected, err := pipeline.waitForAcks(ctx, ack, accepted, admissionError)
-		return persisted, rejected + oversized, err
-	}
-	pipeline.submitMutex.RLock()
-	if !pipeline.accepting {
-		pipeline.submitMutex.RUnlock()
-		return 0, 0, ErrUnavailable
-	}
-	part := make([]item, 0, min(len(events), int(pipeline.slotCapacity)))
-	var partBytes int64
-	admit := func() error {
-		if len(part) == 0 {
-			return nil
-		}
-		if reserveError := pipeline.reserve(admissionContext, int64(len(part)), partBytes); reserveError != nil {
-			return reserveError
-		}
-		for _, queued := range part {
-			pipeline.queue <- queued
-		}
-		accepted += len(part)
-		pipeline.setQueueDepth(len(pipeline.queue))
-		part, partBytes = part[:0], 0
-		return nil
-	}
-	for _, event := range events {
-		eventBytes := estimateBytes(event)
-		if eventBytes > pipeline.maxBytes {
-			oversized++
-			continue
-		}
-		if int64(len(part)) == pipeline.slotCapacity || partBytes+eventBytes > pipeline.maxBytes {
-			if admitError := admit(); admitError != nil {
-				pipeline.submitMutex.RUnlock()
-				return wait(errors.Join(ErrUnavailable, admitError))
-			}
-		}
-		part = append(part, item{event: event, ack: ack, bytes: eventBytes})
-		partBytes += eventBytes
-	}
-	admitError := admit()
-	pipeline.submitMutex.RUnlock()
-	if admitError != nil {
-		return wait(errors.Join(ErrUnavailable, admitError))
-	}
-	return wait(nil)
-}
-
-// reserve takes queue slots and bytes for a whole part of a request, or
-// neither. Slots are always taken before bytes, so two requests cannot each
-// hold what the other is waiting for.
-func (pipeline *Pipeline) reserve(ctx context.Context, events, bytes int64) error {
-	if acquireError := pipeline.slotBudget.Acquire(ctx, events); acquireError != nil {
-		pipeline.observeReserveFailure(acquireError)
-		return acquireError
-	}
-	if acquireError := pipeline.byteBudget.Acquire(ctx, bytes); acquireError != nil {
-		pipeline.slotBudget.Release(events)
-		pipeline.observeReserveFailure(acquireError)
-		return acquireError
-	}
-	pipeline.setIngestionBytes(pipeline.inflightBytes.Add(bytes))
-	pipeline.setIngestionInflight(pipeline.inflightEvents.Add(events))
-	return nil
-}
-
-func (pipeline *Pipeline) observeReserveFailure(reason error) {
-	if errors.Is(reason, context.DeadlineExceeded) {
-		pipeline.observeAdmissionTimeout()
-	}
-}
-
-func (pipeline *Pipeline) waitForAcks(ctx context.Context, ack <-chan error, accepted int, admissionError error) (persisted, rejected int, err error) {
-	err = admissionError
-	for range accepted {
-		select {
-		case persistError := <-ack:
-			switch {
-			case persistError == nil:
-				persisted++
-			case errors.Is(persistError, telemetry.ErrInvalidEvent):
-				rejected++
-			default:
-				err = errors.Join(err, persistError)
-			}
-		case <-ctx.Done():
-			return persisted, rejected, errors.Join(err, ctx.Err())
-		}
-	}
-	return persisted, rejected, err
-}
-
 func (pipeline *Pipeline) Shutdown(ctx context.Context) error {
 	pipeline.shutdownOnce.Do(func() {
 		pipeline.submitMutex.Lock()
 		pipeline.accepting = false
+		pipeline.cancelAdmissions()
 		pipeline.closed = true
 		close(pipeline.queue)
 		pipeline.submitMutex.Unlock()

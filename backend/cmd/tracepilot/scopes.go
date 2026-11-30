@@ -154,7 +154,7 @@ func storeByScope[T any](catalog *scopeCatalog, scopeOf func(T) scopeKey, store 
 
 // storeEventsByScope groups events by the project and environment name they carry.
 func storeEventsByScope(catalog *scopeCatalog, store func(context.Context, config.IngestionConfig, []telemetry.Event) error) func(context.Context, []telemetry.Event) error {
-	return storeByScope(catalog, func(event telemetry.Event) scopeKey { return scopeKey{event.ProjectID, event.Environment} }, store)
+	return storeByScope(catalog, func(event telemetry.Event) scopeKey { return scopeKey{event.ProjectID, event.EnvironmentID} }, store)
 }
 
 // storeMetricsByScope groups metric data points, which name their environment by ID.

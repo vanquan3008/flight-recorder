@@ -49,14 +49,14 @@ func getServices(handler http.Handler) *httptest.ResponseRecorder {
 
 func TestSlowReadsCannotTakeMoreThanTheirShareOfSlots(t *testing.T) {
 	backend := &slowServicesBackend{release: make(chan struct{}), started: make(chan struct{}, 8), cancelled: make(chan struct{}, 8)}
-	handler := gatedServer(backend, 2, time.Minute)
+	handler := gatedServer(backend, 4, time.Minute)
 	var running sync.WaitGroup
 	for range 2 {
 		running.Add(1)
 		go func() { defer running.Done(); getServices(handler) }()
 	}
 	<-backend.started
-	<-backend.started // both slots are now held by queries that will not finish
+	<-backend.started // this project's two slots are held; other projects keep two
 
 	refusedAt := time.Now()
 	refused := getServices(handler)

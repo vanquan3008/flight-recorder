@@ -74,7 +74,7 @@ func (server *Server) authorizeHTTP(responseWriter http.ResponseWriter, request 
 // admitHTTP runs after authentication and before the body is read, so an
 // overloaded receiver answers 503 without buffering another payload.
 func (server *Server) admitHTTP(responseWriter http.ResponseWriter, request *http.Request) (func(), string) {
-	release, admitted := server.receiver.admit()
+	release, admitted := server.receiver.admit(request.Context())
 	if admitted {
 		return release, ""
 	}
