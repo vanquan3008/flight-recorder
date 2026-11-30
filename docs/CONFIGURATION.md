@@ -57,7 +57,7 @@ not the value, so secrets do not end up in logs.
 | `app` | `TRACEPILOT_APP_` | Production mode, shutdown deadline, and listener TLS |
 | `http` | `TRACEPILOT_HTTP_` | API listener, CORS, trusted proxies, rate limits, query limits, and timeouts |
 | `database` | `TRACEPILOT_DATABASE_` | PostgreSQL URL, pool, session timeouts, migrations, and partitions |
-| `clickhouse` | `TRACEPILOT_CLICKHOUSE_` | ClickHouse endpoint, credentials, timeouts, and log partitioning |
+| `clickhouse` | `TRACEPILOT_CLICKHOUSE_` | ClickHouse native addresses, TLS, credentials, pool, timeouts, compression, and log partitioning |
 | `auth` | `TRACEPILOT_AUTH_` | JWT secrets, token lifetimes, and cookies |
 | `cache` | `TRACEPILOT_CACHE_` | Cache driver, Redis connection, TTLs, and capacities |
 | `storage` | `TRACEPILOT_STORAGE_RETENTION_` | Retention ages, check interval, and delete batch size |
@@ -97,7 +97,17 @@ With `TRACEPILOT_APP_PRODUCTION=true`, startup fails unless every item below hol
 - `TRACEPILOT_HTTP_METRICS_TOKEN` is not a sample value.
 - The PostgreSQL URL uses `sslmode=require`, `verify-ca`, or `verify-full`, unless it points to a Unix
   socket.
-- The ClickHouse URL uses HTTPS.
+- ClickHouse TLS is enabled (`TRACEPILOT_CLICKHOUSE_TLS_ENABLED=true`). The server certificate is always verified.
 
 `migrate` loads `app.production` and the selected storage groups. `create-admin` loads
 `app.production` and the `database` group. Settings outside these scopes do not block the commands.
+
+## Log and workload budgets
+
+- `TRACEPILOT_INGESTION_MAX_LOG_BODY_BYTES` defaults to 65536 and must be positive and no larger than `MAX_REQUEST_BYTES`. It bounds serialized JSON, including quotes and escapes. `MAX_ATTRIBUTE_VALUE_BYTES` independently defaults to 4096. Both HTTP and gRPC use these limits.
+- A named project can use half (minimum one slot) of each receiver request pool, API query pool, event queue slot budget, and queue byte budget. Rejected temporary admission returns a retryable overload response. Idle project budget entries are removed.
+- The ClickHouse client limits simultaneous reads to `max(1, MAX_CONNECTIONS / 4)`, shared by logs, traces, analytics, detection and retention. This reserves capacity for inserts. Keep the existing minimum `3 * QUEUE_WORKERS + 2`; mixed-scope event batches may schedule two scopes per worker. Budget the total pool across replicas.
+- Log API pages end at the requested count or approximately 4 MiB. Always follow `next_cursor`, including when fewer records than `limit` are returned.
+- Live Tail retains up to 100 recent matches and reconciles shared storage every five seconds. A gap or reconnect also requests reconciliation. It is a preview; historical pagination is the complete read path.
+
+OTLP log partial-success messages and `tracepilot_rejected_records_total` distinguish `body_limit`, `record_limit`, and `validation`; storage-invalid records retain the `invalid` metric reason. These are fixed labels and do not include telemetry values.

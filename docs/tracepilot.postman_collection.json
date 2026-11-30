@@ -578,7 +578,7 @@
         {
           "name": "Logs: error linked to the trace",
           "request": {
-            "description": "Two identical error logs one nanosecond apart must remain distinct; retrying the same records must keep their IDs. Severity number 20 belongs to ERROR, while raw exporter text Error is preserved. ACK waits for ClickHouse flush and the PostgreSQL incident/outbox transaction of the error logs. Legacy PostgreSQL logs must be copied with the previous release before upgrading to the release that drops that table.",
+            "description": "Two identical error logs one nanosecond apart must remain distinct; retrying the same records must keep their IDs. Severity number 20 belongs to ERROR, while raw exporter text Error is preserved. ACK waits for ClickHouse flush and the PostgreSQL incident/outbox transaction of the error logs. Legacy PostgreSQL logs must be copied with the previous release before upgrading to the release that drops that table. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable.",
             "method": "POST",
             "header": [
               {
@@ -656,7 +656,7 @@
                 }
               }
             },
-            "description": "Body, exception.message and a URL carry credentials. Check them with 'Logs: secrets were masked' in folder 4."
+            "description": "Body, exception.message and a URL carry credentials. Check them with 'Logs: secrets were masked' in folder 4. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -863,7 +863,7 @@
         {
           "name": "Logs: search this run",
           "request": {
-            "description": "Search matches the stored JSON body case-insensitively; quotes, newlines, % and _ match literally. Without from (and without traceId) the list covers the hour before to, the page cursor, or now.",
+            "description": "Severity groups use OTLP numbers first, then normalized text; WARNING/INFORMATION and numbered levels are accepted aliases. Exporter text is preserved. This verifies same-millisecond logs and ERROR4 records through the standard ERROR filter. Log pages may end before limit at a 4 MiB byte budget; follow next_cursor until absent.",
             "method": "GET",
             "header": [
               {
@@ -903,8 +903,7 @@
                   "value": "ERROR"
                 }
               ]
-            },
-            "description": "Severity groups use OTLP numbers first, then normalized text; WARNING/INFORMATION and numbered levels are accepted aliases. Exporter text is preserved. This verifies same-millisecond logs and ERROR4 records through the standard ERROR filter."
+            }
           },
           "event": [
             {
@@ -959,7 +958,7 @@
                 }
               ]
             },
-            "description": "Fails if any of the credentials sent by 'Logs: free-text secrets' is stored. Needs ScrubFreeText enabled (the default)."
+            "description": "Fails if any of the credentials sent by 'Logs: free-text secrets' is stored. Needs ScrubFreeText enabled (the default). Log pages may end before limit at a 4 MiB byte budget; follow next_cursor until absent."
           },
           "event": [
             {
@@ -1212,7 +1211,8 @@
                 "live",
                 "stream"
               ]
-            }
+            },
+            "description": " Log payloads carry the complete REST log contract. A gap event reports slow delivery; clients should reconcile recent logs after a gap or reconnect. The console reconciles shared storage every five seconds. Streams are a bounded preview, not durable replay."
           },
           "event": [
             {
@@ -1269,7 +1269,8 @@
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1316,7 +1317,7 @@
                 }
               }
             },
-            "description": "A token for the console is not accepted as a telemetry credential."
+            "description": "A token for the console is not accepted as a telemetry credential. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1470,7 +1471,7 @@
                 }
               }
             },
-            "description": "5 MiB, above the default 4 MiB ingestion.max_request_bytes."
+            "description": "5 MiB, above the default 4 MiB ingestion.max_request_bytes. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1526,7 +1527,7 @@
                 }
               }
             },
-            "description": "Run only this request, 65 iterations, no delay. After 60 failures from one address OTLP answers 429 without touching the database. WARNING: the whole address is blocked for the next minute, valid keys included. Wait one minute before the other folders."
+            "description": "Run only this request, 65 iterations, no delay. After 60 failures from one address OTLP answers 429 without touching the database. WARNING: the whole address is blocked for the next minute, valid keys included. Wait one minute before the other folders. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1614,7 +1615,8 @@
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1661,7 +1663,8 @@
                 "live",
                 "stream"
               ]
-            }
+            },
+            "description": " Log payloads carry the complete REST log contract. A gap event reports slow delivery; clients should reconcile recent logs after a gap or reconnect. The console reconciles shared storage every five seconds. Streams are a bounded preview, not durable replay."
           },
           "event": [
             {
@@ -1704,7 +1707,8 @@
                 "live",
                 "stream"
               ]
-            }
+            },
+            "description": " Log payloads carry the complete REST log contract. A gap event reports slow delivery; clients should reconcile recent logs after a gap or reconnect. The console reconciles shared storage every five seconds. Streams are a bounded preview, not durable replay."
           },
           "event": [
             {
@@ -1777,7 +1781,12 @@
           "name": "Get project data retention",
           "request": {
             "method": "GET",
-            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
             "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/retention",
             "description": "Reads the override and the system default. A null retention_days inherits the default."
           }
@@ -1787,15 +1796,25 @@
           "request": {
             "method": "PUT",
             "header": [
-              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
-              { "key": "Content-Type", "value": "application/json" }
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/retention",
             "description": "An owner sets the retention period for logs, traces, and metrics in the project. Use null to inherit the system default. Shortening retention deletes older data at the next cleanup.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"retention_days\": 30\n}",
-              "options": { "raw": { "language": "json" } }
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },

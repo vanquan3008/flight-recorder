@@ -29,7 +29,7 @@ function Source-Checksums {
 Push-Location $repoRoot
 try {
     $bundleFiles = @('frontend/.env.example', 'LICENSE', 'docs/FLOW.md', 'docs/STRUCTURE.md',
-        'docs/diagrams.html', 'docs/tracepilot.postman_collection.json', 'deploy/nginx.conf.example', 'deploy/compose.yaml')
+        'docs/diagrams.html', 'docs/tracepilot.postman_collection.json', 'docs/RELEASE_VALIDATION.md', 'deploy/nginx.conf.example', 'deploy/compose.yaml')
     $requiredFiles = $bundleFiles + @('backend/.env.example', 'README.md', 'backend/Dockerfile', 'frontend/Dockerfile')
     foreach ($path in $requiredFiles) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required release input is missing: $path" }
@@ -67,7 +67,8 @@ try {
     $overrides = [ordered]@{
         TRACEPILOT_APP_PRODUCTION = 'true'
         TRACEPILOT_DATABASE_URL = 'postgres://tracepilot:changeme@postgres.example.internal:5432/tracepilot?sslmode=verify-full&sslrootcert=/etc/tracepilot/postgres-ca.pem'
-        TRACEPILOT_CLICKHOUSE_URL = 'https://clickhouse.example.internal:8443'
+        TRACEPILOT_CLICKHOUSE_ADDRESSES = 'clickhouse.example.internal:9440'
+        TRACEPILOT_CLICKHOUSE_TLS_ENABLED = 'true'
         TRACEPILOT_CLICKHOUSE_USERNAME = 'tracepilot'
         TRACEPILOT_CLICKHOUSE_PASSWORD = 'changeme'
         TRACEPILOT_AUTH_JWT_SECRET = 'changeme-generate-with-openssl-rand-hex-32'
@@ -77,6 +78,7 @@ try {
         TRACEPILOT_AUTH_ALLOW_REGISTRATION = 'false'
         TRACEPILOT_HTTP_METRICS_TOKEN = 'changeme-generate-a-separate-metrics-secret'
         TRACEPILOT_QUEUE_WORKERS = '8'
+        TRACEPILOT_CLICKHOUSE_MAX_CONNECTIONS = '32'
         TRACEPILOT_CACHE_DRIVER = 'memory'
         TRACEPILOT_REPLAY_ENABLED = 'false'
     }

@@ -123,6 +123,15 @@ the materialized view that stamps each minute when its spans arrive, and `000009
 `tracepilot_span_minute_done` table that records when each minute's rollup was computed. The tables are
 partitioned by week (Monday UTC). Spans store the endpoint, request failure, and dependency type and
 name that the span rules in `domain/telemetry` derive at insert; metric points store their series ID.
+
+`000010` to `000013` re-key `tracepilot_metric_points` so its sort key starts with
+`toStartOfHour(occurred_at)` after the scope. Metric reads always cover a recent window, and the old key,
+which started with the metric name, made each of them scan nearly the whole week. `000010` creates the
+new layout under a temporary name, `000011` swaps the two tables atomically so writes go to the new layout
+at once, `000012` copies the old points, and `000013` drops the old table. Reads see only new points while
+the copy runs. Each step is one statement under `CLICKHOUSE_MIGRATION_TIMEOUT` (30 minutes by default);
+other statements use the request timeout. Metric queries add `toStartOfHour(occurred_at)` bounds implied
+by their time range, because ClickHouse uses the key only when the query names that expression.
 A ClickHouse database created by an earlier development build must be recreated before migrating.
 
 Every ClickHouse telemetry table follows the OpenTelemetry ClickHouse exporter layout. Resource, scope,
@@ -142,7 +151,9 @@ create telemetry tables. `000002_drop_postgres_logs` drops the legacy `logs` tab
 `000003_project_retention` adds the optional project override. `000004_drop_signal_tables` drops the
 legacy `spans`, `metric_data_points`, `services`, and span rollup tables and functions from databases
 created by earlier releases; their rows are not copied to ClickHouse. `000005_single_platform_admin`
-adds a partial unique index so at most one account can be the super administrator. Each down migration recreates the
+adds a partial unique index so at most one account can be the super administrator. `000006_query_indexes`
+indexes the idle session lifetime that every sign-in cleans up, and replaces the pending-delivery index with
+one ordered the way the notification worker claims pending and sending deliveries. Each down migration recreates the
 empty tables the previous release expects. The baseline has no down SQL, so a baseline rollback is
 rejected before journal or table changes. Add changes under a new ID and leave applied files intact.
 
@@ -173,7 +184,7 @@ The server starts in this order:
 2. If `TRACEPILOT_AUTH_JWT_SECRET` is missing, generate a random development key and warn. Production
    validation requires a configured key in step 1.
 3. Run enabled auto-migrations, PostgreSQL first and ClickHouse second. Open one shared PostgreSQL pool
-   and one shared ClickHouse HTTP client. The PostgreSQL pool defaults to 2–20 connections and a
+   and one shared ClickHouse native protocol connection pool. The PostgreSQL pool defaults to 2–20 connections and a
    5-second connect timeout. A URL `connect_timeout` takes precedence. Connection lifetimes have 10%
    jitter to stagger replacement. The minimum connection budget accounts for event and metric workers,
    plus two connections. Pooled sessions set `jit=off`, because LLVM compilation costs more than the
@@ -192,9 +203,14 @@ The server starts in this order:
    fails. Detection, partition maintenance, optional webhook delivery, and configured retention workers
    restart with backoff on failure.
 
+Every ClickHouse statement runs under `CLICKHOUSE_REQUEST_TIMEOUT`. A buffered query result is
+limited to 32 MiB by the server and fails instead of being truncated; trace pages and metric
+detection stream rows. Errors keep the ClickHouse exception code and drop the server message.
+`/metrics` reports ClickHouse operations, latency, inserted rows, and pool connections.
+
 Shutdown begins on SIGINT, SIGTERM, or failure of a core component. Listeners stop accepting traffic and
 wait for requests. The events and metrics pipelines then drain concurrently within `shutdown_timeout`
-(15 seconds), followed by the ClickHouse HTTP client and PostgreSQL pool closing. Allow a container stop
+(15 seconds), followed by the ClickHouse connection pool and PostgreSQL pool closing. Allow a container stop
 grace period of at least 35 seconds. Exporters retry unacknowledged data.
 
 ## 3. Accounts, sign-in, and refresh [3]
@@ -287,19 +303,24 @@ The router enforces the **scope** declared in the route table.
    environment is rejected.
 5. gRPC allows up to `MAX_CONCURRENT_REQUESTS` streams per connection. Additional streams wait on the
    client. It uses a 10-second handshake, keepalive, and a 30-minute connection lifetime to rebalance
-   across replicas. Acquire a processing slot or return 503, then decode within the compressed and
+   across replicas. A transport tap reserves a shared slot before gRPC protobuf decoding; HTTP reserves before reading the body. Handler admission applies the project quota without taking a second gRPC slot. An exhausted receiver returns 503/Unavailable. Decode within the compressed and
    decompressed body limits. Normalize records, redact sensitive keys, and scrub secret patterns from
    free text. The top-level `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` counters keep
    nonnegative integer values unless `TRACEPILOT_INGESTION_REDACTED_KEYS` lists them; other types and
    nested keys are masked. Count invalid records as `rejected` and continue processing the rest.
-6. Reserve slots and bytes for the whole request before putting events in the pipeline. If space stays
+6. Reserve slots and bytes for each admitted request part before putting events in the pipeline. A named project may use at most half of the event slots and byte budget. If space stays
    unavailable during `TRACEPILOT_QUEUE_ENQUEUE_TIMEOUT`, return 503 with `Retry-After`. Rejecting before any event is
-   written lets exporters retry safely. Requests larger than the whole queue are admitted in parts.
+   written lets exporters retry safely. Requests larger than the project budget are admitted in parts. After the first part, admission may wait up to three batch timeouts plus the flush interval, bounded by the caller deadline; shutdown cancels pending reservations.
    Capacity is `QUEUE_SIZE` + `WORKERS` × `BATCH_SIZE`. Slots remain reserved until events are
    acknowledged.
-7. Workers batch events by scope. `application/logs.Persist` writes raw logs to
-   `tracepilot_log_records` and spans to `tracepilot_spans` over HTTP as gzipped JSONEachRow with
-   `async_insert=1` and `wait_for_async_insert=1`. It then passes the failed spans and error logs to
+7. Workers batch up to `QUEUE_BATCH_SIZE` events (1,024 by default), then isolate each project/environment before storage and retry. At most two scope groups run concurrently per event worker; each group receives its own ACK and retry outcome.
+   `application/logs.Persist` writes raw logs to `tracepilot_log_records` and spans to
+   `tracepilot_spans` at the same time, as one native protocol batch each, LZ4 compressed, with
+   `async_insert=1` and `wait_for_async_insert=1`. An insert that fails after the rows were sent is
+   unconfirmed: the pipeline retries it, and storage deduplicates by event ID. The storage client
+   itself never retries. Each event worker can hold two ClickHouse connections and each metric worker
+   one in the usual single-scope batch. The shared read gate admits at most a quarter of the pool (minimum one), leaving connections for writes. `CLICKHOUSE_MAX_CONNECTIONS` must be at least 3 × `QUEUE_WORKERS` + 2. Only after both
+   telemetry writes succeed does it pass the failed spans and error logs to
    `Database.StoreEvents`, which stores only a compact envelope with empty attributes in `events`,
    excluding the body and resource and scope attributes. It inserts envelopes in `(id, occurred_at)`
    order so replicas acquire row locks consistently, then records occurrences and outbox deliveries
@@ -317,8 +338,7 @@ The router enforces the **scope** declared in the route table.
 `ListLogs`, `GetLog`, and log counts in `TelemetryQuality` read directly from ClickHouse. They preserve
 the project, environment, filters, cursor, and trace/span correlation. Log pagination uses ClickHouse
 alone. `ListLogs` reads a page in two passes: the first selects the page's timestamps and IDs from
-the sort key and filter columns, and the second reads full rows only within that page's time range, so
-bodies and attributes are read for about one page. `FINAL` deduplicates each partition separately.
+the sort key and filter columns. The second reads only those event IDs within the selected time range, without repeating body search. It streams small blocks and stops after 4 MiB of serialized records or the requested row limit. A single record may exceed 4 MiB, up to the 32 MiB record cap. The explicit has-more result preserves next_cursor for short byte-limited pages. `FINAL` deduplicates each partition separately.
 Search matches the body text case-insensitively through the `body_search_lower` index, and `%` and
 `_` match literally. A log list without `from` or `traceId` reads the hour
 before `to`, the page cursor, or the current time, as trace lists do. An outage returns 503 for ingestion
@@ -396,6 +416,11 @@ demo's log sender uses its own direct TracePilot endpoint when configured. [Run 
 - Each direct error records an occurrence. The **fingerprint** combines service, operation, error type,
   HTTP status, and a normalized message. Normalization replaces UUIDs, timestamps, emails, IP addresses,
   and numbers with placeholders. Matching fingerprints are grouped into the same incident.
+- An ingest batch records its failures in one transaction with a fixed number of round trips, however
+  many fingerprints it holds: it locks every fingerprint at once in sorted order, so concurrent
+  batches cannot deadlock; reads the events already recorded, which a retry skips; looks up each
+  event's incident within the one-hour window; reopens resolved incidents; and sends every write
+  together. Assigning events to incidents happens in memory, oldest first.
 - Incident statuses are `OPEN`, `INVESTIGATING`, `RESOLVED`, and `IGNORED`. A user with the `write`
   scope can change status. Each change records the actor in the history.
 - A `RESOLVED` incident reopens if an occurrence newer than the resolution arrives within the one-hour
@@ -529,7 +554,9 @@ scope cache TTL (30 seconds by default). `PolicyService` invalidates the local c
 PostgreSQL commit. Other replicas pick up the change within the TTL. Each sweep first drops,
 in every ClickHouse telemetry table, the partitions whose whole time range is older than the longest
 project policy. It holds the same PostgreSQL policy catalog lock as PostgreSQL partition drops and
-skips this step while any project keeps telemetry indefinitely. Then, for each project, it checks each
+skips this step while any project keeps telemetry indefinitely. These PostgreSQL transactions stay open
+while ClickHouse works, so they lift `DATABASE_IDLE_IN_TRANSACTION_TIMEOUT` for themselves only; the
+30-second group deadline still bounds them. Then, for each project, it checks each
 table for rows before the start of the cutoff's UTC day and submits a lightweight `DELETE`, which marks
 rows instead of rewriting parts, when needed. The span rollup tables expire with the spans they
 summarize. Dropped partitions free disk space at once; space under deleted rows is reclaimed as parts
@@ -555,14 +582,14 @@ text. SSE also includes `severity_number`.
   post-persistence callback publishes through the in-memory `application/live.Hub`, which is independent
   of HTTP and storage. The HTTP adapter subscribes, serializes events as JSON, and closes the connection
   when the hub stops. Streams use a separate limit of 256 concurrent connections and a five-second write
-  deadline per frame. They bypass the bounded query gate (`admitQuery`).
+  deadline per frame. Each project may open at most 128 of the 256 streams. Streams bypass the bounded query gate. Live log payloads use the complete REST log contract. A full subscriber queue replaces an event with a gap notification and increments tracepilot_live_dropped_events_total.
 - **Stream authorization and recovery.** The stream ends when the JWT expires. Every 15 seconds, it
   checks the account and membership directly in PostgreSQL with a two-second deadline and bypasses the
   role cache. A failed check or revoked access closes the stream. The console shares its API client
   between JSON and SSE, including the access JWT, API origin, project and environment scope, and token
   refresh. It displays 4xx access errors and retries transient connection failures with backoff up to 15
   seconds. Live Tail keeps up to 100 recent events, applies service, severity, body, trace, and span
-  filters, and deduplicates against historical results.
+  filters, and deduplicates against historical results, preferring complete stored records. It also queries the shared store for up to 100 recent matching logs every five seconds and after reconnects/gaps. This reconciles writes accepted by other backend replicas. Live Tail remains a bounded preview; use historical pagination for the full investigation window.
 - **Trace Waterfall.** The dependency-free `useVirtualList` renders only spans in and around the visible
   scroll area. Even a trace with thousands of spans starts with a small DOM. Rows have a fixed height.
   The detail inspector sits outside the list, so long attributes and stack traces stay clear of other
@@ -624,6 +651,14 @@ flowchart LR
   testing, readiness took about 30 seconds to recover after ClickHouse returned.
 - PostgreSQL integration tests require a disposable database (`TRACEPILOT_INTEGRATION_TEST=1`).
   ClickHouse integration tests require a disposable instance
-  (`TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1`, `TRACEPILOT_CLICKHOUSE_TEST_URL`).
+  (`TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1`, `TRACEPILOT_CLICKHOUSE_TEST_ADDRESS`).
 - The migration histories were separated before release and target fresh databases. Upgrading an earlier
   history requires a reviewed transition. Existing migration versions on real databases stay in place.
+
+## Release ingestion limits and maintenance coordination
+
+Log bodies have a separate `TRACEPILOT_INGESTION_MAX_LOG_BODY_BYTES` limit (64 KiB of serialized JSON by default); attribute values stay at 4 KiB. Oversized records are rejected through OTLP partial success, with no retry required. Log rejection counters and response messages distinguish body_limit, record_limit, and validation from storage-invalid records. Log bodies are stored once rather than copied into synthetic attributes.
+
+Named projects receive half of each process-local request/query budget, with a minimum of one slot. Queue project slot and byte reservations remain held through persistence; idle project IDs are removed. Metrics batches also reserve project bytes and isolate storage outcomes by scope. These are per-replica limits, so connection budgets must include all replicas.
+
+A PostgreSQL transaction advisory lock permits one backend to run a detection/rollup pass. Retention retains its existing policy and partition locks. Each retention sweep also reads ClickHouse part metadata and exports active rows, bytes on disk, and part counts. This usage snapshot complements the PostgreSQL envelope backlog; it is not a count of expired ClickHouse rows.

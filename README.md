@@ -54,7 +54,7 @@ Set the following values in `backend/.env`. Variables already set in the shell t
 | Setting | What to enter |
 | --- | --- |
 | `TRACEPILOT_DATABASE_URL` | Connection URL for your PostgreSQL database. URL-encode special characters in the password. |
-| `TRACEPILOT_CLICKHOUSE_URL` | ClickHouse HTTP endpoint, for example `http://localhost:8123`. |
+| `TRACEPILOT_CLICKHOUSE_ADDRESSES` | ClickHouse native TCP addresses as `host:port`, comma-separated, for example `localhost:9000`. The HTTP port is not supported. |
 | `TRACEPILOT_CLICKHOUSE_DATABASE`, `TRACEPILOT_CLICKHOUSE_USERNAME`, `TRACEPILOT_CLICKHOUSE_PASSWORD` | Your ClickHouse database and credentials. |
 | `TRACEPILOT_AUTH_JWT_SECRET` | A persistent random secret of at least 32 characters. Use `openssl rand -hex 32` if OpenSSL is installed, or the PowerShell example below. |
 
@@ -286,15 +286,32 @@ chmod 755 certs
 
 | Location | Production configuration |
 | --- | --- |
-| `backend/.env` | Set database endpoints reachable from the containers. Use PostgreSQL with `sslmode=verify-full` and ClickHouse over HTTPS. |
+| `backend/.env` | Set database endpoints reachable from the containers. Use PostgreSQL with `sslmode=verify-full`. Set `TRACEPILOT_CLICKHOUSE_TLS_ENABLED=true` and point `TRACEPILOT_CLICKHOUSE_ADDRESSES` at the secure native port, usually 9440. |
 | `backend/.env` | Generate three separate persistent secrets with `openssl rand -hex 32` for `TRACEPILOT_AUTH_JWT_SECRET`, `TRACEPILOT_AUTH_INGEST_JWT_SECRET`, and `TRACEPILOT_HTTP_METRICS_TOKEN`. |
 | `backend/.env` | Set `TRACEPILOT_HTTP_ALLOWED_ORIGINS` to the HTTPS console origin, `TRACEPILOT_HTTP_TRUSTED_PROXIES` to `172.30.90.1/32,172.30.90.3/32` for the supplied network. |
 | `frontend/.env` | Set `TRACEPILOT_API_UPSTREAM=http://tracepilot:8080`. |
 | `certs/` | Store public CA certificates here. Compose mounts the directory at `/etc/tracepilot`. Use mode `644` for public CA files so the backend can read them. Keep TLS private keys with the host proxy. |
 
-Set the PostgreSQL CA in the connection URL with `sslrootcert=/etc/tracepilot/postgres-ca.pem`. For a private ClickHouse CA, set `SSL_CERT_FILE=/etc/tracepilot/ca-bundle.pem` with the corresponding trust bundle. Use single quotes around values with literal `$` characters in Compose env files.
+Set the PostgreSQL CA in the connection URL with `sslrootcert=/etc/tracepilot/postgres-ca.pem`. For a private ClickHouse CA, set `TRACEPILOT_CLICKHOUSE_TLS_CA_FILE=/etc/tracepilot/clickhouse-ca.pem`. Use single quotes around values with literal `$` characters in Compose env files.
 
 Compose enables production validation and disables auto-migration during `serve`. The migration service uses the same backend image. Host ports bind to loopback (`8080` for the API, `8081` for the console, and `4318` for OTLP/HTTP). If you change the Compose subnet, update the gateway, static IPs, and trusted proxy CIDRs together. Keep the stop grace period longer than the request shutdown and pipeline drain deadlines.
+
+### Upgrading from `TRACEPILOT_CLICKHOUSE_URL`
+
+ClickHouse connections use the native TCP protocol through the official Go driver. `TRACEPILOT_CLICKHOUSE_URL` is no longer read, and startup fails until `TRACEPILOT_CLICKHOUSE_ADDRESSES` is set. Database schemas are unchanged.
+
+1. Allow the backend to reach the native port: 9000, or 9440 with TLS. Keep it on a private network.
+2. Replace the URL in `backend/.env`:
+
+   | Before | After |
+   | --- | --- |
+   | `TRACEPILOT_CLICKHOUSE_URL=http://db:8123` | `TRACEPILOT_CLICKHOUSE_ADDRESSES=db:9000` |
+   | `TRACEPILOT_CLICKHOUSE_URL=https://db:8443` | `TRACEPILOT_CLICKHOUSE_ADDRESSES=db:9440` and `TRACEPILOT_CLICKHOUSE_TLS_ENABLED=true` |
+
+3. If you relied on `SSL_CERT_FILE` for ClickHouse alone, use `TRACEPILOT_CLICKHOUSE_TLS_CA_FILE`.
+4. Run `migrate clickhouse status`, then restart the backend and check `/health/ready`.
+
+An HTTP proxy or load balancer in front of ClickHouse cannot carry the native protocol; use a TCP one. To roll back, deploy the previous image and restore `TRACEPILOT_CLICKHOUSE_URL`. The stored data needs no change.
 
 ### Start and verify
 
@@ -407,7 +424,7 @@ Escape a literal percent as `%%` in a template used by `fmt.Sprintf`.
 Keep SQL keywords uppercase and use four spaces for indentation. Short predicates,
 shared read-column lists and operational schema/retention statements may stay in Go.
 
-For a local ClickHouse and CH-UI stack, set `CLICKHOUSE_PASSWORD` and `CH_UI_SECRET_KEY`, then run `docker compose -f deploy/docker-compose.yaml up -d`. Keep the ClickHouse credentials in this stack consistent with `backend/.env`.
+For a local ClickHouse server, set `CLICKHOUSE_PASSWORD`, then run `docker compose -f deploy/docker-compose.yaml up -d`. Keep the ClickHouse credentials in this stack consistent with `backend/.env`.
 
 Run these checks after installing frontend dependencies with `npm --prefix frontend ci`.
 
@@ -423,21 +440,7 @@ npm --prefix frontend run build
 
 The frontend build outputs to `frontend/dist`. For browser checks, see the Playwright workflow in [CI](.github/workflows/ci.yml).
 
-Database integration tests run against disposable stores. Set `TRACEPILOT_INTEGRATION_TEST=1` and `TRACEPILOT_DATABASE_URL` to use a migrated PostgreSQL test database. Migration integration tests create and drop their own databases, so their PostgreSQL test role needs `CREATE DATABASE`. Enable ClickHouse integration with `TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1` and `TRACEPILOT_CLICKHOUSE_TEST_URL`.
-
-#### Container test harness
-
-`make test-docker` runs the CI checks in disposable containers with Docker or Podman: Go formatting, size, vet, staticcheck, build, and `go test -race` against fresh PostgreSQL and ClickHouse; the frontend audit, checks, tests, and build; then the full stack with Playwright browser tests. `make load-docker` adds a 60-second `cmd/loadgen` run at 500 spans and 500 logs per second with five console reads per second. Reports land in `bin/test-docker/`.
-
-| Variable | Effect |
-| --- | --- |
-| `STAGES` | Comma list of `backend`, `frontend`, `stack`, `e2e`, and `load` |
-| `KEEP_STACK=1` | Leave the stack running on loopback: console `:18081`, API `:18080`, OTLP `:18318` |
-| `SKIP_BUILD=1` | Reuse the images from an earlier run |
-| `CONTAINER_CLI` | Force `docker` or `podman` |
-| `TP_TEST_*` | Ports, images, and load rates from [`deploy/test/compose.yaml`](deploy/test/compose.yaml) |
-
-The harness uses only the fake secrets in [`deploy/test/backend.env`](deploy/test/backend.env) and never reads `backend/.env`.
+Database integration tests run against disposable stores. Set `TRACEPILOT_INTEGRATION_TEST=1` and `TRACEPILOT_DATABASE_URL` to use a migrated PostgreSQL test database. Migration integration tests create and drop their own databases, so their PostgreSQL test role needs `CREATE DATABASE`. Enable ClickHouse integration with `TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1` and `TRACEPILOT_CLICKHOUSE_TEST_ADDRESS` (a native `host:port`). Storage benchmarks run against the same server with `go -C backend test -run '^$' -bench . ./internal/storage/clickhouse/integration/`.
 
 ### Project structure
 
@@ -465,6 +468,8 @@ The independent flags `TRACEPILOT_DATABASE_AUTO_MIGRATE` and `TRACEPILOT_CLICKHO
 > The consolidated PostgreSQL baseline supports fresh databases. Installations on earlier per-table or grouped histories need a reviewed data transfer or transition migration. PostgreSQL `000002` drops the legacy `logs` table, and `000004` drops the legacy `spans`, `metric_data_points`, `services`, and span rollup tables. Neither copies rows to ClickHouse, so telemetry stored only in PostgreSQL is lost. Copy any logs you need with the previous release's backfill command before applying `000002`.
 
 The PostgreSQL baseline has no down migration. Inspect rollback SQL for later versions before using it. ClickHouse has no automatic downgrade. Its baseline targets fresh databases; recreate a ClickHouse database created by an earlier development build. Plan a separate data migration when changing an existing partition key.
+
+ClickHouse `000010` to `000013` rebuild `tracepilot_metric_points` with an hourly sort key and copy its rows. A test copy of 20 million points took two minutes. The copy runs under `TRACEPILOT_CLICKHOUSE_MIGRATION_TIMEOUT`; raise it for a larger table. Metric pages show only new points until the copy finishes, and the table briefly needs twice its disk space. If the copy fails, the journal is marked dirty: rerun step `000012` by hand (repeated rows merge), then record versions 12 and 13 as clean.
 
 PostgreSQL `000005` allows at most one super administrator. Before upgrading a database that has several, keep one and remove `platform_admin` from the others, or the migration fails.
 
@@ -522,6 +527,8 @@ The tool creates its own project, environment, and token. Use `-email` and `-pas
 To run a mixed workload, add `-projects 3 -metric-points-per-second 100`. The offered rates are split across the projects. To populate historical data before measuring, add `-prefill 5m -history 167h`. The prefill stage sends telemetry at the configured rates and spreads its timestamps across the specified history. Its duration controls how many records are sent. Size it for the retained volume you want to test and keep the timestamp range within your retention policy. Use `-read-window 24h` to query a day of retained data and `-duration 60m` for an hour-long measurement.
 
 </details>
+
+Release verification and known operational limits are tracked in [Release validation](docs/RELEASE_VALIDATION.md).
 
 ### Development roadmap
 
