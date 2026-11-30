@@ -37,10 +37,13 @@ type Registry struct {
 	gateWaitDuration   *prometheus.HistogramVec
 	gateActiveSlots    *prometheus.GaugeVec
 	clickHouse         clickHouseMetrics
+	liveDropped        prometheus.Counter
 }
 
 func New(version, commit, buildTime string) *Registry {
 	prometheusRegistry := prometheus.NewRegistry()
+	liveDropped := prometheus.NewCounter(prometheus.CounterOpts{Namespace: "tracepilot", Name: "live_dropped_events_total", Help: "Live preview events skipped for slow subscribers."})
+	prometheusRegistry.MustRegister(liveDropped)
 	httpRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "tracepilot",
 		Name:      "http_requests_total",
@@ -180,6 +183,7 @@ func New(version, commit, buildTime string) *Registry {
 	buildInfo.WithLabelValues(version, commit, buildTime, runtime.Version()).Set(1)
 
 	return &Registry{
+		liveDropped:        liveDropped,
 		prometheusRegistry: prometheusRegistry,
 		httpRequests:       httpRequests,
 		httpDuration:       httpDuration,

@@ -19,6 +19,17 @@ export function matchesLogFilters(log: LogRecord, params: URLSearchParams): bool
 }
 
 export function mergeLogs(live: LogRecord[], historical: LogRecord[]): LogRecord[] {
-  const ids = new Set(live.map((log) => log.event_id));
-  return [...live, ...historical.filter((log) => !ids.has(log.event_id))];
+	const full = new Map(historical.map((log) => [log.event_id, log]));
+	const ids = new Set(live.map((log) => log.event_id));
+	return [...live.map((log) => full.get(log.event_id) ?? log), ...historical.filter((log) => !ids.has(log.event_id))];
+}
+
+export function compareLogs(a: LogRecord, b: LogRecord): number {
+  const nanos = (value: string) => {
+    const milliseconds = Date.parse(value);
+    const fraction = value.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/)?.[1] ?? "";
+    return BigInt(Number.isFinite(milliseconds) ? milliseconds : 0) * 1_000_000n + BigInt(fraction.padEnd(9, "0").slice(3, 9));
+  };
+  const first = nanos(a.occurred_at), second = nanos(b.occurred_at);
+  return first === second ? b.event_id.localeCompare(a.event_id) : first > second ? -1 : 1;
 }

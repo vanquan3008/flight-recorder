@@ -7,16 +7,19 @@ type LiveStreamOptions = {
   credential: string;
   onLog?: (log: LogRecord) => void;
   onIncident?: (incident: Record<string, unknown>) => void;
+  onGap?: () => void;
 };
 
-export function useLiveStream({ enabled, credential, onLog, onIncident }: LiveStreamOptions) {
+export function useLiveStream({ enabled, credential, onLog, onIncident, onGap }: LiveStreamOptions) {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const scope = requestScopeKey();
   const onLogRef = useRef(onLog);
   const onIncidentRef = useRef(onIncident);
+  const onGapRef = useRef(onGap);
   onLogRef.current = onLog;
   onIncidentRef.current = onIncident;
+  onGapRef.current = onGap;
 
   useEffect(() => {
     if (!enabled || !credential) {
@@ -48,6 +51,7 @@ export function useLiveStream({ enabled, credential, onLog, onIncident }: LiveSt
             setConnected(true);
             setError(null);
             failures = 0;
+            onGapRef.current?.();
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
             let buffer = "";
@@ -70,6 +74,8 @@ export function useLiveStream({ enabled, credential, onLog, onIncident }: LiveSt
                       onLogRef.current(parsed.payload as LogRecord);
                     } else if (parsed.type === "incident" && onIncidentRef.current) {
                       onIncidentRef.current(parsed.payload as Record<string, unknown>);
+                    } else if (parsed.type === "gap") {
+                      onGapRef.current?.();
                     }
                   } catch {
                     // Ignore heartbeats or invalid JSON chunks

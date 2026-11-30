@@ -20,6 +20,13 @@ describe("useLiveStream", () => {
     vi.unstubAllGlobals();
   });
 
+  it("requests reconciliation after connecting and after an overflow gap", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(streamResponse('data: {"type":"gap","payload":{"reason":"slow_consumer"}}\n\n')));
+    const onGap = vi.fn();
+    renderHook(() => useLiveStream({ enabled: true, credential: "session", onGap }));
+    await waitFor(() => expect(onGap).toHaveBeenCalledTimes(2));
+  });
+
   it("refreshes an expired JWT and carries the project and environment on the stream", async () => {
     setAccessToken("expired-jwt");
     setProjectContext({ project: "alpha", environment: "production" });

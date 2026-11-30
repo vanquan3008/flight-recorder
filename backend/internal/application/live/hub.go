@@ -6,8 +6,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vanquan3008/tracepilot/internal/admission"
 	"github.com/vanquan3008/tracepilot/internal/domain/incident"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
+	"github.com/vanquan3008/tracepilot/internal/query"
 )
 
 const maxSubscribers = 256
@@ -20,9 +22,10 @@ type Event struct {
 }
 
 type streamSubscriber struct {
-	projectID     string
-	environmentID string
-	channel       chan Event
+	projectID      string
+	environmentID  string
+	channel        chan Event
+	releaseProject func()
 }
 
 type Hub struct {
@@ -31,13 +34,20 @@ type Hub struct {
 	nextID      uint64
 	done        chan struct{}
 	closed      bool
+	projects    *admission.Projects
+	onDrop      func(int)
 }
 
-func NewHub() *Hub {
-	return &Hub{
+func NewHub(onDrop ...func(int)) *Hub {
+	hub := &Hub{
 		subscribers: make(map[string]*streamSubscriber),
 		done:        make(chan struct{}),
+		projects:    admission.NewProjects(maxSubscribers),
 	}
+	if len(onDrop) > 0 {
+		hub.onDrop = onDrop[0]
+	}
+	return hub
 }
 
 func (hub *Hub) Subscribe(projectID, environmentID string) (<-chan Event, func(), bool) {
@@ -46,17 +56,25 @@ func (hub *Hub) Subscribe(projectID, environmentID string) (<-chan Event, func()
 		hub.mutex.Unlock()
 		return nil, nil, false
 	}
+	release, allowed := hub.projects.TryAcquire(projectID, 1)
+	if !allowed {
+		hub.mutex.Unlock()
+		return nil, nil, false
+	}
 	hub.nextID++
 	subID := fmt.Sprint(hub.nextID)
 	ch := make(chan Event, 64)
 	hub.subscribers[subID] = &streamSubscriber{
-		projectID: projectID, environmentID: environmentID, channel: ch,
+		projectID: projectID, environmentID: environmentID, channel: ch, releaseProject: release,
 	}
 	hub.mutex.Unlock()
 
 	unsubscribe := func() {
 		hub.mutex.Lock()
-		delete(hub.subscribers, subID)
+		if sub, found := hub.subscribers[subID]; found {
+			delete(hub.subscribers, subID)
+			sub.releaseProject()
+		}
 		hub.mutex.Unlock()
 	}
 
@@ -84,7 +102,22 @@ func (hub *Hub) Broadcast(event Event) {
 			select {
 			case sub.channel <- event:
 			default:
-				// Skip if client is slow to avoid blocking telemetry ingestion
+				dropped := 1
+				// Replace one queued event with an explicit gap; ingestion never waits.
+				select {
+				case previous := <-sub.channel:
+					if previous.Type != "gap" {
+						dropped++
+					}
+				default:
+				}
+				if hub.onDrop != nil {
+					hub.onDrop(dropped)
+				}
+				select {
+				case sub.channel <- Event{Type: "gap", ProjectID: event.ProjectID, EnvironmentID: event.EnvironmentID, Payload: map[string]string{"reason": "slow_consumer"}}:
+				default:
+				}
 			}
 		}
 	}
@@ -93,21 +126,15 @@ func (hub *Hub) Broadcast(event Event) {
 func (hub *Hub) BroadcastEvents(events []telemetry.Event) {
 	for _, event := range events {
 		if event.Signal == telemetry.SignalLog || event.Type == telemetry.EventLog {
+			record, err := query.LogRecordOf(event)
+			if err != nil {
+				continue
+			}
 			hub.Broadcast(Event{
 				Type:          "log",
 				ProjectID:     event.ProjectID,
 				EnvironmentID: event.EnvironmentID,
-				Payload: map[string]any{
-					"event_id":            event.ID,
-					"service_name":        event.ServiceName,
-					"occurred_at":         event.Timestamp.Format(time.RFC3339Nano),
-					"severity_text":       event.Severity,
-					"severity_number":     event.SeverityNumber,
-					"body":                event.LogBody,
-					"resource_attributes": event.ResourceAttributes,
-					"trace_id":            event.TraceID,
-					"span_id":             event.SpanID,
-				},
+				Payload:       record,
 			})
 		}
 		if incident.Candidate(event) {

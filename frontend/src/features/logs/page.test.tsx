@@ -101,3 +101,13 @@ it("toggles live tail streaming mode", async () => {
   fireEvent.click(liveBtn);
   expect(liveBtn.getAttribute("aria-pressed")).toBe("true");
 });
+
+it("coalesces overflow gaps without cancelling and restarting a request per event", async () => {
+  const fetch = open("#/logs");
+  fetch.mockImplementation((input: string) => String(input).includes("/api/v1/live/stream")
+    ? new Response('data: {"type":"gap"}\n\n'.repeat(100), { headers: { "Content-Type": "text/event-stream" } })
+    : respond({ data: logs }));
+  fireEvent.click(await screen.findByRole("button", { name: /Live tail/ }));
+  await waitFor(() => expect(fetch.mock.calls.filter(([path]) => String(path).includes("/live/stream")).length).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+  expect(fetch.mock.calls.filter(([path]) => String(path).startsWith("/api/v1/logs")).length).toBeLessThanOrEqual(3);
+});

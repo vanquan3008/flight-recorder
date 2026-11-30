@@ -1,8 +1,12 @@
 package live
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/vanquan3008/tracepilot/internal/query"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
@@ -40,6 +44,39 @@ func TestStreamHubSubscribeAndBroadcast(t *testing.T) {
 	}
 }
 
+func TestLiveLogKeepsTheFullResponseContract(t *testing.T) {
+	hub := NewHub()
+	events, stop, _ := hub.Subscribe("project", "environment")
+	defer stop()
+	at := time.Now().UTC()
+	hub.BroadcastEvents([]telemetry.Event{{ID: "full", Signal: telemetry.SignalLog, ProjectID: "project", EnvironmentID: "environment",
+		Timestamp: at, ObservedTimestamp: at, LogBody: "message", ScopeName: "logger", ScopeVersion: "1", DroppedAttributes: 3,
+		RecordAttributes: map[string]any{"retry": 2}, ScopeAttributes: map[string]any{"enabled": true}}})
+	record := (<-events).Payload.(query.LogRecord)
+	var attributes map[string]string
+	if err := json.Unmarshal(record.Attributes, &attributes); err != nil {
+		t.Fatal(err)
+	}
+	if record.ObservedAt == nil || record.ScopeName != "logger" || record.DroppedAttributesCount != 3 || attributes["retry"] != "2" || string(record.ScopeAttributes) != `{"enabled":"true"}` {
+		t.Fatalf("incomplete live record: %+v", record)
+	}
+}
+
+func TestSlowSubscriberReceivesAnExplicitGap(t *testing.T) {
+	hub := NewHub()
+	events, stop, _ := hub.Subscribe("project", "environment")
+	defer stop()
+	for range 65 {
+		hub.Broadcast(Event{Type: "log", ProjectID: "project", EnvironmentID: "environment"})
+	}
+	for range 64 {
+		if (<-events).Type == "gap" {
+			return
+		}
+	}
+	t.Fatal("overflow silently discarded events")
+}
+
 func TestStreamUsesSeverityNumberForLogAndIncident(t *testing.T) {
 	hub := NewHub()
 	defer hub.Close()
@@ -53,7 +90,7 @@ func TestStreamUsesSeverityNumberForLogAndIncident(t *testing.T) {
 			if event.Type != kind {
 				t.Fatalf("got %s want %s", event.Type, kind)
 			}
-			if kind == "log" && event.Payload.(map[string]any)["severity_number"] != int32(20) {
+			if kind == "log" && event.Payload.(query.LogRecord).SeverityNumber != int32(20) {
 				t.Fatal("live log lost severity number")
 			}
 		default:
@@ -110,8 +147,8 @@ func TestStreamHubBroadcastEvents(t *testing.T) {
 				t.Fatalf("expected environment ID %s, got %s", envID, ev.EnvironmentID)
 			}
 			if ev.Type == "log" {
-				payload, ok := ev.Payload.(map[string]any)
-				if !ok || payload["body"] != "user clicked buy" {
+				payload, ok := ev.Payload.(query.LogRecord)
+				if !ok || string(payload.Body) != `"user clicked buy"` {
 					t.Fatalf("log body = %#v", ev.Payload)
 				}
 			}
@@ -179,8 +216,8 @@ func TestUnsubscribeStopsDeliveryAndReleasesCapacity(t *testing.T) {
 		t.Fatalf("unsubscribed client received %+v", event)
 	default:
 	}
-	for range maxSubscribers {
-		if _, _, admitted := hub.Subscribe("project", "environment"); !admitted {
+	for index := range maxSubscribers {
+		if _, _, admitted := hub.Subscribe(fmt.Sprint(index%4), "environment"); !admitted {
 			t.Fatal("unsubscribe did not release capacity")
 		}
 	}
@@ -189,8 +226,8 @@ func TestUnsubscribeStopsDeliveryAndReleasesCapacity(t *testing.T) {
 func TestStreamHubBoundsSubscribers(t *testing.T) {
 	hub := NewHub()
 	unsubscribe := make([]func(), 0, maxSubscribers)
-	for range maxSubscribers {
-		_, stop, admitted := hub.Subscribe("project", "environment")
+	for index := range maxSubscribers {
+		_, stop, admitted := hub.Subscribe(fmt.Sprint(index%4), "environment")
 		if !admitted {
 			t.Fatal("subscription was rejected before reaching the limit")
 		}

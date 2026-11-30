@@ -136,7 +136,7 @@ func runServer(arguments []string) int {
 	otlpReceiver := buildOTLPReceiver(cfg, ingestionPipeline, metricsPipeline, selfMetrics, tokenCache, scopes)
 	otlpServer := ingestotlp.NewServer(cfg, otlpReceiver)
 
-	streamHub := live.NewHub()
+	streamHub := live.NewHub(selfMetrics.ObserveLiveDropped)
 	ingestionPipeline.SetOnPersist(streamHub.BroadcastEvents)
 	detect := buildObservabilityDetectionFunc(scopes, telemetryStore, database, selfMetrics, time.Now)
 

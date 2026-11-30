@@ -1,7 +1,7 @@
 import { secondaryButtonClass } from "../../shared/ui/styles";
 import { Columns, Radio, Rows } from "lucide-react";
 import type { FormEvent } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../shared/session";
 import { compactSearchParams, pageItems, queryString, useLiveStream, usePagedQuery } from "../../shared/api";
@@ -16,9 +16,10 @@ import {
   TimeWindowFilter,
   useTimeWindow,
 } from "../../shared/ui";
-import { matchesLogFilters, mergeLogs } from "./log-model";
+import { compareLogs, matchesLogFilters, mergeLogs } from "./log-model";
 import { LogFilters } from "./log-filters";
 import { LogTable } from "./log-table";
+import { liveLogRefreshInterval, useLiveLogs } from "./use-live-logs";
 
 const filterNames = ["service", "severity", "search", "traceId", "spanId"];
 
@@ -29,17 +30,14 @@ export function LogsPage() {
   const window = useTimeWindow();
   const [liveTail, setLiveTail] = useState(false);
   const [liveLogs, setLiveLogs] = useState<LogRecord[]>([]);
+  const [streamGap, setStreamGap] = useState(false);
+  const lastGapRefresh = useRef(0);
   const [density, setDensity] = useState<"compact" | "expanded">("compact");
 
   const onLiveLog = useCallback((newLog: LogRecord) => {
+    if (!matchesLogFilters(newLog, params)) return;
     setLiveLogs((prev) => [newLog, ...prev.filter((item) => item.event_id !== newLog.event_id)].slice(0, 100));
-  }, []);
-
-  const { connected, error: streamError } = useLiveStream({
-    enabled: liveTail,
-    credential,
-    onLog: onLiveLog,
-  });
+  }, [params]);
 
   const traceID = params.get("traceId") || "";
   const anyTime = Boolean(traceID) && ((!params.has("range") && !params.has("from") && !params.has("to")) || params.get("range") === "any");
@@ -48,6 +46,20 @@ export function LogsPage() {
   const values = Object.fromEntries(filterNames.map((name) => [name, params.get(name) || undefined]));
   const path = `/api/v1/logs?${queryString({ ...values, from: anyTime ? undefined : window.from, to: anyTime ? undefined : window.to })}`;
   const query = usePagedQuery<LogRecord>(["logs"], path, credential, !searchNeedsWindow);
+  const liveQuery = useLiveLogs(liveTail && !searchNeedsWindow, credential, values, window.duration, anyTime);
+  useEffect(() => {
+    if (!liveTail || !liveQuery.data) return;
+    setLiveLogs((previous) => mergeLogs(previous, liveQuery.data.data)
+      .sort(compareLogs).slice(0, 100));
+  }, [liveTail, liveQuery.data]);
+  const onGap = useCallback(() => {
+    setStreamGap(true);
+    const now = Date.now();
+    if (searchNeedsWindow || now - lastGapRefresh.current < liveLogRefreshInterval) return;
+    lastGapRefresh.current = now;
+    void liveQuery.refetch({ cancelRefetch: false });
+  }, [liveQuery.refetch, searchNeedsWindow]);
+  const { connected, error: streamError } = useLiveStream({ enabled: liveTail && !searchNeedsWindow, credential, onLog: onLiveLog, onGap });
   const pagedLogs = pageItems(query.data?.pages);
   const filteredLive = liveLogs.filter((log) => matchesLogFilters(log, params));
   const logs = liveTail ? mergeLogs(filteredLive, pagedLogs) : pagedLogs;
@@ -75,6 +87,7 @@ export function LogsPage() {
               type="button"
               className={`button-secondary ${secondaryButtonClass} compact px-2.5 py-1 text-[11.5px] live-tail-btn h-8 rounded-full px-3 py-0 ${liveTail ? "border-accent bg-accent/12 text-accent active" : ""}`}
               aria-pressed={liveTail}
+              disabled={!liveTail && searchNeedsWindow}
               onClick={() => {
                 setLiveTail(!liveTail);
                 if (liveTail) setLiveLogs([]);
@@ -103,6 +116,8 @@ export function LogsPage() {
         </p>
       )}
       {streamError && <ErrorState error={streamError} />}
+      {liveTail && streamGap && <p role="status" className="muted mb-3 text-xs">Live tail is a preview of recent logs. Results refresh from storage every 5 seconds, including after reconnects or slow delivery. Use historical search to investigate the full window.</p>}
+      {liveTail && liveQuery.isError && <ErrorState error={liveQuery.error} retry={() => void liveQuery.refetch()} />}
 
       <div className="log-toolbar-bar mb-4 flex w-full flex-wrap items-start justify-between gap-3 max-md:mb-3">
         <LogFilters params={params} formKey={filterNames.map((name) => params.get(name) || "").join("|")} active={active}

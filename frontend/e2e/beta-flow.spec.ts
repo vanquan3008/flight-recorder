@@ -68,6 +68,22 @@ test("live tail authenticates in its scope, filters events and deduplicates pers
   expect(stream.headers["x-environment"]).toBe("production");
 });
 
+test("live tail reconciles a stored log even when no SSE event arrives", async ({ page }) => {
+  await mockConsole(page);
+  let snapshots = 0;
+  await page.route("**/api/v1/live/stream", (route) => route.abort());
+  await page.route("**/api/v1/logs?**", async (route) => {
+    snapshots++;
+    const data = snapshots < 3 ? [] : [{ event_id: "remote-log", occurred_at: new Date().toISOString(), service_name: "remote", severity_text: "INFO", body: "accepted by another replica", attributes: { "remote.attribute": "preserved" }, resource_attributes: {} }];
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ data }) });
+  });
+  await page.goto(`/logs?project=${projectID}`);
+  await page.getByRole("button", { name: "Live tail", exact: true }).click();
+  await expect(page.getByText("accepted by another replica", { exact: true })).toBeVisible({ timeout: 12_000 });
+  await page.getByRole("button", { name: "Expand log details" }).click();
+  await expect(page.getByText("remote.attribute", { exact: true })).toBeVisible();
+});
+
 test("keeps a 24-hour window and environment through topology, logs and traces", async ({ page }) => {
   const seen = await mockConsole(page);
   await page.goto(`/topology?project=${projectID}&range=24h&to=2026-10-02T00:00:00Z`);
