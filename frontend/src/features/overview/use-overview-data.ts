@@ -24,17 +24,20 @@ export function useOverviewData(from: string, to: string) {
   const quality = useQuery({
     queryKey: ["overview", qualityPath],
     queryFn: ({ signal }: { signal: AbortSignal }) => api<TelemetryQuality>(qualityPath, credential, { signal }),
+    enabled: !incidents.isPending && !traces.isPending,
   });
 
   const performance = useQuery({
     queryKey: ["performance", performancePath],
     queryFn: ({ signal }) => api<RequestPerformance>(performancePath, credential, { signal }),
+    enabled: !incidents.isPending && !traces.isPending,
   });
 
   const isPending = incidents.isPending || traces.isPending;
   const error = incidents.isError ? incidents.error : traces.isError ? traces.error : null;
-  const refetch = () => {
-    [incidents, traces, quality, performance].forEach((q) => void q.refetch());
+  const refetch = async () => {
+    await Promise.all([incidents.refetch(), traces.refetch()]);
+    await Promise.all([quality.refetch(), performance.refetch()]);
   };
 
   return {
