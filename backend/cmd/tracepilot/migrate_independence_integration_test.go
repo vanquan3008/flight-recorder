@@ -5,9 +5,6 @@ import (
 	"os"
 	"testing"
 	"time"
-
-	"github.com/vanquan3008/tracepilot/internal/config"
-	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/clienttest"
 )
 
 func TestPostgresMigrationCommandDoesNotRequireClickHouseIntegration(t *testing.T) {
@@ -15,7 +12,7 @@ func TestPostgresMigrationCommandDoesNotRequireClickHouseIntegration(t *testing.
 		t.Skip("requires a disposable PostgreSQL database")
 	}
 	t.Setenv("TRACEPILOT_APP_PRODUCTION", "false")
-	t.Setenv("TRACEPILOT_CLICKHOUSE_URL", "invalid")
+	t.Setenv("TRACEPILOT_CLICKHOUSE_ADDRESSES", "invalid")
 	t.Setenv("TRACEPILOT_CLICKHOUSE_REQUEST_TIMEOUT", "invalid")
 	t.Setenv("TRACEPILOT_CLICKHOUSE_AUTO_MIGRATE", "invalid")
 	t.Setenv("TRACEPILOT_STORAGE_RETENTION_MAX_AGE", "invalid")
@@ -30,11 +27,10 @@ func TestClickHouseMigrationCommandDoesNotRequirePostgresIntegration(t *testing.
 	if os.Getenv("TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST") != "1" {
 		t.Skip("requires a disposable ClickHouse instance")
 	}
-	cfg := config.ClickHouseConfig{URL: os.Getenv("TRACEPILOT_CLICKHOUSE_TEST_URL"),
-		Database: fmt.Sprintf("tracepilot_independent_%d", time.Now().UnixNano())}
-	defer clienttest.DropDatabase(t, cfg)
+	cfg := testClickHouse(fmt.Sprintf("tracepilot_independent_%d", time.Now().UnixNano()))
+	defer dropClickHouseDatabase(t, cfg)
 	t.Setenv("TRACEPILOT_APP_PRODUCTION", "false")
-	t.Setenv("TRACEPILOT_CLICKHOUSE_URL", cfg.URL)
+	t.Setenv("TRACEPILOT_CLICKHOUSE_ADDRESSES", cfg.Addresses[0])
 	t.Setenv("TRACEPILOT_CLICKHOUSE_DATABASE", cfg.Database)
 	t.Setenv("TRACEPILOT_CLICKHOUSE_USERNAME", "default")
 	t.Setenv("TRACEPILOT_CLICKHOUSE_PASSWORD", "")

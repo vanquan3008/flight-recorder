@@ -9,7 +9,7 @@ func TestMigrationConfigurationRequiresOnlySelectedDatabase(t *testing.T) {
 			if database == "postgres" {
 				t.Setenv("TRACEPILOT_DATABASE_URL", "postgres://migration-test")
 			} else {
-				t.Setenv("TRACEPILOT_CLICKHOUSE_URL", "http://migration-test:8123")
+				t.Setenv("TRACEPILOT_CLICKHOUSE_ADDRESSES", "migration-test:9000")
 			}
 			if _, err := LoadMigrations(database); err != nil {
 				t.Fatalf("%s migration requires the other database: %v", database, err)
@@ -29,12 +29,12 @@ func TestMigrationIgnoresUnrelatedConfiguration(t *testing.T) {
 			t.Setenv("TRACEPILOT_HTTP_MAX_HEADER_BYTES", "invalid")
 			if database == "postgres" {
 				t.Setenv("TRACEPILOT_DATABASE_URL", "postgres://migration-test")
-				t.Setenv("TRACEPILOT_CLICKHOUSE_URL", "invalid")
+				t.Setenv("TRACEPILOT_CLICKHOUSE_ADDRESSES", "invalid")
 				t.Setenv("TRACEPILOT_CLICKHOUSE_REQUEST_TIMEOUT", "invalid")
 				t.Setenv("TRACEPILOT_CLICKHOUSE_AUTO_MIGRATE", "invalid")
 				t.Setenv("TRACEPILOT_STORAGE_RETENTION_MAX_AGE", "invalid")
 			} else {
-				t.Setenv("TRACEPILOT_CLICKHOUSE_URL", "http://migration-test:8123")
+				t.Setenv("TRACEPILOT_CLICKHOUSE_ADDRESSES", "migration-test:9000")
 				t.Setenv("TRACEPILOT_DATABASE_URL", "invalid")
 				t.Setenv("TRACEPILOT_DATABASE_MAX_CONNECTIONS", "invalid")
 				t.Setenv("TRACEPILOT_DATABASE_AUTO_MIGRATE", "invalid")

@@ -3,8 +3,8 @@ SELECT
     target_type,
     target_name,
     edge_kind,
-    count() AS call_count,
-    countIf(status_code = 'ERROR') AS error_count,
+    toInt64(count()) AS call_count,
+    toInt64(countIf(status_code = 'ERROR')) AS error_count,
     toInt64(avg(duration_ns)) AS average_latency_nanos,
     toInt64(quantileTDigest(0.95)(duration_ns)) AS p95_latency_nanos,
     arraySlice(arraySort(groupUniqArray(trace_id)), 1, 5) AS trace_ids
@@ -42,4 +42,3 @@ FROM (
 )%s
 GROUP BY source_name, target_type, target_name, edge_kind
 ORDER BY source_name, target_type, target_name%s
-FORMAT JSONEachRow

@@ -78,8 +78,8 @@ type slowServicesFastLogsBackend struct {
 	*slowServicesBackend
 }
 
-func (slowServicesFastLogsBackend) ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, error) {
-	return []query.LogRecord{}, nil
+func (slowServicesFastLogsBackend) ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, bool, error) {
+	return []query.LogRecord{}, false, nil
 }
 
 func TestLogReadsDoNotQueueBehindSlowQueries(t *testing.T) {

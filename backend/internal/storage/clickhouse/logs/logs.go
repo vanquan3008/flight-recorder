@@ -1,9 +1,7 @@
 package logs
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -42,50 +40,59 @@ func (store *Logs) insertLogs(ctx context.Context, projectID, environmentID stri
 	return client.Insert(ctx, store.client, "tracepilot_log_records", rows)
 }
 
-// ListLogs returns Limit+1 rows to signal another page. It reads keys first,
-// then full rows within the page's time range, so bodies are read for one page.
-func (store *Logs) ListLogs(ctx context.Context, projectID string, filter query.LogFilter) ([]query.LogRecord, error) {
+// ListLogs reads matching keys first, then only their full records. Pages stop
+// at either the row or byte budget; more is independent of the returned count.
+func (store *Logs) ListLogs(ctx context.Context, projectID string, filter query.LogFilter) ([]query.LogRecord, bool, error) {
 	if filter.Limit < 1 || filter.Limit > 1000 {
-		return nil, errors.New("log limit must be between 1 and 1000")
+		return nil, false, errors.New("log limit must be between 1 and 1000")
 	}
 	where, parameters, err := store.logFilter(projectID, filter)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	parameters["limit"] = strconv.Itoa(filter.Limit + 1)
 	keys, err := store.readLogKeys(ctx, fmt.Sprintf(listLogKeysSQL, strings.Join(where, " AND "), client.FinalSettings), parameters)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(keys) == 0 {
-		return []query.LogRecord{}, nil
+		return []query.LogRecord{}, false, nil
 	}
-	page := filter
-	page.From, page.To = keys[len(keys)-1].OccurredAt, keys[0].OccurredAt
-	where, parameters, err = store.logFilter(projectID, page)
+	where, parameters, err = client.Scope(projectID, filter.EnvironmentID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	where = client.AddTime(where, parameters, "occurred_at", "page_from", ">=", keys[len(keys)-1].OccurredAt)
+	where = client.AddTime(where, parameters, "occurred_at", "page_to", "<=", keys[0].OccurredAt)
+	ids := make([]string, len(keys))
+	for index, key := range keys {
+		ids[index] = key.ID
+	}
+	where = append(where, client.InUUIDs("event_id", "event_", ids, parameters))
 	parameters["limit"] = strconv.Itoa(len(keys))
-	return store.readLogs(ctx, fmt.Sprintf(listLogsSQL, Columns, strings.Join(where, " AND "), client.FinalSettings), parameters)
+	rows, err := store.client.Query(ctx, fmt.Sprintf(listLogsSQL, Columns, strings.Join(where, " AND "), client.FinalSettings), parameters,
+		client.Settings{"max_block_size": 1, "preferred_block_size_bytes": 1 << 20})
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	return readLogPage(rows, filter.Limit)
 }
 
 type logKey struct {
-	OccurredAt time.Time `json:"occurred_at"`
-	ID         string    `json:"id"`
+	OccurredAt time.Time `ch:"occurred_at"`
+	ID         string    `ch:"id"`
 }
 
 func (store *Logs) readLogKeys(ctx context.Context, sql string, parameters map[string]string) ([]logKey, error) {
-	data, err := store.client.Execute(ctx, sql, parameters, nil, false)
+	keys, err := client.QueryRows[logKey](ctx, store.client, sql, parameters)
 	if err != nil {
 		return nil, err
 	}
-	keys := []logKey{}
-	for key, err := range client.DecodeJSONRows[logKey](bytes.NewReader(data)) {
-		if err != nil || key.OccurredAt.IsZero() || !telemetry.ValidUUID(key.ID) {
+	for _, key := range keys {
+		if key.OccurredAt.IsZero() || !telemetry.ValidUUID(key.ID) {
 			return nil, errors.New("decode ClickHouse logs")
 		}
-		keys = append(keys, *key)
 	}
 	return keys, nil
 }
@@ -114,15 +121,12 @@ func (store *Logs) GetLogSince(ctx context.Context, projectID, environmentID, ev
 }
 
 func (store *Logs) readLogs(ctx context.Context, sql string, parameters map[string]string) ([]query.LogRecord, error) {
-	data, err := store.client.Execute(ctx, sql, parameters, nil, false)
+	rows, err := client.QueryRows[storedLog](ctx, store.client, sql, parameters)
 	if err != nil {
 		return nil, err
 	}
-	records := []query.LogRecord{}
-	for row, err := range client.DecodeJSONRows[storedLog](bytes.NewReader(data)) {
-		if err != nil {
-			return nil, errors.New("decode ClickHouse logs")
-		}
+	records := make([]query.LogRecord, 0, len(rows))
+	for _, row := range rows {
 		record, err := row.record()
 		if err != nil {
 			return nil, err
@@ -130,6 +134,11 @@ func (store *Logs) readLogs(ctx context.Context, sql string, parameters map[stri
 		records = append(records, record)
 	}
 	return records, nil
+}
+
+type logCounts struct {
+	Logs         int64 `ch:"logs"`
+	Uncorrelated int64 `ch:"uncorrelated"`
 }
 
 func (store *Logs) LogQuality(ctx context.Context, projectID, environmentID, service string, from, to time.Time) (logs, uncorrelated int64, err error) {
@@ -140,13 +149,12 @@ func (store *Logs) LogQuality(ctx context.Context, projectID, environmentID, ser
 	where = client.AddTime(where, parameters, "occurred_at", "from", ">=", from)
 	where = client.AddTime(where, parameters, "occurred_at", "to", "<=", to)
 	where = client.AddEquals(where, parameters, [3]string{"service_name", "service", service})
-	data, err := store.client.Execute(ctx, fmt.Sprintf(logQualitySQL, strings.Join(where, " AND "), client.FinalSettings), parameters, nil, false)
+	rows, err := client.QueryRows[logCounts](ctx, store.client, fmt.Sprintf(logQualitySQL, strings.Join(where, " AND "), client.FinalSettings), parameters)
 	if err != nil {
 		return 0, 0, err
 	}
-	var result struct{ Logs, Uncorrelated int64 }
-	if err := json.Unmarshal(data, &result); err != nil {
+	if len(rows) != 1 {
 		return 0, 0, errors.New("decode ClickHouse log counts")
 	}
-	return result.Logs, result.Uncorrelated, nil
+	return rows[0].Logs, rows[0].Uncorrelated, nil
 }

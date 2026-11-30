@@ -1,12 +1,6 @@
-// Package migrations provides pure status helpers. Each database adapter owns
-// its migration engine, version sequence and journal independently.
 package migrations
 
-import (
-	"fmt"
-
-	"github.com/vanquan3008/tracepilot/db"
-)
+import "github.com/vanquan3008/tracepilot/db"
 
 type Status struct {
 	Version uint
@@ -25,8 +19,4 @@ func NewStatus(history []db.Migration, version uint, dirty bool) Status {
 		}
 	}
 	return state
-}
-
-func (state Status) String() string {
-	return fmt.Sprintf("version: %d, target: %d, dirty: %t, pending: %v", state.Version, state.Target, state.Dirty, state.Pending)
 }

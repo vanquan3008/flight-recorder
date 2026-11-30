@@ -3,12 +3,23 @@ package retention
 import (
 	"context"
 	"time"
+
+	"github.com/vanquan3008/tracepilot/internal/query"
 )
 
 // policyLocks keeps retention changes serialized with the cleanup they govern.
 type policyLocks interface {
 	WithLongestRetention(context.Context, time.Time, time.Duration, func(time.Time) error) error
 	WithProjectRetention(context.Context, string, time.Time, time.Duration, func(time.Time) error) error
+}
+
+func (maintenance *TelemetryMaintenance) StorageUsage(ctx context.Context) ([]query.StorageUsage, error) {
+	if source, ok := maintenance.telemetry.(interface {
+		StorageUsage(context.Context) ([]query.StorageUsage, error)
+	}); ok {
+		return source.StorageUsage(ctx)
+	}
+	return nil, nil
 }
 
 type telemetryExpirer interface {

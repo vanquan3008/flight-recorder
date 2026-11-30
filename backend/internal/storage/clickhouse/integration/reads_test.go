@@ -8,7 +8,6 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/domain/analysis"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/query"
-	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/clienttest"
 )
 
 // readFixture stores one trace: an api SERVER root, an orders SERVER child and
@@ -16,7 +15,7 @@ import (
 func readFixture(t *testing.T, store *testStore, at time.Time) (root, child, query_ telemetry.Event) {
 	t.Helper()
 	span := func(identity, service, spanID, parent string, kind int32, offset, duration time.Duration) telemetry.Event {
-		event := clienttest.Span(at.Add(offset), identity)
+		event := testSpan(at.Add(offset), identity)
 		event.ServiceName, event.SpanID, event.ParentSpanID, event.SpanKind, event.Duration = service, spanID, parent, kind, duration
 		event.TraceID, event.Status, event.Operation, event.RecordAttributes = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "OK", "GET /orders", map[string]any{"http.route": "/orders"}
 		return event

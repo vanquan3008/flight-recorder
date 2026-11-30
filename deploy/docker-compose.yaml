@@ -16,7 +16,6 @@ services:
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
 
     ports:
-      - "127.0.0.1:8123:8123"
       - "127.0.0.1:9000:9000"
 
     volumes:
@@ -42,40 +41,6 @@ services:
     networks:
       - backend
 
-  # ============================================================================
-  # CLICKHOUSE WEB UI
-  # ============================================================================
-  clickhouse-ui:
-    image: ghcr.io/caioricciuti/ch-ui:latest
-    container_name: tracepilot-clickhouse-ui
-    hostname: clickhouse-ui
-    restart: unless-stopped
-    init: true
-
-    depends_on:
-      clickhouse:
-        condition: service_healthy
-
-    environment:
-      PORT: "3488"
-      APP_URL: http://localhost:3488
-      APP_SECRET_KEY: ${CH_UI_SECRET_KEY:?CH_UI_SECRET_KEY is required}
-      DATABASE_PATH: /app/data/ch-ui.db
-      CLICKHOUSE_URL: http://clickhouse:8123
-      CONNECTION_NAME: "TracePilot ClickHouse"
-      ALLOWED_ORIGINS: http://localhost:3488
-      ALLOW_LOGIN_URL: "false"
-      SESSION_MAX_AGE: "604800"
-
-    ports:
-      - "127.0.0.1:3488:3488"
-
-    volumes:
-      - clickhouse_ui_data:/app/data
-
-    networks:
-      - backend
-
 # ==============================================================================
 # PERSISTENT VOLUMES
 # ==============================================================================
@@ -84,9 +49,6 @@ volumes:
     driver: local
 
   clickhouse_logs:
-    driver: local
-
-  clickhouse_ui_data:
     driver: local
 
 # ==============================================================================

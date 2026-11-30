@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/clienttest"
-
 	"github.com/jackc/pgx/v5"
 
 	"github.com/vanquan3008/tracepilot/internal/config"
@@ -42,10 +40,9 @@ func TestAutoMigrationInitializesBothDatabasesOnlyWhenEnabledIntegration(t *test
 	endpoint.Path = "/" + name
 	cfg := config.Config{Database: config.DatabaseConfig{URL: endpoint.String(), MaxConnections: 2,
 		ConnectTimeout: time.Second, MaxConnectionLifetime: time.Minute, MaxConnectionIdleTime: time.Minute, HealthCheckPeriod: time.Minute},
-		ClickHouse: config.ClickHouseConfig{URL: os.Getenv("TRACEPILOT_CLICKHOUSE_TEST_URL"), Database: name,
-			Username: "default", RequestTimeout: 5 * time.Second, MaxConnections: 2}}
-	defer clienttest.DropDatabase(t, cfg.ClickHouse)
-	store, err := openDatabases(ctx, cfg)
+		ClickHouse: testClickHouse(name)}
+	defer dropClickHouseDatabase(t, cfg.ClickHouse)
+	store, err := openDatabases(ctx, cfg, nil)
 	if store != nil {
 		store.lifecycle.Close()
 		t.Fatal("uninitialized storage was accepted with auto migration disabled")
@@ -57,7 +54,7 @@ func TestAutoMigrationInitializesBothDatabasesOnlyWhenEnabledIntegration(t *test
 	if err != nil || state.Version != 0 {
 		t.Fatalf("disabled startup changed PostgreSQL: %+v, %v", state, err)
 	}
-	logs, err := clickhouse.New(cfg.ClickHouse)
+	logs, err := clickhouse.New(cfg.ClickHouse, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +64,7 @@ func TestAutoMigrationInitializesBothDatabasesOnlyWhenEnabledIntegration(t *test
 		t.Fatalf("disabled startup changed ClickHouse: %+v, %v", chState, err)
 	}
 	cfg.Database.AutoMigrate = true
-	store, err = openDatabases(ctx, cfg)
+	store, err = openDatabases(ctx, cfg, nil)
 	if store != nil {
 		store.lifecycle.Close()
 		t.Fatal("PostgreSQL-only auto migration also initialized ClickHouse")
@@ -86,7 +83,7 @@ func TestAutoMigrationInitializesBothDatabasesOnlyWhenEnabledIntegration(t *test
 	cfg.Database.AutoMigrate = false
 	cfg.ClickHouse.AutoMigrate = true
 	for range 2 {
-		store, err := openDatabases(ctx, cfg)
+		store, err := openDatabases(ctx, cfg, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +110,7 @@ func TestAutoMigrationInitializesBothDatabasesOnlyWhenEnabledIntegration(t *test
 		t.Fatal(err)
 	}
 	cfg.Database.AutoMigrate = true
-	store, err = openDatabases(ctx, cfg)
+	store, err = openDatabases(ctx, cfg, nil)
 	if store != nil {
 		store.lifecycle.Close()
 		t.Fatal("dirty schema allowed startup")

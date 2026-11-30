@@ -4,4 +4,3 @@ SELECT
 FROM tracepilot_trace_index
 WHERE %s
 HAVING count() > 0
-FORMAT JSONEachRow

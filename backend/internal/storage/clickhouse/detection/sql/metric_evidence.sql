@@ -16,4 +16,3 @@ FROM tracepilot_metric_points FINAL
 WHERE %s
   AND bitAnd(flags, 1) = 0
 ORDER BY series_id, occurred_at, id%s
-FORMAT JSONEachRow

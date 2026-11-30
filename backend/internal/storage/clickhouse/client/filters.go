@@ -1,49 +1,10 @@
 package client
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
-	"errors"
-	"io"
-	"iter"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// QueryRows runs a JSONEachRow query and decodes every row.
-func QueryRows[T any](ctx context.Context, client *Client, sql string, parameters map[string]string) ([]T, error) {
-	data, err := client.Execute(ctx, sql, parameters, nil, false)
-	if err != nil {
-		return nil, err
-	}
-	rows := []T{}
-	for row, err := range DecodeJSONRows[T](bytes.NewReader(data)) {
-		if err != nil {
-			return nil, errors.New("decode ClickHouse rows")
-		}
-		rows = append(rows, *row)
-	}
-	return rows, nil
-}
-
-// DecodeJSONRows streams JSONEachRow rows and reports a truncated response as an error.
-func DecodeJSONRows[T any](source io.Reader) iter.Seq2[*T, error] {
-	return func(yield func(*T, error) bool) {
-		decoder := json.NewDecoder(source)
-		for {
-			var row T
-			err := decoder.Decode(&row)
-			if errors.Is(err, io.EOF) {
-				return
-			}
-			if !yield(&row, err) || err != nil {
-				return
-			}
-		}
-	}
-}
 
 // Time formats a time as a ClickHouse DateTime64(9) parameter.
 func Time(at time.Time) string { return at.UTC().Format("2006-01-02 15:04:05.999999999") }
@@ -55,6 +16,18 @@ func AddTime(where []string, parameters map[string]string, column, name, compari
 	}
 	parameters[name] = Time(at)
 	return append(where, column+" "+comparison+" {"+name+":DateTime64(9, 'UTC')}")
+}
+
+func AddHourRange(where []string, parameters map[string]string, column string, from, to time.Time) []string {
+	if !from.IsZero() {
+		parameters["hour_from"] = Time(from.UTC().Truncate(time.Hour))
+		where = append(where, "toStartOfHour("+column+") >= {hour_from:DateTime64(9, 'UTC')}")
+	}
+	if !to.IsZero() {
+		parameters["hour_to"] = Time(to.UTC().Truncate(time.Hour))
+		where = append(where, "toStartOfHour("+column+") <= {hour_to:DateTime64(9, 'UTC')}")
+	}
+	return where
 }
 
 // AddEquals appends a typed equality filter for each non-empty value.
@@ -71,11 +44,19 @@ func AddEquals(where []string, parameters map[string]string, filters ...[3]strin
 
 // InStrings binds values as one parameter each, for an IN list the skip indexes can use.
 func InStrings(column, prefix string, values []string, parameters map[string]string) string {
+	return inValues(column, prefix, values, parameters, "String")
+}
+
+func InUUIDs(column, prefix string, values []string, parameters map[string]string) string {
+	return inValues(column, prefix, values, parameters, "UUID")
+}
+
+func inValues(column, prefix string, values []string, parameters map[string]string, kind string) string {
 	names := make([]string, len(values))
 	for index, value := range values {
 		name := prefix + strconv.Itoa(index)
 		parameters[name] = value
-		names[index] = "{" + name + ":String}"
+		names[index] = "{" + name + ":" + kind + "}"
 	}
 	return column + " IN (" + strings.Join(names, ", ") + ")"
 }

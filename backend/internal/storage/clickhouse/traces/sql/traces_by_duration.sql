@@ -8,4 +8,3 @@ GROUP BY s.trace_id
 HAVING %s
 ORDER BY cursor_at DESC, id DESC
 LIMIT {limit:UInt32}%s
-FORMAT JSONEachRow

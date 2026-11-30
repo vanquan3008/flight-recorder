@@ -10,7 +10,7 @@ import (
 )
 
 type logReader interface {
-	ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, error)
+	ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, bool, error)
 	GetLogSince(context.Context, string, string, string, time.Time) (query.LogRecord, error)
 	LogQuality(context.Context, string, string, string, time.Time, time.Time) (int64, int64, error)
 }
@@ -59,10 +59,10 @@ func later(first, second time.Time) time.Time {
 // analysisWindow widens the RCA topology read when every evidence window ends together.
 const analysisWindow = 5 * time.Minute
 
-func (service *Service) ListLogs(ctx context.Context, project string, filter query.LogFilter) ([]query.LogRecord, error) {
+func (service *Service) ListLogs(ctx context.Context, project string, filter query.LogFilter) ([]query.LogRecord, bool, error) {
 	cutoff, err := service.retention.Cutoff(ctx, project)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	filter.From = later(filter.From, cutoff)
 	return service.logs.ListLogs(ctx, project, filter)

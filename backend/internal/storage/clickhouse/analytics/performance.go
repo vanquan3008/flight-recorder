@@ -3,6 +3,7 @@ package analytics
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,25 +13,19 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 )
 
-// rollupMinimumWindow is the shortest window that reads minute rollups; shorter
-// windows have buckets under a minute and read spans directly.
 const rollupMinimumWindow = time.Hour
 
 type performanceRow struct {
-	Dimension string    `json:"dimension"`
-	Service   string    `json:"service_name"`
-	Endpoint  string    `json:"endpoint"`
-	Bucket    int32     `json:"bucket"`
-	Requests  int64     `json:"requests"`
-	Errors    int64     `json:"errors"`
-	Average   int64     `json:"average_ns"`
-	Quantiles []float64 `json:"quantiles"`
+	Dimension string    `ch:"dimension"`
+	Service   string    `ch:"service_name"`
+	Endpoint  string    `ch:"endpoint"`
+	Bucket    int32     `ch:"bucket"`
+	Requests  int64     `ch:"requests"`
+	Errors    int64     `ch:"errors"`
+	Average   int64     `ch:"average_ns"`
+	Quantiles []float32 `ch:"quantiles"`
 }
 
-// RequestPerformance summarizes inbound (SERVER) spans: the window, each
-// service, each endpoint and each time bucket. Long windows read clean minute
-// rollups and only the remaining minutes from spans; percentiles merge t-digest
-// states from both, so they are approximate.
 func (store *Analytics) RequestPerformance(ctx context.Context, projectID string, filter query.PerformanceFilter) (query.RequestPerformance, error) {
 	if err := filter.Validate(); err != nil {
 		return query.RequestPerformance{}, err
@@ -63,7 +58,7 @@ func (store *Analytics) RequestPerformance(ctx context.Context, projectID string
 	for _, row := range rows {
 		stats := query.PerformanceStats{Requests: row.Requests, Errors: row.Errors, AverageLatencyNanos: row.Average}
 		if len(row.Quantiles) == 2 {
-			stats.P95LatencyNanos, stats.P99LatencyNanos = int64(row.Quantiles[0]), int64(row.Quantiles[1])
+			stats.P95LatencyNanos, stats.P99LatencyNanos = quantileNanos(row.Quantiles[0]), quantileNanos(row.Quantiles[1])
 		}
 		stats.SetRates(seconds)
 		switch row.Dimension {
@@ -75,7 +70,7 @@ func (store *Analytics) RequestPerformance(ctx context.Context, projectID string
 			result.Endpoints = append(result.Endpoints, query.PerformanceGroup{Service: row.Service, Endpoint: row.Endpoint, PerformanceStats: stats})
 		case "bucket":
 			if row.Bucket < 0 || int(row.Bucket) >= len(result.Series) {
-				continue // a rollup minute at the edge of the last bucket
+				continue
 			}
 			interval := &result.Series[row.Bucket]
 			stats.SetRates(interval.To.Sub(interval.From).Seconds())
@@ -87,8 +82,14 @@ func (store *Analytics) RequestPerformance(ctx context.Context, projectID string
 	return result, nil
 }
 
-// cleanMinutes selects the minutes inside the window whose rollup was computed
-// after their latest span arrived.
+// quantileNanos reads a t-digest quantile. The quantile of no requests is NaN, which reads as zero.
+func quantileNanos(value float32) int64 {
+	if math.IsNaN(float64(value)) {
+		return 0
+	}
+	return int64(value)
+}
+
 func cleanMinutes(from, to time.Time, parameters map[string]string) string {
 	parameters["clean_from"], parameters["clean_to"] = client.Time(from), client.Time(to)
 	return cleanMinutesSQL

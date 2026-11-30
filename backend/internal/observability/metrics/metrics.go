@@ -36,6 +36,7 @@ type Registry struct {
 	authCacheRequests  *prometheus.CounterVec
 	gateWaitDuration   *prometheus.HistogramVec
 	gateActiveSlots    *prometheus.GaugeVec
+	clickHouse         clickHouseMetrics
 }
 
 func New(version, commit, buildTime string) *Registry {
@@ -208,5 +209,6 @@ func New(version, commit, buildTime string) *Registry {
 		authCacheRequests:  authCacheRequests,
 		gateWaitDuration:   gateWaitDuration,
 		gateActiveSlots:    gateActiveSlots,
+		clickHouse:         newClickHouseMetrics(prometheusRegistry),
 	}
 }

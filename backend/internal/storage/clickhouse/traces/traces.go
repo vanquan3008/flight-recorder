@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,24 +14,27 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 )
 
+// spanBlockRows keeps one block of large spans small while a trace page is streamed.
+const spanBlockRows = 100
+
 // traceSummaryLookaround bounds the summary of a page's traces to their spans
 // that started within an hour of the matching window.
 const traceSummaryLookaround = time.Hour
 
 type traceSummaryRow struct {
-	TraceID       string    `json:"id"`
-	StartedAt     time.Time `json:"trace_started"`
-	EndedAt       time.Time `json:"trace_ended"`
-	CursorAt      time.Time `json:"cursor_at"`
-	DurationNanos int64     `json:"duration_nanos"`
-	RootService   string    `json:"root_service"`
-	SpanCount     int       `json:"span_count"`
-	ErrorCount    int       `json:"error_count"`
+	TraceID       string    `ch:"id"`
+	StartedAt     time.Time `ch:"trace_started"`
+	EndedAt       time.Time `ch:"trace_ended"`
+	CursorAt      time.Time `ch:"cursor_at"`
+	DurationNanos int64     `ch:"duration_nanos"`
+	RootService   string    `ch:"root_service"`
+	SpanCount     int64     `ch:"span_count"`
+	ErrorCount    int64     `ch:"error_count"`
 }
 
 type tracePageRow struct {
-	TraceID   string    `json:"trace_id"`
-	LastMatch time.Time `json:"last_match"`
+	TraceID   string    `ch:"trace_id"`
+	LastMatch time.Time `ch:"last_match"`
 }
 
 // ListTraces returns up to Limit+1 traces ordered by their latest matching span.
@@ -89,8 +91,7 @@ func (store *Traces) ListTraces(ctx context.Context, projectID string, filter qu
 }
 
 func (store *Traces) summarizeTracePage(ctx context.Context, page string, summaryWhere []string, parameters map[string]string) ([]query.TraceSummary, error) {
-	matches, err := client.QueryRows[tracePageRow](ctx, store.client, page+client.FinalSettings+`
-FORMAT JSONEachRow`, parameters)
+	matches, err := client.QueryRows[tracePageRow](ctx, store.client, page+client.FinalSettings, parameters)
 	if err != nil || len(matches) == 0 {
 		return []query.TraceSummary{}, err
 	}
@@ -121,15 +122,15 @@ func traceSummaries(rows []traceSummaryRow) []query.TraceSummary {
 	for _, row := range rows {
 		traces = append(traces, query.TraceSummary{
 			TraceID: row.TraceID, StartedAt: row.StartedAt, EndedAt: row.EndedAt, CursorAt: row.CursorAt,
-			DurationNanos: row.DurationNanos, RootService: row.RootService, SpanCount: row.SpanCount, ErrorCount: row.ErrorCount,
+			DurationNanos: row.DurationNanos, RootService: row.RootService, SpanCount: int(row.SpanCount), ErrorCount: int(row.ErrorCount),
 		})
 	}
 	return traces
 }
 
 type traceBounds struct {
-	First time.Time `json:"first_started"`
-	Last  time.Time `json:"last_ended"`
+	First time.Time `ch:"first_started"`
+	Last  time.Time `ch:"last_ended"`
 }
 
 // GetTrace returns one page of a trace's spans, oldest first, and whether more
@@ -152,35 +153,30 @@ func (store *Traces) GetTrace(ctx context.Context, projectID, environmentID, tra
 		parameters["after"], parameters["after_id"] = client.Time(page.AfterStartedAt), page.AfterEventID
 	}
 	parameters["limit"] = strconv.Itoa(page.Limit + 1)
-	response, err := store.client.OpenResponse(ctx, fmt.Sprintf(traceSpansSQL, SpanColumns, strings.Join(where, " AND "), client.FinalSettings), parameters, nil, false)
+	rows, err := store.client.Query(ctx, fmt.Sprintf(traceSpansSQL, SpanColumns, strings.Join(where, " AND "), client.FinalSettings),
+		parameters, client.Settings{"max_block_size": spanBlockRows})
 	if err != nil {
 		return nil, false, err
 	}
-	defer response.Close()
-	return readSpanPage(ctx, response, page)
+	defer rows.Close()
+	return readSpanPage(rows, page)
 }
 
-func readSpanPage(ctx context.Context, body io.Reader, page query.SpanPage) ([]query.SpanRecord, bool, error) {
-	// Check only the next row to decide whether a cursor is needed. Cap wire bytes
+func readSpanPage(rows *client.Rows, page query.SpanPage) ([]query.SpanRecord, bool, error) {
+	// Check only the next row to decide whether a cursor is needed. Cap the bytes read
 	// independently of the smaller budget for attributes in the returned page.
-	input := &io.LimitedReader{R: body, N: client.MaxResponseBytes + 1}
-	decoder := json.NewDecoder(input)
 	spans := make([]query.SpanRecord, 0, page.Limit)
-	var size int64
-	for {
-		var row storedSpan
-		err := decoder.Decode(&row)
-		if decoder.InputOffset() > client.MaxResponseBytes || (err != nil && input.N == 0) {
-			return nil, false, errors.New("ClickHouse result exceeds 32 MiB; narrow the span query")
-		}
-		if errors.Is(err, io.EOF) {
-			return spans, false, nil
-		}
-		if err != nil {
-			return nil, false, client.ResponseError(ctx, err, "read ClickHouse response")
-		}
+	var size, read int64
+	for rows.Next() {
 		if len(spans) == page.Limit {
 			return spans, true, nil
+		}
+		var row storedSpan
+		if err := rows.Scan(&row); err != nil {
+			return nil, false, err
+		}
+		if read += row.bytes(); read > client.MaxResultBytes {
+			return nil, false, client.ErrResultTooLarge
 		}
 		record, err := row.record()
 		if err != nil {
@@ -192,6 +188,22 @@ func readSpanPage(ctx context.Context, body io.Reader, page query.SpanPage) ([]q
 		}
 		spans = append(spans, record)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return spans, false, nil
+}
+
+// bytes approximates the memory the variable-length values of a span hold.
+func (row storedSpan) bytes() int64 {
+	size := len(row.SpanName) + len(row.StatusMessage) + len(row.TraceState) + len(row.SpanEvents) + len(row.SpanLinks) +
+		len(row.ServiceName) + len(row.Endpoint) + len(row.DependencyName)
+	for _, attributes := range []map[string]string{row.ResourceAttributes, row.ScopeAttributes, row.SpanAttributes} {
+		for key, value := range attributes {
+			size += len(key) + len(value)
+		}
+	}
+	return int64(size)
 }
 
 func (row storedSpan) record() (query.SpanRecord, error) {

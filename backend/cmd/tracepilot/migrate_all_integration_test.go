@@ -3,16 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/clienttest"
 
 	"github.com/jackc/pgx/v5"
 
@@ -26,15 +21,9 @@ func TestMigrateAllStopsAtFailedDatabaseWithoutRollbackIntegration(t *testing.T)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-	}))
-	defer server.Close()
+	unavailable, requests := unavailableClickHouse(t)
 	cfg := config.Config{Database: config.DatabaseConfig{URL: os.Getenv("TRACEPILOT_DATABASE_URL")},
-		ClickHouse: config.ClickHouseConfig{URL: server.URL, Database: "test", Username: "default",
-			RequestTimeout: time.Second, MaxConnections: 2}}
+		ClickHouse: unavailable}
 	if err := migrateAll(ctx, cfg); err == nil || !strings.Contains(err.Error(), "PostgreSQL was not rolled back") || requests.Load() == 0 {
 		t.Fatalf("ClickHouse failure did not stop the workflow: requests=%d error=%v", requests.Load(), err)
 	}
@@ -79,11 +68,9 @@ func TestMigrateAllDoesNotRequireApplicationSecretsIntegration(t *testing.T) {
 	cfg := config.Config{
 		Database: config.DatabaseConfig{URL: os.Getenv("TRACEPILOT_DATABASE_URL"), MaxConnections: 2,
 			ConnectTimeout: time.Second, MaxConnectionLifetime: time.Minute, MaxConnectionIdleTime: time.Minute, HealthCheckPeriod: time.Minute},
-		ClickHouse: config.ClickHouseConfig{URL: os.Getenv("TRACEPILOT_CLICKHOUSE_TEST_URL"),
-			Database: fmt.Sprintf("tracepilot_migration_secrets_%d", time.Now().UnixNano()),
-			Username: "default", RequestTimeout: 5 * time.Second, MaxConnections: 2},
+		ClickHouse: testClickHouse(fmt.Sprintf("tracepilot_test_all_%d", time.Now().UnixNano())),
 	}
-	defer clienttest.DropDatabase(t, cfg.ClickHouse)
+	defer dropClickHouseDatabase(t, cfg.ClickHouse)
 	// Migration readiness only needs database access, never application credentials.
 	cfg.Notifications.EncryptionKey = "not-a-webhook-key"
 	if err := migrateAll(ctx, cfg); err != nil {

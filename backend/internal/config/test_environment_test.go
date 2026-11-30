@@ -42,11 +42,11 @@ func clearConfigEnvironment(t *testing.T) {
 }
 
 // validConfig returns a default configuration that passes Validate() with
-// all required fields populated (PostgreSQL and ClickHouse URLs).
+// all required fields populated (PostgreSQL URL and ClickHouse address).
 func validConfig() Config {
 	cfg := defaultConfig()
 	cfg.Database.URL = "postgres://test"
-	cfg.ClickHouse.URL = "https://ch.example.com:8443"
+	cfg.ClickHouse.Addresses, cfg.ClickHouse.TLS.Enabled = []string{"ch.example.com:9440"}, true
 	return cfg
 }
 
@@ -56,5 +56,5 @@ func setTestEnvironment(t *testing.T) {
 	t.Helper()
 	clearConfigEnvironment(t)
 	t.Setenv("TRACEPILOT_DATABASE_URL", "postgres://test")
-	t.Setenv("TRACEPILOT_CLICKHOUSE_URL", "http://localhost:8123")
+	t.Setenv("TRACEPILOT_CLICKHOUSE_ADDRESSES", "localhost:9000")
 }

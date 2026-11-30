@@ -23,7 +23,7 @@ const (
 )
 
 type Backend interface {
-	ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, error)
+	ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, bool, error)
 	GetLog(context.Context, string, string, string) (query.LogRecord, error)
 }
 
@@ -92,14 +92,20 @@ func (handler *Handler) writePage(responseWriter http.ResponseWriter, request *h
 	if filter.From.IsZero() && filter.TraceID == "" {
 		filter.From = render.WindowStart(filter.To, filter.Before, time.Now())
 	}
-	logs, queryError := handler.backend.ListLogs(request.Context(), principal.ProjectID, filter)
+	logs, more, queryError := handler.backend.ListLogs(request.Context(), principal.ProjectID, filter)
 	if queryError != nil {
 		handler.errors.Internal(responseWriter, request, operation, queryError)
 		return
 	}
-	render.WritePage(responseWriter, logs, filter.Limit, func(record query.LogRecord) render.PageCursor {
-		return render.PageCursor{At: record.OccurredAt, ID: record.EventID}
-	})
+	if logs == nil {
+		logs = []query.LogRecord{}
+	}
+	page := map[string]any{"data": logs}
+	if more && len(logs) > 0 {
+		last := logs[len(logs)-1]
+		page["next_cursor"] = render.EncodeCursor(render.PageCursor{At: last.OccurredAt, ID: last.EventID})
+	}
+	render.WriteJSON(responseWriter, http.StatusOK, page)
 }
 
 func parseFilter(request *http.Request) (query.LogFilter, render.PageCursor, error) {

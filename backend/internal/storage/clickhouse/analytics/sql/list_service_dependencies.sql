@@ -1,6 +1,6 @@
 SELECT
     child.service_name AS service_name,
-    count() AS call_count
+    toInt64(count()) AS call_count
 FROM (
     SELECT trace_id, parent_span_id, service_name
     FROM tracepilot_spans FINAL
@@ -24,4 +24,3 @@ INNER JOIN (
    AND child.parent_span_id = parent.span_id
 GROUP BY service_name
 ORDER BY call_count DESC, service_name%s
-FORMAT JSONEachRow

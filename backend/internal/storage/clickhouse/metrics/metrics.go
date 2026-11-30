@@ -15,32 +15,32 @@ occurred_at, started_at, flags, value, hist_count, hist_sum, hist_min, hist_max,
 is_monotonic, attributes, resource_attributes, scope_name, scope_version, scope_attributes, exemplars`
 
 type storedMetricPoint struct {
-	ProjectID          string            `json:"project_id"`
-	EnvironmentID      string            `json:"environment_id"`
-	ID                 string            `json:"id"`
-	SeriesID           string            `json:"series_id"`
-	MetricName         string            `json:"metric_name"`
-	MetricUnit         string            `json:"metric_unit"`
-	MetricType         string            `json:"metric_type"`
-	ServiceName        string            `json:"service_name"`
-	ServiceVersion     string            `json:"service_version"`
-	OccurredAt         time.Time         `json:"occurred_at"`
-	StartedAt          *time.Time        `json:"started_at"`
-	Flags              uint32            `json:"flags"`
-	Value              *float64          `json:"value"`
-	HistCount          *int64            `json:"hist_count"`
-	HistSum            *float64          `json:"hist_sum"`
-	HistMin            *float64          `json:"hist_min"`
-	HistMax            *float64          `json:"hist_max"`
-	HistBuckets        string            `json:"hist_buckets"`
-	Temporality        string            `json:"temporality"`
-	IsMonotonic        *bool             `json:"is_monotonic"`
-	Attributes         map[string]string `json:"attributes"`
-	ResourceAttributes map[string]string `json:"resource_attributes"`
-	ScopeName          string            `json:"scope_name"`
-	ScopeVersion       string            `json:"scope_version"`
-	ScopeAttributes    map[string]string `json:"scope_attributes"`
-	Exemplars          string            `json:"exemplars"`
+	ProjectID          string            `ch:"project_id"`
+	EnvironmentID      string            `ch:"environment_id"`
+	ID                 string            `ch:"id"`
+	SeriesID           string            `ch:"series_id"`
+	MetricName         string            `ch:"metric_name"`
+	MetricUnit         string            `ch:"metric_unit"`
+	MetricType         string            `ch:"metric_type"`
+	ServiceName        string            `ch:"service_name"`
+	ServiceVersion     string            `ch:"service_version"`
+	OccurredAt         time.Time         `ch:"occurred_at"`
+	StartedAt          *time.Time        `ch:"started_at"`
+	Flags              uint32            `ch:"flags"`
+	Value              *float64          `ch:"value"`
+	HistCount          *int64            `ch:"hist_count"`
+	HistSum            *float64          `ch:"hist_sum"`
+	HistMin            *float64          `ch:"hist_min"`
+	HistMax            *float64          `ch:"hist_max"`
+	HistBuckets        string            `ch:"hist_buckets"`
+	Temporality        string            `ch:"temporality"`
+	IsMonotonic        *bool             `ch:"is_monotonic"`
+	Attributes         map[string]string `ch:"attributes"`
+	ResourceAttributes map[string]string `ch:"resource_attributes"`
+	ScopeName          string            `ch:"scope_name"`
+	ScopeVersion       string            `ch:"scope_version"`
+	ScopeAttributes    map[string]string `ch:"scope_attributes"`
+	Exemplars          string            `ch:"exemplars"`
 }
 
 func (store *Metrics) StoreMetrics(ctx context.Context, projectID, environmentID string, points []telemetry.MetricDataPoint) error {

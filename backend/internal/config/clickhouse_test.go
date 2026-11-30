@@ -6,20 +6,35 @@ import (
 	"time"
 )
 
+func validClickHouse() ClickHouseConfig {
+	cfg := defaultConfig().ClickHouse
+	cfg.Addresses = []string{"logs.example.com:9440", "[::1]:9000"}
+	cfg.TLS.Enabled = true
+	return cfg
+}
+
 func TestClickHouseValidation(t *testing.T) {
-	base := defaultConfig().ClickHouse
-	base.URL = "https://logs.example.com:8443"
-	if err := base.Validate(); err != nil {
+	base := validClickHouse()
+	if err := base.ValidateForEnvironment(true); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range []func(*ClickHouseConfig){
-		func(c *ClickHouseConfig) { c.URL = "http://user:private@example.com" },
-		func(c *ClickHouseConfig) { c.URL += "/?query=private" },
-		func(c *ClickHouseConfig) { c.URL = "file:///private" },
+		func(c *ClickHouseConfig) { c.Addresses = []string{"http://private.example.com:8123"} },
+		func(c *ClickHouseConfig) { c.Addresses = []string{"user:private@example.com:9000"} },
+		func(c *ClickHouseConfig) { c.Addresses = []string{"example.com"} },
+		func(c *ClickHouseConfig) { c.Addresses = []string{"example.com:0"} },
+		func(c *ClickHouseConfig) { c.Addresses = []string{":9000"} },
 		func(c *ClickHouseConfig) { c.Database = "db; DROP DATABASE default" },
 		func(c *ClickHouseConfig) { c.Password = "private\nheader" },
+		func(c *ClickHouseConfig) { c.TLS = ClickHouseTLSConfig{CAFile: "ca.pem"} },
+		func(c *ClickHouseConfig) { c.DialTimeout = 0 },
+		func(c *ClickHouseConfig) { c.ReadTimeout = time.Hour },
 		func(c *ClickHouseConfig) { c.RequestTimeout = 2 * time.Minute },
 		func(c *ClickHouseConfig) { c.MaxConnections = 0 },
+		func(c *ClickHouseConfig) { c.MaxIdleConnections = c.MaxConnections + 1 },
+		func(c *ClickHouseConfig) { c.ConnectionMaxLifetime = 0 },
+		func(c *ClickHouseConfig) { c.Compression = "gzip" },
+		func(c *ClickHouseConfig) { c.MigrationTimeout = time.Second },
 	} {
 		cfg := base
 		change(&cfg)
@@ -27,28 +42,22 @@ func TestClickHouseValidation(t *testing.T) {
 			t.Fatalf("invalid or sensitive validation error: %v", err)
 		}
 	}
-	base.URL = "http://logs.example.com:8123"
-	var validator validator
-	base.validate(&validator, true)
-	if validator.err() == nil {
+	base.TLS.Enabled = false
+	if err := base.ValidateForEnvironment(true); err == nil {
 		t.Fatal("production accepted plaintext ClickHouse")
 	}
 }
 
-// TestClickHouseURLRequired verifies that an empty URL is now rejected.
-func TestClickHouseURLRequired(t *testing.T) {
-	cfg := defaultConfig().ClickHouse
-	cfg.URL = ""
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected empty ClickHouse URL to be rejected")
+func TestClickHouseAddressesRequired(t *testing.T) {
+	if err := defaultConfig().ClickHouse.Validate(); err == nil {
+		t.Fatal("expected a configuration without addresses to be rejected")
 	}
 }
 
 // TestClickHouseLogPartition verifies that only the four allowed granularities
 // and the empty string (which maps to the weekly default) are accepted.
 func TestClickHouseLogPartition(t *testing.T) {
-	base := defaultConfig().ClickHouse
-	base.URL = "https://logs.example.com:8443"
+	base := validClickHouse()
 
 	for _, partition := range []LogPartition{
 		"", LogPartitionWeekly, LogPartitionDaily, LogPartitionMonthly, LogPartitionYearly,

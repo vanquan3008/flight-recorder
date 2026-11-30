@@ -24,8 +24,8 @@ func postgresBackends(database *postgres.Database) httpapi.Backends {
 	}
 }
 
-func (emptyTelemetry) ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, error) {
-	return nil, nil
+func (emptyTelemetry) ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, bool, error) {
+	return nil, false, nil
 }
 
 func (emptyTelemetry) GetLog(context.Context, string, string, string) (query.LogRecord, error) {

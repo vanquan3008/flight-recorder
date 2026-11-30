@@ -28,7 +28,7 @@ func TestClickHouseMultilineSQLLivesInEmbeddedFiles(t *testing.T) {
 		}
 		if entry.IsDir() {
 			switch entry.Name() {
-			case "client", "clienttest", "integration", "schema", "retention":
+			case "client", "integration", "schema", "retention":
 				return filepath.SkipDir
 			}
 			return nil

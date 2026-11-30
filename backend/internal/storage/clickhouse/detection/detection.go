@@ -20,17 +20,17 @@ const (
 const spanKindConsumer = 5
 
 type windowSignalRow struct {
-	ServiceName          string   `json:"service_name"`
-	SpanKind             int32    `json:"span_kind"`
-	EntityType           string   `json:"entity_type"`
-	EntityName           string   `json:"entity_name"`
-	CurrentCalls         int64    `json:"current_calls"`
-	BaselineCalls        int64    `json:"baseline_calls"`
-	CurrentErrors        int64    `json:"current_errors"`
-	BaselineErrors       int64    `json:"baseline_errors"`
-	CurrentLatencyNanos  float64  `json:"current_latency_nanos"`
-	BaselineLatencyNanos float64  `json:"baseline_latency_nanos"`
-	TraceIDs             []string `json:"trace_ids"`
+	ServiceName          string   `ch:"service_name"`
+	SpanKind             int32    `ch:"span_kind"`
+	EntityType           string   `ch:"entity_type"`
+	EntityName           string   `ch:"entity_name"`
+	CurrentCalls         int64    `ch:"current_calls"`
+	BaselineCalls        int64    `ch:"baseline_calls"`
+	CurrentErrors        int64    `ch:"current_errors"`
+	BaselineErrors       int64    `ch:"baseline_errors"`
+	CurrentLatencyNanos  float64  `ch:"current_latency_nanos"`
+	BaselineLatencyNanos float64  `ch:"baseline_latency_nanos"`
+	TraceIDs             []string `ch:"trace_ids"`
 }
 
 // windowSignals compares the five minutes before end with the thirty before them.

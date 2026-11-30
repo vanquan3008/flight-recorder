@@ -19,25 +19,32 @@ func (store *Schema) Ready(ctx context.Context) error {
 	if state.Dirty || state.Version != state.Target {
 		return fmt.Errorf("ClickHouse schema version is %d (dirty=%t), expected %d; inspect migrate clickhouse status or run migrate clickhouse up", state.Version, state.Dirty, state.Target)
 	}
+	if err := store.client.Ping(ctx); err != nil {
+		return err
+	}
 	return store.readySchema(ctx)
+}
+
+type schemaObject struct {
+	Name   string `ch:"name"`
+	Engine string `ch:"engine"`
 }
 
 // readySchema checks the read columns and the materialized views that feed derived tables.
 func (store *Schema) readySchema(ctx context.Context) error {
 	for _, check := range []string{
-		"SELECT " + logs.Columns + " FROM tracepilot_log_records LIMIT 0 FORMAT JSONEachRow",
-		"SELECT " + traces.SpanColumns + " FROM tracepilot_spans LIMIT 0 FORMAT JSONEachRow",
-		"SELECT project_id, environment_id, trace_id, started_at, ended_at FROM tracepilot_trace_index LIMIT 0 FORMAT JSONEachRow",
-		"SELECT " + metrics.Columns + " FROM tracepilot_metric_points LIMIT 0 FORMAT JSONEachRow",
+		"SELECT " + logs.Columns + " FROM tracepilot_log_records LIMIT 0",
+		"SELECT " + traces.SpanColumns + " FROM tracepilot_spans LIMIT 0",
+		"SELECT project_id, environment_id, trace_id, started_at, ended_at FROM tracepilot_trace_index LIMIT 0",
+		"SELECT " + metrics.Columns + " FROM tracepilot_metric_points LIMIT 0",
 	} {
-		if _, err := store.client.Execute(ctx, check, nil, nil, false); err != nil {
+		if err := store.client.Exec(ctx, check, nil); err != nil {
 			return err
 		}
 	}
-	type schemaObject struct{ Name, Engine string }
 	objects, err := client.QueryRows[schemaObject](ctx, store.client, `SELECT name, engine FROM system.tables
 WHERE database = {database:String} AND name IN ('tracepilot_trace_index_mv', 'tracepilot_span_minute_marks_mv',
-'tracepilot_span_minutes', 'tracepilot_span_minute_marks', 'tracepilot_span_minute_done') FORMAT JSONEachRow`,
+'tracepilot_span_minutes', 'tracepilot_span_minute_marks', 'tracepilot_span_minute_done')`,
 		map[string]string{"database": store.client.Config().Database})
 	if err != nil {
 		return err

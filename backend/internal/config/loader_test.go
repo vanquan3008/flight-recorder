@@ -39,20 +39,20 @@ func TestLoadResolvesEachPropertyByPrecedence(t *testing.T) {
 		},
 		{
 			name:  "file variable",
-			file:  "TRACEPILOT_QUEUE_WORKERS=6\n",
+			file:  "TRACEPILOT_QUEUE_WORKERS=6\nTRACEPILOT_CLICKHOUSE_MAX_CONNECTIONS=32\n",
 			check: func(c Config) bool { return c.Queue.Workers == 6 },
 		},
 		{
 			name:  "process variable wins over file variable",
 			file:  "TRACEPILOT_QUEUE_WORKERS=6\n",
-			env:   map[string]string{"TRACEPILOT_QUEUE_WORKERS": "8"},
+			env:   map[string]string{"TRACEPILOT_QUEUE_WORKERS": "8", "TRACEPILOT_CLICKHOUSE_MAX_CONNECTIONS": "32"},
 			check: func(c Config) bool { return c.Queue.Workers == 8 },
 		},
 		{
 			name: "partial override keeps sibling defaults",
-			env:  map[string]string{"TRACEPILOT_QUEUE_WORKERS": "16", "TRACEPILOT_DATABASE_MAX_CONNECTIONS": "40"},
+			env:  map[string]string{"TRACEPILOT_QUEUE_WORKERS": "16", "TRACEPILOT_DATABASE_MAX_CONNECTIONS": "40", "TRACEPILOT_CLICKHOUSE_MAX_CONNECTIONS": "50"},
 			check: func(c Config) bool {
-				return c.Queue.Workers == 16 && c.Queue.QueueSize == 4_096 && c.Queue.BatchSize == 256 && c.Queue.BatchTimeout == 5*time.Second
+				return c.Queue.Workers == 16 && c.Queue.QueueSize == 4_096 && c.Queue.BatchSize == 1_024 && c.Queue.BatchTimeout == 5*time.Second
 			},
 		},
 		{
@@ -93,7 +93,7 @@ func TestLoadResolvesEachPropertyByPrecedence(t *testing.T) {
 				"TRACEPILOT_STORAGE_RETENTION_BATCH_SIZE": "500",
 				"TRACEPILOT_REPLAY_TIMEOUT":               "3s",
 				"TRACEPILOT_NOTIFICATIONS_POLL_INTERVAL":  "9s",
-				"TRACEPILOT_QUEUE_QUEUE_SIZE":             "512",
+				"TRACEPILOT_QUEUE_QUEUE_SIZE":             "2048",
 				"TRACEPILOT_QUEUE_FLUSH_INTERVAL":         "50ms",
 				"TRACEPILOT_CACHE_DRIVER":                 "noop",
 			},
@@ -101,7 +101,7 @@ func TestLoadResolvesEachPropertyByPrecedence(t *testing.T) {
 				return c.App.ShutdownTimeout == 20*time.Second && c.App.TLS.CertificateFile == "tls.crt" &&
 					c.App.TLS.PrivateKeyFile == "tls.key" && c.Storage.Retention.BatchSize == 500 &&
 					c.Replay.Timeout == 3*time.Second && c.Notifications.PollInterval == 9*time.Second &&
-					c.Queue.QueueSize == 512 && c.Queue.FlushInterval == 50*time.Millisecond &&
+					c.Queue.QueueSize == 2048 && c.Queue.FlushInterval == 50*time.Millisecond &&
 					c.Cache.Driver == CacheDriverNoop
 			},
 		},

@@ -1,5 +1,5 @@
-// Package clickhouse stores and reads telemetry in ClickHouse over its HTTP interface. Each kind of
-// data has its own package; Store joins them so callers see one storage.
+// Package clickhouse stores and reads telemetry in ClickHouse through the official Go driver. Each
+// kind of data has its own package; Store joins them so callers see one storage.
 package clickhouse
 
 import (
@@ -32,8 +32,9 @@ type Store struct {
 	*retention.Retention
 }
 
-func New(cfg config.ClickHouseConfig) (*Store, error) {
-	clickhouse, err := client.New(cfg)
+// New builds the store. observer, which may be nil, receives the outcome of every statement.
+func New(cfg config.ClickHouseConfig, observer client.Observer) (*Store, error) {
+	clickhouse, err := client.New(cfg, observer)
 	if err != nil {
 		return nil, err
 	}
@@ -50,21 +51,26 @@ func New(cfg config.ClickHouseConfig) (*Store, error) {
 	}, nil
 }
 
-func (store *Store) Close() { store.client.Close() }
+// Close closes the connection pool. Ingestion must have drained first. A failure to close
+// changes nothing for a process that is shutting down, so it is not reported.
+func (store *Store) Close() { _ = store.client.Close() }
+
+// PoolStats reports the connections in use and idle, and the pool limit.
+func (store *Store) PoolStats() (acquired, idle, limit int) { return store.client.PoolStats() }
 
 // RunMigration opens a short-lived client and applies ("up") or reports ("status") the ClickHouse schema.
 func RunMigration(ctx context.Context, cfg config.ClickHouseConfig, operation string) (string, error) {
 	if operation != "up" && operation != "status" {
 		return "", fmt.Errorf("unsupported ClickHouse migration operation %q", operation)
 	}
-	store, err := New(cfg)
+	store, err := New(cfg, nil)
 	if err != nil {
 		return "", err
 	}
 	defer store.Close()
 	if operation == "status" {
 		state, err := store.MigrationStatus(ctx)
-		return state.String(), err
+		return fmt.Sprintf("version: %d, target: %d, dirty: %t, pending: %v", state.Version, state.Target, state.Dirty, state.Pending), err
 	}
 	if err := store.Migrate(ctx); err != nil {
 		return "", err

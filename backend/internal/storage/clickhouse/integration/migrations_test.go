@@ -10,16 +10,15 @@ import (
 	"github.com/vanquan3008/tracepilot/db"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/query"
-	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/clienttest"
 )
 
 func TestClickHouseRerunAfterLostJournalKeepsLogsIntegration(t *testing.T) {
 	store, ctx := integrationStore(t), context.Background()
-	event := clienttest.Log(time.Now().UTC(), "rerun-migration")
+	event := testLog(time.Now().UTC(), "rerun-migration")
 	if err := store.StoreLogs(ctx, testProject, testEnvironment, []telemetry.Event{event}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.raw.Execute(ctx, "DROP TABLE tracepilot_schema_migrations", nil, nil, false); err != nil {
+	if err := store.exec(ctx, "DROP TABLE tracepilot_schema_migrations"); err != nil {
 		t.Fatal(err)
 	}
 	state, err := store.MigrationStatus(ctx)
@@ -70,7 +69,7 @@ func TestClickHouseReadinessRequiresMaterializedViewsIntegration(t *testing.T) {
 		{"tracepilot_trace_index_mv", "000004_tracepilot_trace_index_view.up.sql"},
 		{"tracepilot_span_minute_marks_mv", "000008_tracepilot_span_minute_marks_view.up.sql"},
 	} {
-		if _, err := store.raw.Execute(ctx, "DROP VIEW "+view.name, nil, nil, false); err != nil {
+		if err := store.exec(ctx, "DROP VIEW "+view.name); err != nil {
 			t.Fatal(err)
 		}
 		if err := store.Ready(ctx); err == nil || !strings.Contains(err.Error(), view.name) {
@@ -87,7 +86,7 @@ func TestClickHouseReadinessRequiresMaterializedViewsIntegration(t *testing.T) {
 	if err := store.Ready(ctx); err != nil {
 		t.Fatal(err)
 	}
-	span := clienttest.Span(time.Now().UTC(), "after-view-repair")
+	span := testSpan(time.Now().UTC(), "after-view-repair")
 	storeSpans(t, store, span)
 	spans, _, err := store.GetTrace(ctx, testProject, testEnvironment, span.TraceID, query.SpanPage{Limit: 1})
 	if err != nil || len(spans) != 1 || spans[0].EventID != span.ID {
@@ -97,13 +96,11 @@ func TestClickHouseReadinessRequiresMaterializedViewsIntegration(t *testing.T) {
 
 // recordMigration marks a version as applied without running it.
 func recordMigration(ctx context.Context, store *testStore, version uint) error {
-	_, err := store.raw.Execute(ctx, fmt.Sprintf("INSERT INTO tracepilot_schema_migrations VALUES (%d, false)", version), nil, nil, false)
-	return err
+	return store.exec(ctx, fmt.Sprintf("INSERT INTO tracepilot_schema_migrations VALUES (%d, false)", version))
 }
 
 // applyMigration runs a migration's DDL as Migrate does.
 func applyMigration(ctx context.Context, store *testStore, ddl string) error {
 	ddl = strings.ReplaceAll(ddl, "__PARTITION__", store.raw.Config().LogPartition.PartitionExpr())
-	_, err := store.raw.Execute(ctx, ddl, nil, nil, false)
-	return err
+	return store.exec(ctx, ddl)
 }

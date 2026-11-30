@@ -106,7 +106,7 @@ func TestValidateProductionSecretsPrivilegeIsolation(t *testing.T) {
 		c.Auth.IngestJWTSecret = "c1a4e2d97a40b3c6f1e8d205b0f3a1c9e7d24a6f"
 		c.App.TLS.CertificateFile = "certificate.pem"
 		c.App.TLS.PrivateKeyFile = "private-key.pem"
-		c.ClickHouse.URL = "https://ch.internal:8443"
+		c.ClickHouse.Addresses, c.ClickHouse.TLS.Enabled = []string{"ch.internal:9440"}, true
 		return c
 	}
 

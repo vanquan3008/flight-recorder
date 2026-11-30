@@ -68,8 +68,8 @@ jobs:
     timeout-minutes: 15
     env:
       TRACEPILOT_DATABASE_URL: postgres://tracepilot:tracepilot-test@127.0.0.1:5432/tracepilot?sslmode=disable
-      TRACEPILOT_CLICKHOUSE_URL: http://127.0.0.1:8123
-      TRACEPILOT_CLICKHOUSE_TEST_URL: http://127.0.0.1:8123
+      TRACEPILOT_CLICKHOUSE_ADDRESSES: 127.0.0.1:9000
+      TRACEPILOT_CLICKHOUSE_TEST_ADDRESS: 127.0.0.1:9000
       TRACEPILOT_E2E_EMAIL: admin@tracepilot.test
       TRACEPILOT_E2E_PASSWORD: admin-password-test-only-123
     services:
@@ -89,7 +89,7 @@ jobs:
       clickhouse:
         image: clickhouse/clickhouse-server:26.7
         ports:
-          - 8123:8123
+          - 9000:9000
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         options: >-

@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"testing"
@@ -38,18 +36,14 @@ func TestStorageStartupFailureClosesPostgresPoolIntegration(t *testing.T) {
 	values := endpoint.Query()
 	values.Set("application_name", name)
 	endpoint.RawQuery = values.Encode()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-	}))
-	defer server.Close()
+	unavailable, _ := unavailableClickHouse(t)
 	cfg := config.Config{
 		Database: config.DatabaseConfig{URL: endpoint.String(), MaxConnections: 4, MinConnections: 1,
 			ConnectTimeout: time.Second, MaxConnectionLifetime: time.Minute,
 			MaxConnectionIdleTime: time.Minute, HealthCheckPeriod: time.Minute},
-		ClickHouse: config.ClickHouseConfig{URL: server.URL, Database: "test", Username: "default",
-			RequestTimeout: time.Second, MaxConnections: 2},
+		ClickHouse: unavailable,
 	}
-	store, err := openDatabases(ctx, cfg)
+	store, err := openDatabases(ctx, cfg, nil)
 	if err == nil || store != nil {
 		if store != nil {
 			store.lifecycle.Close()

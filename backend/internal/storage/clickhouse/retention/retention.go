@@ -1,7 +1,6 @@
 package retention
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -44,41 +43,55 @@ func (store *Retention) ExpireProjectTelemetry(ctx context.Context, projectID st
 	}
 	for _, table := range store.telemetryTables() {
 		params := map[string]string{"project": projectID}
-		predicate := strings.Join(client.AddTime([]string{"project_id = {project:UUID}"}, params, table.column, "before", "<", cutoff), " AND ")
-		data, err := store.client.Execute(ctx, "SELECT 1 FROM "+table.name+" WHERE "+predicate+" LIMIT 1 FORMAT TabSeparated", params, nil, false)
+		terms := client.AddTime([]string{"project_id = {project:UUID}"}, params, table.column, "before", "<", cutoff)
+		if table.name == "tracepilot_metric_points" {
+			// The cutoff is a UTC midnight, so every hour before it is wholly expired.
+			terms = append(terms, "toStartOfHour(occurred_at) < {before:DateTime64(9, 'UTC')}")
+		}
+		predicate := strings.Join(terms, " AND ")
+		expired, err := store.exists(ctx, "SELECT 1 FROM "+table.name+" WHERE "+predicate+" LIMIT 1", params)
 		if err != nil {
 			return err
 		}
-		if len(data) == 0 {
+		if !expired {
 			continue
 		}
-		if _, err := store.client.Execute(ctx, "DELETE FROM "+table.name+" WHERE "+predicate, params, nil, false); err != nil {
+		if err := store.client.Exec(ctx, "DELETE FROM "+table.name+" WHERE "+predicate, params); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// exists reports whether the statement returns a row.
+func (store *Retention) exists(ctx context.Context, statement string, parameters map[string]string) (bool, error) {
+	rows, err := store.client.Query(ctx, statement, parameters, nil)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := rows.Next()
+	return found, rows.Err()
+}
+
+type partitionRow struct {
+	ID string `ch:"partition_id"`
+}
+
 // DropPartitionsBefore drops every partition whose time range ends at or before
 // the cutoff, which callers derive from the longest project policy.
 func (store *Retention) DropPartitionsBefore(ctx context.Context, before time.Time) error {
-	type partitionRow struct {
-		ID string `json:"partition_id"`
-	}
 	for _, table := range store.telemetryTables() {
-		data, err := store.client.Execute(ctx, "SELECT DISTINCT partition_id FROM system.parts WHERE database = {database:String} AND table = {table:String} AND active FORMAT JSONEachRow",
-			map[string]string{"database": store.client.Config().Database, "table": table.name}, nil, false)
+		parts, err := client.QueryRows[partitionRow](ctx, store.client, "SELECT DISTINCT partition_id FROM system.parts WHERE database = {database:String} AND table = {table:String} AND active",
+			map[string]string{"database": store.client.Config().Database, "table": table.name})
 		if err != nil {
 			return err
 		}
-		for part, err := range client.DecodeJSONRows[partitionRow](bytes.NewReader(data)) {
-			if err != nil {
-				return errors.New("decode ClickHouse partitions")
-			}
+		for _, part := range parts {
 			if end, known := partitionEnd(table.partition, part.ID); !known || end.After(before) {
 				continue
 			}
-			if _, err := store.client.Execute(ctx, "ALTER TABLE "+table.name+" DROP PARTITION ID '"+part.ID+"'", nil, nil, false); err != nil {
+			if err := store.client.Exec(ctx, "ALTER TABLE "+table.name+" DROP PARTITION ID '"+part.ID+"'", nil); err != nil {
 				return err
 			}
 		}

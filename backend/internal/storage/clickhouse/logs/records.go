@@ -18,29 +18,29 @@ resource_schema_url, resource_attributes, scope_name, scope_version, scope_schem
 attributes, dropped_attributes_count`
 
 type storedLog struct {
-	ProjectID              string            `json:"project_id"`
-	EnvironmentID          string            `json:"environment_id"`
-	EventID                string            `json:"event_id"`
-	OccurredAt             time.Time         `json:"occurred_at"`
-	ObservedAt             *time.Time        `json:"observed_at"`
-	TraceID                string            `json:"trace_id"`
-	SpanID                 string            `json:"span_id"`
-	TraceFlags             uint32            `json:"trace_flags"`
-	SeverityNumber         uint8             `json:"severity_number"`
-	SeverityText           string            `json:"severity_text"`
-	Body                   string            `json:"body"`
-	BodyIsJSON             bool              `json:"body_is_json"`
-	EventName              string            `json:"event_name"`
-	ServiceName            string            `json:"service_name"`
-	ServiceVersion         string            `json:"service_version"`
-	ResourceSchemaURL      string            `json:"resource_schema_url"`
-	ResourceAttributes     map[string]string `json:"resource_attributes"`
-	ScopeName              string            `json:"scope_name"`
-	ScopeVersion           string            `json:"scope_version"`
-	ScopeSchemaURL         string            `json:"scope_schema_url"`
-	ScopeAttributes        map[string]string `json:"scope_attributes"`
-	Attributes             map[string]string `json:"attributes"`
-	DroppedAttributesCount uint32            `json:"dropped_attributes_count"`
+	ProjectID              string            `ch:"project_id"`
+	EnvironmentID          string            `ch:"environment_id"`
+	EventID                string            `ch:"event_id"`
+	OccurredAt             time.Time         `ch:"occurred_at"`
+	ObservedAt             *time.Time        `ch:"observed_at"`
+	TraceID                string            `ch:"trace_id"`
+	SpanID                 string            `ch:"span_id"`
+	TraceFlags             uint32            `ch:"trace_flags"`
+	SeverityNumber         uint8             `ch:"severity_number"`
+	SeverityText           string            `ch:"severity_text"`
+	Body                   string            `ch:"body"`
+	BodyIsJSON             bool              `ch:"body_is_json"`
+	EventName              string            `ch:"event_name"`
+	ServiceName            string            `ch:"service_name"`
+	ServiceVersion         string            `ch:"service_version"`
+	ResourceSchemaURL      string            `ch:"resource_schema_url"`
+	ResourceAttributes     map[string]string `ch:"resource_attributes"`
+	ScopeName              string            `ch:"scope_name"`
+	ScopeVersion           string            `ch:"scope_version"`
+	ScopeSchemaURL         string            `ch:"scope_schema_url"`
+	ScopeAttributes        map[string]string `ch:"scope_attributes"`
+	Attributes             map[string]string `ch:"attributes"`
+	DroppedAttributesCount uint32            `ch:"dropped_attributes_count"`
 }
 
 func (row storedLog) record() (query.LogRecord, error) {

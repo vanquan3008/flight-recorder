@@ -21,4 +21,3 @@ LEFT JOIN (
 WHERE marks.marked > done.computed
 ORDER BY minute
 LIMIT {limit:UInt32}
-FORMAT JSONEachRow

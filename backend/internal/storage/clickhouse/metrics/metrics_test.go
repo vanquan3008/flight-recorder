@@ -4,43 +4,58 @@ import (
 	"context"
 	"errors"
 	"math"
-	"net/http"
 	"testing"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry/telemetrytest"
-	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/clienttest"
 )
 
-func TestStoreMetricsStoresNonFiniteValuesAsNullAndKeepsTheSeriesID(t *testing.T) {
+func gauge() telemetry.MetricDataPoint {
 	at := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
-	notANumber, count, sum := math.NaN(), int64(3), 4.5
-	gauge := telemetry.MetricDataPoint{ID: telemetry.DeterministicID(at, "gauge"), ProjectID: telemetrytest.Project, EnvironmentID: telemetrytest.Environment,
-		MetricName: "queue.depth", MetricType: telemetry.MetricTypeGauge, ServiceName: "api", OccurredAt: at, Value: &notANumber}
-	histogram := telemetry.MetricDataPoint{ID: telemetry.DeterministicID(at, "histogram"), ProjectID: telemetrytest.Project, EnvironmentID: telemetrytest.Environment,
-		MetricName: "latency", MetricType: telemetry.MetricTypeHistogram, ServiceName: "api", OccurredAt: at, StartedAt: at.Add(-time.Minute),
-		HistCount: &count, HistSum: &sum, HistBuckets: []telemetry.HistogramBucket{{UpperBound: 1, Count: 2}, {UpperBound: math.Inf(1), Count: 1}}}
-	var rows []storedMetricPoint
-	store := New(clienttest.Client(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("query") != "INSERT INTO tracepilot_metric_points FORMAT JSONEachRow" {
-			t.Errorf("unexpected query %q", r.URL.Query().Get("query"))
+	return telemetry.MetricDataPoint{ID: telemetry.DeterministicID(at, "gauge"), ProjectID: telemetrytest.Project, EnvironmentID: telemetrytest.Environment,
+		MetricName: "queue.depth", MetricType: telemetry.MetricTypeGauge, ServiceName: "api", OccurredAt: at}
+}
+
+func TestMetricPointStoresNonFiniteValuesAsNullAndKeepsTheSeriesID(t *testing.T) {
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		point := gauge()
+		point.Value, point.HistSum, point.HistMin, point.HistMax = &value, &value, &value, &value
+		row, err := metricPoint(point)
+		if err != nil {
+			t.Fatal(err)
 		}
-		rows = clienttest.DecodeRows[storedMetricPoint](t, r)
-	}))
-	if err := store.StoreMetrics(context.Background(), telemetrytest.Project, telemetrytest.Environment, []telemetry.MetricDataPoint{gauge, histogram}); err != nil {
-		t.Fatal(err)
+		if row.Value != nil || row.HistSum != nil || row.HistMin != nil || row.HistMax != nil {
+			t.Errorf("%v was stored: %+v", value, row)
+		}
+		if row.SeriesID != point.SeriesID() || row.StartedAt != nil || row.HistBuckets != "" || row.Attributes == nil {
+			t.Errorf("gauge row: %+v", row)
+		}
 	}
-	if len(rows) != 2 || rows[0].Value != nil || rows[0].StartedAt != nil || rows[0].SeriesID != gauge.SeriesID() || rows[0].HistBuckets != "" ||
-		rows[0].Attributes == nil || len(rows[0].Attributes) != 0 {
-		t.Fatalf("gauge row: %+v", rows)
+}
+
+func TestMetricPointKeepsTheOpenHistogramBound(t *testing.T) {
+	point := gauge()
+	point.MetricType, point.StartedAt = telemetry.MetricTypeHistogram, point.OccurredAt.Add(-time.Minute)
+	point.HistBuckets = []telemetry.HistogramBucket{{UpperBound: 1, Count: 2}, {UpperBound: math.Inf(1), Count: 1}}
+	row, err := metricPoint(point)
+	if err != nil || row.HistBuckets != `[{"bound":1,"count":2},{"bound":null,"count":1}]` || row.StartedAt == nil {
+		t.Fatalf("histogram row: %+v, %v", row, err)
 	}
-	if rows[1].HistBuckets != `[{"bound":1,"count":2},{"bound":null,"count":1}]` || rows[1].StartedAt == nil || *rows[1].HistCount != 3 {
-		t.Fatalf("histogram row: %+v", rows[1])
-	}
-	bad := gauge
-	bad.MetricType = "summary"
-	if err := store.StoreMetrics(context.Background(), telemetrytest.Project, telemetrytest.Environment, []telemetry.MetricDataPoint{bad}); !errors.Is(err, telemetry.ErrInvalidEvent) {
-		t.Fatalf("an unsupported metric type was accepted: %v", err)
+}
+
+// The store has no client, so a batch that got as far as writing would panic.
+func TestStoreMetricsRejectsABadBatchBeforeWriting(t *testing.T) {
+	for name, change := range map[string]func(*telemetry.MetricDataPoint){
+		"another project":  func(point *telemetry.MetricDataPoint) { point.ProjectID = "01900000-0000-7000-8000-000000000099" },
+		"unsupported type": func(point *telemetry.MetricDataPoint) { point.MetricType = "summary" },
+		"no timestamp":     func(point *telemetry.MetricDataPoint) { point.OccurredAt = time.Time{} },
+	} {
+		bad := gauge()
+		change(&bad)
+		err := New(nil).StoreMetrics(context.Background(), telemetrytest.Project, telemetrytest.Environment, []telemetry.MetricDataPoint{gauge(), bad})
+		if !errors.Is(err, telemetry.ErrInvalidEvent) {
+			t.Errorf("%s: want a permanent content failure, got %v", name, err)
+		}
 	}
 }

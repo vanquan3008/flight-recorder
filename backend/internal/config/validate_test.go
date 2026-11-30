@@ -46,8 +46,6 @@ func TestValidateProductionRequiresAuthButAllowsPlaintextListeners(t *testing.T)
 	}
 	configuration.Auth.JWTSecret = "production-jwt-secret-000000000000000000000000000000"
 	configuration.Auth.IngestJWTSecret = "production-ingest-secret-0000000000000000000000000000"
-	// Production also requires HTTPS for ClickHouse; update URL.
-	configuration.ClickHouse.URL = "https://ch.example.com:8443"
 	if err := configuration.Validate(); err != nil {
 		t.Fatalf("production configuration without listener TLS rejected: %v", err)
 	}
@@ -162,8 +160,6 @@ func TestValidateProductionRejectsSampleSecrets(t *testing.T) {
 		configuration.Auth.IngestJWTSecret = "c1a4e2d97a40b3c6f1e8d205b0f3a1c9e7d24a6f"
 		configuration.App.TLS.CertificateFile = "certificate.pem"
 		configuration.App.TLS.PrivateKeyFile = "private-key.pem"
-		// ClickHouse must use HTTPS in production.
-		configuration.ClickHouse.URL = "https://ch.example.com:8443"
 		return configuration
 	}
 	if err := production().Validate(); err != nil {

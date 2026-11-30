@@ -11,15 +11,15 @@ import (
 )
 
 type topologyRow struct {
-	SourceName          string   `json:"source_name"`
-	TargetType          string   `json:"target_type"`
-	TargetName          string   `json:"target_name"`
-	EdgeKind            string   `json:"edge_kind"`
-	CallCount           int64    `json:"call_count"`
-	ErrorCount          int64    `json:"error_count"`
-	AverageLatencyNanos int64    `json:"average_latency_nanos"`
-	P95LatencyNanos     int64    `json:"p95_latency_nanos"`
-	TraceIDs            []string `json:"trace_ids"`
+	SourceName          string   `ch:"source_name"`
+	TargetType          string   `ch:"target_type"`
+	TargetName          string   `ch:"target_name"`
+	EdgeKind            string   `ch:"edge_kind"`
+	CallCount           int64    `ch:"call_count"`
+	ErrorCount          int64    `ch:"error_count"`
+	AverageLatencyNanos int64    `ch:"average_latency_nanos"`
+	P95LatencyNanos     int64    `ch:"p95_latency_nanos"`
+	TraceIDs            []string `ch:"trace_ids"`
 }
 
 // ListTopology returns service-to-service edges, from a child span to a parent

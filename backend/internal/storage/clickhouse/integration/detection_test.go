@@ -9,13 +9,12 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/config"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/query"
-	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/clienttest"
 )
 
 var detectionScope = config.IngestionConfig{ProjectID: testProject, EnvironmentID: testEnvironment}
 
 func serverSpan(at time.Time, identity, service string, duration time.Duration, status string) telemetry.Event {
-	span := clienttest.Span(at, identity)
+	span := testSpan(at, identity)
 	span.TraceID = fmt.Sprintf("%032x", at.UnixNano())
 	span.ServiceName, span.SpanKind, span.Duration, span.Status, span.Operation = service, 2, duration, status, "GET /orders"
 	span.RecordAttributes = map[string]any{"http.route": "/orders", "http.request.method": "GET"}
@@ -29,14 +28,14 @@ func TestServiceAndDependencyDetectionIntegration(t *testing.T) {
 	for index := range 40 { // a steady, healthy baseline
 		at := end.Add(-30*time.Minute + time.Duration(index)*30*time.Second)
 		spans = append(spans, serverSpan(at, fmt.Sprint("baseline", index), "api", 10*time.Millisecond, "OK"))
-		call := clienttest.Span(at, fmt.Sprint("db-baseline", index))
+		call := testSpan(at, fmt.Sprint("db-baseline", index))
 		call.ServiceName, call.Duration, call.Status = "api", 10*time.Millisecond, "OK"
 		spans = append(spans, call)
 	}
 	for index := range 20 { // the current window fails and its database calls slow down
 		at := end.Add(-4*time.Minute + time.Duration(index)*10*time.Second)
 		spans = append(spans, serverSpan(at, fmt.Sprint("current", index), "api", 10*time.Millisecond, "ERROR"))
-		call := clienttest.Span(at, fmt.Sprint("db-current", index))
+		call := testSpan(at, fmt.Sprint("db-current", index))
 		call.ServiceName, call.Duration, call.Status = "api", 200*time.Millisecond, "OK"
 		spans = append(spans, call)
 	}

@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -36,9 +34,8 @@ func TestTelemetryIngestionPreservesIncidentsAndRetry(t *testing.T) {
 		Storage: config.StorageConfig{Retention: config.RetentionConfig{MaxAge: 7 * 24 * time.Hour}},
 		Database: config.DatabaseConfig{URL: os.Getenv("TRACEPILOT_DATABASE_URL"), MaxConnections: 4,
 			MaxConnectionLifetime: time.Minute, MaxConnectionIdleTime: time.Minute, HealthCheckPeriod: time.Minute},
-		ClickHouse: config.ClickHouseConfig{URL: os.Getenv("TRACEPILOT_CLICKHOUSE_TEST_URL"),
-			Database: fmt.Sprintf("tracepilot_test_hybrid_%d", time.Now().UnixNano()), Username: "default", RequestTimeout: 10 * time.Second, MaxConnections: 2}}
-	ch, err := clickhouse.New(cfg.ClickHouse)
+		ClickHouse: testClickHouse(fmt.Sprintf("tracepilot_test_hybrid_%d", time.Now().UnixNano()))}
+	ch, err := clickhouse.New(cfg.ClickHouse, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,24 +43,8 @@ func TestTelemetryIngestionPreservesIncidentsAndRetry(t *testing.T) {
 	if err := ch.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		request, err := http.NewRequest(http.MethodPost, cfg.ClickHouse.URL+"/?query="+url.QueryEscape("DROP DATABASE `"+cfg.ClickHouse.Database+"`"), nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		client := &http.Client{Timeout: 10 * time.Second}
-		response, err := client.Do(request)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			t.Error("ClickHouse test cleanup failed", response.StatusCode)
-		}
-	})
-	connections, err := openDatabases(ctx, cfg)
+	t.Cleanup(func() { dropClickHouseDatabase(t, cfg.ClickHouse) })
+	connections, err := openDatabases(ctx, cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +145,7 @@ func TestTelemetryIngestionPreservesIncidentsAndRetry(t *testing.T) {
 			if err != nil || (row.EventID == old.ID) != want {
 				t.Fatalf("old log visible=%t, want %t, error=%v", row.EventID == old.ID, want, err)
 			}
-			rows, err := queries.ListLogs(ctx, project, query.LogFilter{EnvironmentID: scope.EnvironmentID, From: old.Timestamp, To: old.Timestamp, Limit: 10})
+			rows, _, err := queries.ListLogs(ctx, project, query.LogFilter{EnvironmentID: scope.EnvironmentID, From: old.Timestamp, To: old.Timestamp, Limit: 10})
 			if err != nil || (len(rows) == 1) != want {
 				t.Fatalf("list returned %d old logs, want visible=%t, error=%v", len(rows), want, err)
 			}

@@ -2,6 +2,7 @@ package logs
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,11 +23,32 @@ var principal = auth.Principal{UserID: "user", ProjectID: "project", Environment
 
 type backend struct {
 	filter query.LogFilter
+	rows   []query.LogRecord
+	more   bool
 }
 
-func (backend *backend) ListLogs(_ context.Context, _ string, filter query.LogFilter) ([]query.LogRecord, error) {
+func (backend *backend) ListLogs(_ context.Context, _ string, filter query.LogFilter) ([]query.LogRecord, bool, error) {
 	backend.filter = filter
-	return nil, nil
+	return backend.rows, backend.more, nil
+}
+
+func TestByteLimitedPageStillReturnsItsContinuation(t *testing.T) {
+	at := time.Now().UTC()
+	row := query.LogRecord{EventID: "01900000-0000-7000-8000-000000000001", OccurredAt: at, Body: json.RawMessage(`"wide"`)}
+	source := &backend{rows: []query.LogRecord{row}, more: true}
+	response := httptest.NewRecorder()
+	New(source, nil).list(response, httptest.NewRequest(http.MethodGet, "/api/v1/logs?limit=100", nil), principal)
+	var page struct {
+		Data   []query.LogRecord `json:"data"`
+		Cursor string            `json:"next_cursor"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	cursor, err := render.DecodeCursor(page.Cursor)
+	if response.Code != http.StatusOK || len(page.Data) != 1 || err != nil || cursor.ID != row.EventID || !cursor.At.Equal(at) {
+		t.Fatalf("page lost continuation: %s, %v", response.Body, err)
+	}
 }
 
 func (*backend) GetLog(context.Context, string, string, string) (query.LogRecord, error) {

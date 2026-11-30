@@ -25,13 +25,13 @@ const (
 )
 
 type dirtyMinute struct {
-	Project     string    `json:"project"`
-	Environment string    `json:"environment"`
-	Minute      time.Time `json:"minute"`
+	Project     string    `ch:"project"`
+	Environment string    `ch:"environment"`
+	Minute      time.Time `ch:"minute"`
 }
 
 type serverClock struct {
-	Now time.Time `json:"server_now"`
+	Now time.Time `ch:"server_now"`
 }
 
 type rollupScope struct {
@@ -197,22 +197,18 @@ func (store *Rollups) rollupMinutes(
 		computedAt,
 	)
 
-	if _, err := store.client.Execute(
+	if err := store.client.Exec(
 		ctx,
 		insertSpanRollupsSQL+client.FinalSettings,
 		parameters,
-		nil,
-		false,
 	); err != nil {
 		return fmt.Errorf("insert span rollups: %w", err)
 	}
 
-	if _, err := store.client.Execute(
+	if err := store.client.Exec(
 		ctx,
 		insertRollupCompletionSQL,
 		parameters,
-		nil,
-		false,
 	); err != nil {
 		return fmt.Errorf("mark rollups completed: %w", err)
 	}

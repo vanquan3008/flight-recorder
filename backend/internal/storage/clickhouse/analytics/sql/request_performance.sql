@@ -13,4 +13,3 @@ FROM (
 )
 GROUP BY GROUPING SETS ((), (service_name), (service_name, endpoint), (bucket))
 %s, force_grouping_standard_compatibility = 1
-FORMAT JSONEachRow

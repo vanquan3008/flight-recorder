@@ -25,12 +25,17 @@ func parentStart(from time.Time) time.Time {
 }
 
 type serviceRow struct {
-	Name           string  `json:"name"`
-	TraceCount     int64   `json:"trace_count"`
-	RequestCount   int64   `json:"request_count"`
-	ErrorCount     int64   `json:"error_count"`
-	ErrorRate      float64 `json:"error_rate"`
-	AverageLatency int64   `json:"average_latency"`
+	Name           string  `ch:"name"`
+	TraceCount     int64   `ch:"trace_count"`
+	RequestCount   int64   `ch:"request_count"`
+	ErrorCount     int64   `ch:"error_count"`
+	ErrorRate      float64 `ch:"error_rate"`
+	AverageLatency int64   `ch:"average_latency"`
+}
+
+type dependencyRow struct {
+	ServiceName string `ch:"service_name"`
+	CallCount   int64  `ch:"call_count"`
 }
 
 func (store *Analytics) ListServices(ctx context.Context, projectID, environmentID string, from, to time.Time) ([]query.ServiceSummary, error) {
@@ -62,6 +67,13 @@ func (store *Analytics) ListServiceDependencies(ctx context.Context, projectID, 
 	parameters["service"], parameters["to"] = serviceName, client.Time(now)
 	parameters["from"] = client.Time(client.MaxTime(from, since))
 	parameters["parent_from"] = client.Time(client.MaxTime(parentStart(from), since))
-	rows, err := client.QueryRows[query.ServiceDependency](ctx, store.client, fmt.Sprintf(listServiceDependenciesSQL, client.FinalSettings), parameters)
-	return rows, err
+	rows, err := client.QueryRows[dependencyRow](ctx, store.client, fmt.Sprintf(listServiceDependenciesSQL, client.FinalSettings), parameters)
+	if err != nil {
+		return nil, err
+	}
+	dependencies := make([]query.ServiceDependency, 0, len(rows))
+	for _, row := range rows {
+		dependencies = append(dependencies, query.ServiceDependency(row))
+	}
+	return dependencies, nil
 }

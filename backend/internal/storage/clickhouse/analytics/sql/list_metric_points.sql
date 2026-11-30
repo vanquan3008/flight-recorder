@@ -14,4 +14,3 @@ FROM tracepilot_metric_points FINAL
 WHERE %s
 ORDER BY occurred_at DESC, id DESC
 LIMIT {limit:UInt32}%s
-FORMAT JSONEachRow

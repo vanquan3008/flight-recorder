@@ -42,12 +42,7 @@ func defaultConfig() Config {
 			PartitionWindowDays:       10,
 			PartitionCheckInterval:    time.Hour,
 		},
-		ClickHouse: ClickHouseConfig{
-			Database:       "tracepilot",
-			Username:       "default",
-			RequestTimeout: 10 * time.Second,
-			MaxConnections: 8,
-		},
+		ClickHouse: defaultClickHouseConfig(),
 		Auth: AuthConfig{
 			AccessTokenTTL:  15 * time.Minute,
 			RefreshTokenTTL: 30 * 24 * time.Hour,

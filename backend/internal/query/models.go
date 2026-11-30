@@ -89,6 +89,13 @@ type LogFilter struct {
 	Limit         int
 }
 
+type StorageUsage struct {
+	Table string `ch:"table"`
+	Rows  uint64 `ch:"rows"`
+	Bytes uint64 `ch:"bytes"`
+	Parts uint64 `ch:"parts"`
+}
+
 type LogRecord struct {
 	EventID                string          `json:"event_id"`
 	OccurredAt             time.Time       `json:"occurred_at"`

@@ -7,7 +7,6 @@ import (
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/query"
-	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/clienttest"
 )
 
 func TestLogSeverityGroupsIntegration(t *testing.T) {
@@ -25,7 +24,7 @@ func TestLogSeverityGroupsIntegration(t *testing.T) {
 	var events []telemetry.Event
 	for index, tc := range cases {
 		moment := at.Add(time.Duration(index))
-		event := clienttest.Log(moment, moment.Format(time.RFC3339Nano))
+		event := testLog(moment, moment.Format(time.RFC3339Nano))
 		event.Severity, event.SeverityNumber = tc.text, tc.number
 		events = append(events, event)
 	}
@@ -47,7 +46,7 @@ func TestLogSeverityGroupsIntegration(t *testing.T) {
 					wanted[events[index].ID] = tc.text
 				}
 			}
-			rows, err := store.ListLogs(ctx, testProject, query.LogFilter{EnvironmentID: testEnvironment, Severity: filter, Limit: 100})
+			rows, _, err := store.ListLogs(ctx, testProject, query.LogFilter{EnvironmentID: testEnvironment, Severity: filter, Limit: 100})
 			if err != nil {
 				t.Fatal(err)
 			}

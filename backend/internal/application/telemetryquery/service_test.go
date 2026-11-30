@@ -24,10 +24,10 @@ type logProbe struct {
 	calls int
 }
 
-func (probe *logProbe) ListLogs(_ context.Context, _ string, filter query.LogFilter) ([]query.LogRecord, error) {
+func (probe *logProbe) ListLogs(_ context.Context, _ string, filter query.LogFilter) ([]query.LogRecord, bool, error) {
 	probe.from = filter.From
 	probe.calls++
-	return nil, nil
+	return nil, false, nil
 }
 
 func TestListLogsAppliesCutoffBeforeReadingTelemetry(t *testing.T) {
@@ -36,7 +36,7 @@ func TestListLogsAppliesCutoffBeforeReadingTelemetry(t *testing.T) {
 	logs := &logProbe{}
 	service := New(logs, nil, nil, nil, cutoff)
 	for _, from := range []time.Time{time.Time{}, cutoff.value.Add(time.Hour)} {
-		if _, err := service.ListLogs(ctx, "project", query.LogFilter{From: from}); err != nil {
+		if _, _, err := service.ListLogs(ctx, "project", query.LogFilter{From: from}); err != nil {
 			t.Fatal(err)
 		}
 		want := cutoff.value
@@ -48,7 +48,7 @@ func TestListLogsAppliesCutoffBeforeReadingTelemetry(t *testing.T) {
 		}
 	}
 	cutoff.err = errors.New("policy unavailable")
-	if _, err := service.ListLogs(ctx, "project", query.LogFilter{}); !errors.Is(err, cutoff.err) || logs.calls != 2 {
+	if _, _, err := service.ListLogs(ctx, "project", query.LogFilter{}); !errors.Is(err, cutoff.err) || logs.calls != 2 {
 		t.Fatalf("failed policy lookup = %v with %d telemetry reads, want %v and only the previous two reads", err, logs.calls, cutoff.err)
 	}
 }

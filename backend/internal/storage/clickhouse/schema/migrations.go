@@ -2,11 +2,11 @@ package schema
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/vanquan3008/tracepilot/db"
+	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 	"github.com/vanquan3008/tracepilot/internal/storage/migrations"
 )
 
@@ -18,32 +18,36 @@ func (store *Schema) MigrationStatus(ctx context.Context) (migrations.Status, er
 	return store.migrationStatus(ctx, list)
 }
 
+type tableName struct {
+	Name string `ch:"name"`
+}
+
+type journalRow struct {
+	Version uint64 `ch:"version"`
+	Dirty   bool   `ch:"dirty"`
+}
+
 func (store *Schema) migrationStatus(ctx context.Context, history []db.Migration) (migrations.Status, error) {
 	state := migrations.NewStatus(history, 0, false)
-	data, err := store.client.Execute(ctx, `SELECT name FROM system.tables
-WHERE database = {database:String} AND name = 'tracepilot_schema_migrations' FORMAT JSONEachRow`,
-		map[string]string{"database": store.client.Config().Database}, nil, false)
-	if err != nil {
+	tables, err := client.QueryRows[tableName](ctx, store.client, `SELECT name FROM system.tables
+WHERE database = {database:String} AND name = 'tracepilot_schema_migrations'`,
+		map[string]string{"database": store.client.Config().Database})
+	// A database that does not exist yet has no migrations. Reading status must not create it.
+	if client.IsUnknownDatabase(err) {
+		return state, nil
+	}
+	if err != nil || len(tables) == 0 {
 		return state, err
 	}
-	if len(strings.TrimSpace(string(data))) != 0 {
-		data, err = store.client.Execute(ctx, `SELECT version, CAST(countIf(dirty = false) = 0 AS Bool) AS dirty
-FROM tracepilot_schema_migrations GROUP BY version ORDER BY version DESC LIMIT 1 FORMAT JSONEachRow`, nil, nil, false)
-		if err != nil {
-			return state, err
-		}
-		if len(strings.TrimSpace(string(data))) != 0 {
-			var row struct {
-				Version uint `json:"version"`
-				Dirty   bool `json:"dirty"`
-			}
-			if err := json.Unmarshal(data, &row); err != nil {
-				return state, fmt.Errorf("read ClickHouse migration status: %w", err)
-			}
-			state.Version, state.Dirty = row.Version, row.Dirty
-		}
+	journal, err := client.QueryRows[journalRow](ctx, store.client, `SELECT version, CAST(countIf(dirty = false) = 0 AS Bool) AS dirty
+FROM tracepilot_schema_migrations GROUP BY version ORDER BY version DESC LIMIT 1`, nil)
+	if err != nil {
+		return state, fmt.Errorf("read ClickHouse migration status: %w", err)
 	}
-	return migrations.NewStatus(history, state.Version, state.Dirty), nil
+	if len(journal) == 0 {
+		return state, nil
+	}
+	return migrations.NewStatus(history, uint(journal[0].Version), journal[0].Dirty), nil
 }
 
 // Migrate manages ClickHouse independently of PostgreSQL.
@@ -53,7 +57,9 @@ func (store *Schema) Migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err := store.client.Execute(ctx, "CREATE DATABASE IF NOT EXISTS `"+store.client.Config().Database+"`", nil, nil, false); err != nil {
+	if err := store.client.OnServer(ctx, func(ctx context.Context, server *client.Client) error {
+		return server.Exec(ctx, "CREATE DATABASE IF NOT EXISTS `"+store.client.Config().Database+"`", nil)
+	}); err != nil {
 		return err
 	}
 	state, err := store.migrationStatus(ctx, list)
@@ -61,10 +67,11 @@ func (store *Schema) Migrate(ctx context.Context) error {
 		return err
 	}
 	if state.Dirty || state.Version > state.Target {
-		return fmt.Errorf("ClickHouse migration requires repair or a newer binary: %s", state.String())
+		return fmt.Errorf("ClickHouse migration requires repair or a newer binary: version: %d, target: %d, dirty: %t, pending: %v",
+			state.Version, state.Target, state.Dirty, state.Pending)
 	}
-	if _, err := store.client.Execute(ctx, `CREATE TABLE IF NOT EXISTS tracepilot_schema_migrations (
-version UInt64, dirty Bool) ENGINE = MergeTree ORDER BY (version, dirty)`, nil, nil, false); err != nil {
+	if err := store.client.Exec(ctx, `CREATE TABLE IF NOT EXISTS tracepilot_schema_migrations (
+version UInt64, dirty Bool) ENGINE = MergeTree ORDER BY (version, dirty)`, nil); err != nil {
 		return err
 	}
 	for _, migration := range list {
@@ -92,12 +99,10 @@ version UInt64, dirty Bool) ENGINE = MergeTree ORDER BY (version, dirty)`, nil, 
 }
 
 func (store *Schema) recordMigration(ctx context.Context, version uint, dirty bool) error {
-	_, err := store.client.Execute(ctx, fmt.Sprintf("INSERT INTO tracepilot_schema_migrations VALUES (%d, %t)", version, dirty), nil, nil, false)
-	return err
+	return store.client.Exec(ctx, fmt.Sprintf("INSERT INTO tracepilot_schema_migrations VALUES (%d, %t)", version, dirty), nil)
 }
 
 func (store *Schema) applyMigration(ctx context.Context, ddl string) error {
 	ddl = strings.ReplaceAll(ddl, "__PARTITION__", store.client.Config().LogPartition.PartitionExpr())
-	_, err := store.client.Execute(ctx, ddl, nil, nil, false)
-	return err
+	return store.client.ExecSchema(ctx, ddl)
 }

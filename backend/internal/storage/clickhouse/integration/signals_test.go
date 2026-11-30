@@ -2,19 +2,16 @@ package integration
 
 import (
 	"context"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
-	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/clienttest"
 )
 
 func TestSpansAndMetricsDeduplicateRetriesAndExpireByDay(t *testing.T) {
 	store, ctx := integrationStore(t), context.Background()
 	now := time.Now().UTC()
-	old, recent := clienttest.Span(now.Add(-72*time.Hour), "old-span"), clienttest.Span(now, "recent-span")
+	old, recent := testSpan(now.Add(-72*time.Hour), "old-span"), testSpan(now, "recent-span")
 	old.TraceID = "11111111111111111111111111111111"
 	value := 1.0
 	point := telemetry.MetricDataPoint{ID: telemetry.DeterministicID(now, "point"), ProjectID: testProject, EnvironmentID: testEnvironment,
@@ -27,17 +24,9 @@ func TestSpansAndMetricsDeduplicateRetriesAndExpireByDay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	count := func(sql string) int64 {
+	count := func(query string) int64 {
 		t.Helper()
-		data, err := store.raw.Execute(ctx, sql+" FORMAT TabSeparated", nil, nil, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		parsed, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return parsed
+		return store.count(t, query)
 	}
 	counts := func() (spans, traces, points int64) {
 		return count("SELECT count() FROM tracepilot_spans FINAL"), count("SELECT uniqExact(trace_id) FROM tracepilot_trace_index"),

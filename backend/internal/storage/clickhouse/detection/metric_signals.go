@@ -17,19 +17,19 @@ import (
 const counterLookback = 5 * time.Minute
 
 type metricSample struct {
-	SeriesID    string            `json:"series_id"`
-	Service     string            `json:"service_name"`
-	Metric      string            `json:"metric_name"`
-	Unit        string            `json:"metric_unit"`
-	Type        string            `json:"metric_type"`
-	IsMonotonic *bool             `json:"is_monotonic"`
-	Temporality string            `json:"temporality"`
-	Attributes  map[string]string `json:"attributes"`
-	OccurredAt  time.Time         `json:"occurred_at"`
-	StartedAt   *time.Time        `json:"started_at"`
-	Value       *float64          `json:"value"`
-	Count       *int64            `json:"hist_count"`
-	Sum         *float64          `json:"hist_sum"`
+	SeriesID    string            `ch:"series_id"`
+	Service     string            `ch:"service_name"`
+	Metric      string            `ch:"metric_name"`
+	Unit        string            `ch:"metric_unit"`
+	Type        string            `ch:"metric_type"`
+	IsMonotonic *bool             `ch:"is_monotonic"`
+	Temporality string            `ch:"temporality"`
+	Attributes  map[string]string `ch:"attributes"`
+	OccurredAt  time.Time         `ch:"occurred_at"`
+	StartedAt   *time.Time        `ch:"started_at"`
+	Value       *float64          `ch:"value"`
+	Count       *int64            `ch:"hist_count"`
+	Sum         *float64          `ch:"hist_sum"`
 }
 
 func (sample *metricSample) isMonotonicSum() bool {
@@ -54,24 +54,30 @@ func (store *Detector) DetectMetricEvidence(ctx context.Context, ingestion confi
 	baselineStart := currentStart.Add(-baselineWindow)
 	where = client.AddTime(where, parameters, "occurred_at", "from", ">=", baselineStart.Add(-counterLookback))
 	where = client.AddTime(where, parameters, "occurred_at", "end", "<", end)
-	response, err := store.client.OpenResponse(ctx, fmt.Sprintf(metricEvidenceSQL, strings.Join(where, " AND "), client.FinalSettings), parameters, nil, false)
+	where = client.AddHourRange(where, parameters, "occurred_at", baselineStart.Add(-counterLookback), end)
+	rows, err := store.client.Query(ctx, fmt.Sprintf(metricEvidenceSQL, strings.Join(where, " AND "), client.FinalSettings), parameters, nil)
 	if err != nil {
 		return nil, fmt.Errorf("detect metric signals: %w", err)
 	}
-	defer response.Close()
+	defer rows.Close()
 
 	// Sorted rows let us keep only one series' current state in memory.
 	result := make([]analysis.DetectedEvidence, 0)
 	var series metricSeries
-	for point, err := range client.DecodeJSONRows[metricSample](response) {
-		if err != nil {
-			return nil, fmt.Errorf("detect metric signals: %w", client.ResponseError(ctx, err, "decode ClickHouse rows"))
+	for rows.Next() {
+		point := &metricSample{}
+		if err := rows.Scan(point); err != nil {
+			return nil, fmt.Errorf("detect metric signals: %w", err)
 		}
 		if series.first == nil || series.first.SeriesID != point.SeriesID {
 			result = series.appendEvidence(result, currentStart, end)
 			series = metricSeries{first: point}
 		}
 		series.add(point, baselineStart, currentStart)
+	}
+	// A result that ended early must not turn into partial evidence.
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("detect metric signals: %w", err)
 	}
 	return series.appendEvidence(result, currentStart, end), nil
 }

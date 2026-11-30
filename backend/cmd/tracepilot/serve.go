@@ -63,7 +63,10 @@ func runServer(arguments []string) int {
 	// 1. Database initialization
 	// ---------------------------------------------------------
 
-	connections, err := openDatabases(appCtx, cfg)
+	// Metrics exist first so the ClickHouse pool reports every statement from its first one.
+	selfMetrics := metrics.New(version, commit, buildTime)
+
+	connections, err := openDatabases(appCtx, cfg, selfMetrics)
 	if err != nil {
 		logger.Error("storage initialization failed", "error", err)
 		return 1
@@ -100,8 +103,8 @@ func runServer(arguments []string) int {
 	// 3. Observability
 	// ---------------------------------------------------------
 
-	selfMetrics := metrics.New(version, commit, buildTime)
 	selfMetrics.WatchPool(database.PoolSnapshot)
+	selfMetrics.WatchClickHousePool(telemetryStore.PoolStats)
 
 	// ---------------------------------------------------------
 	// 4. Processing pipelines

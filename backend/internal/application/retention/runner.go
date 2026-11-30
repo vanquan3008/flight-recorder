@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
+	"github.com/vanquan3008/tracepilot/internal/query"
 )
 
 // groupTimeout bounds one group's cleanup so a slow delete cannot starve the others.
@@ -88,6 +89,18 @@ func pruneAll(ctx context.Context, logger *slog.Logger, metadata metadataMainten
 		logger.ErrorContext(ctx, "telemetry retention sweep incomplete", "error", telemetryError)
 	}
 	recordBacklog(ctx, logger, metadata, selfMetrics, now, policy.Telemetry)
+	if source, ok := telemetry.(interface {
+		StorageUsage(context.Context) ([]query.StorageUsage, error)
+	}); ok {
+		usageContext, cancel := context.WithTimeout(ctx, groupTimeout)
+		usage, err := source.StorageUsage(usageContext)
+		cancel()
+		if err != nil {
+			logger.WarnContext(ctx, "ClickHouse storage metrics failed", "error", err)
+		} else {
+			selfMetrics.ObserveClickHouseStorage(usage)
+		}
+	}
 	selfMetrics.ObserveRetention(time.Since(startedAt), events, failed || telemetryError != nil)
 }
 

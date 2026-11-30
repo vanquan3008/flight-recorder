@@ -70,17 +70,17 @@ func TestLoadRejectsInvalidConnectionBounds(t *testing.T) {
 
 func TestLoadRequiresDatabaseURL(t *testing.T) {
 	clearConfigEnvironment(t)
-	t.Setenv("TRACEPILOT_CLICKHOUSE_URL", "http://localhost:8123")
+	t.Setenv("TRACEPILOT_CLICKHOUSE_ADDRESSES", "localhost:9000")
 	if _, loadError := Load(); loadError == nil {
 		t.Fatal("expected missing database URL to fail")
 	}
 }
 
-func TestLoadRequiresClickHouseURL(t *testing.T) {
+func TestLoadRequiresClickHouseAddresses(t *testing.T) {
 	clearConfigEnvironment(t)
 	t.Setenv("TRACEPILOT_DATABASE_URL", "postgres://test")
 	if _, loadError := Load(); loadError == nil {
-		t.Fatal("expected missing ClickHouse URL to fail")
+		t.Fatal("expected missing ClickHouse addresses to fail")
 	}
 }
 
@@ -97,7 +97,7 @@ func TestLoadReadsBackendEnvironmentFile(t *testing.T) {
 	contents := "TRACEPILOT_DATABASE_URL=postgres://repository\n" +
 		"TRACEPILOT_DATABASE_AUTO_MIGRATE=true\n" +
 		"TRACEPILOT_CLICKHOUSE_AUTO_MIGRATE=true\n" +
-		"TRACEPILOT_CLICKHOUSE_URL=http://repository-ch\n" +
+		"TRACEPILOT_CLICKHOUSE_ADDRESSES=repository-ch:9000, second-ch:9000\n" +
 		"TRACEPILOT_HTTP_READ_TIMEOUT=9s\n" +
 		"TRACEPILOT_HTTP_ALLOWED_ORIGINS=https://one.example, https://two.example\n"
 	if writeError := os.WriteFile(filepath.Join(backendDirectory, ".env"), []byte(contents), 0o600); writeError != nil {
@@ -115,8 +115,8 @@ func TestLoadReadsBackendEnvironmentFile(t *testing.T) {
 	if !configuration.Database.AutoMigrate || !configuration.ClickHouse.AutoMigrate {
 		t.Fatal("auto migration flag was not loaded from backend/.env")
 	}
-	if configuration.ClickHouse.URL != "http://repository-ch" {
-		t.Fatalf("clickhouse URL = %q", configuration.ClickHouse.URL)
+	if strings.Join(configuration.ClickHouse.Addresses, "|") != "repository-ch:9000|second-ch:9000" {
+		t.Fatalf("clickhouse addresses = %q", configuration.ClickHouse.Addresses)
 	}
 	if configuration.HTTP.ReadTimeout != 9*time.Second || len(configuration.HTTP.AllowedOrigins) != 2 {
 		t.Fatalf("typed .env values were not loaded: %+v", configuration.HTTP)
