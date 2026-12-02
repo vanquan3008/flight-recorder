@@ -8,18 +8,12 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
-// Submit waits until accepted events have committed. This is the Phase 2
-// durability boundary: returning success never means "only queued in memory".
-// It reports committed events, events storage rejected as invalid (retrying
-// them cannot help), and an error for temporary failures that must be retried.
-//
-// Requests within the project budgets reserve slots and bytes together. Larger
-// requests progress in bounded parts; after the first part, admission waits for
-// storage within the continuation deadline instead of the initial overload window.
+// Submit admits accepted events in bounded chunks and waits until storage commits them.
 func (pipeline *Pipeline) Submit(ctx context.Context, events []telemetry.Event) (persisted, rejected int, err error) {
 	if len(events) == 0 {
 		return 0, 0, nil
 	}
+	// 1. Set up initial admission and continuation deadlines
 	admissionContext, cancelAdmission := context.WithTimeout(ctx, pipeline.enqueueTimeout)
 	defer cancelAdmission()
 	continuationContext, cancelContinuation := context.WithTimeout(ctx, 3*pipeline.batchTimeout+pipeline.flushInterval)
@@ -29,19 +23,22 @@ func (pipeline *Pipeline) Submit(ctx context.Context, events []telemetry.Event) 
 
 	ack := make(chan error, len(events))
 	accepted := 0
-	// Events that can never fit the byte budget are rejected like events storage
-	// refuses: retrying the request cannot help, so it must not fail with 503.
+	// Reject oversized events like storage invalidity so callers don't retry with 503.
 	oversized := 0
 	wait := func(admissionError error) (int, int, error) {
 		persisted, rejected, err := pipeline.waitForAcks(ctx, ack, accepted, admissionError)
 		return persisted, rejected + oversized, err
 	}
+
+	// 2. Verify pipeline is still accepting work
 	pipeline.submitMutex.RLock()
 	if !pipeline.accepting {
 		pipeline.submitMutex.RUnlock()
 		return 0, 0, ErrUnavailable
 	}
 	pipeline.submitMutex.RUnlock()
+
+	// 3. Reserve project/global budgets and enqueue bounded chunks
 	part := make([]item, 0, min(len(events), int(pipeline.slotCapacity)))
 	var partBytes int64
 	admit := func() error {

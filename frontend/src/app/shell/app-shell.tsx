@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Menu, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { api, APIError, onSessionRefreshed, refreshAccess, sessionCredential, setAccessToken, setProjectContext } from "../../shared/api";
+import { api, APIError, LiveAlertsProvider, onSessionRefreshed, onUnauthorized, refreshAccess, sessionCredential, setAccessToken, setProjectContext } from "../../shared/api";
 import { ChangePasswordGate, NoProject } from "../access/access-gates";
 import { AppRoutes } from "../routes";
 import { AuthContext, projectStorageKey, type ProjectDetail, type SessionView, signedInHint } from "../../shared/session";
@@ -22,7 +22,7 @@ function BrandIcon() {
   </div>;
 }
 
-// What the console keeps of a session: the access token is held by `shared/api` in memory and is never in React state.
+// Keep access token in memory only (shared/api), never in React state.
 const withoutToken = (view: SessionView): SessionView => ({ ...view, access_token: undefined });
 
 export function AppShell() {
@@ -33,13 +33,12 @@ export function AppShell() {
   const mobile = useIsMobile();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  // The access token lives in memory, so a reload starts signed out. A hint left at sign-in says a refresh
-  // cookie may exist, so the console asks for a new token before deciding what to show.
+  // On reload, try trading the refresh cookie when signedInHint is set.
   const [session, setSession] = useState<SessionView | null>(null);
   const [expiresAt, setExpiresAt] = useState<number>(0);
   const [booting, setBooting] = useState(() => localStorage.getItem(signedInHint) === "1");
   const [projectID, setProjectID] = useState(() => localStorage.getItem(projectStorageKey) || "");
-  // Set once the person signed out: a refresh that was already in flight must not sign them back in.
+  // Prevent an in-flight refresh from signing back in after logout.
   const ended = useRef(false);
 
   const clearSession = useCallback(() => {
@@ -58,11 +57,15 @@ export function AppShell() {
     setSession(withoutToken(view));
   }, []);
 
-  // Register the refresh listener once; adopt and clearSession are stable callbacks.
+  // Register auth listeners once; adopt and clearSession are stable callbacks.
   useEffect(() => {
     onSessionRefreshed(adopt);
-    return () => onSessionRefreshed(undefined);
-  }, [adopt]);
+    onUnauthorized(clearSession);
+    return () => {
+      onSessionRefreshed(undefined);
+      onUnauthorized(undefined);
+    };
+  }, [adopt, clearSession]);
 
   useEffect(() => {
     if (!booting) return;
@@ -75,10 +78,9 @@ export function AppShell() {
     return () => { cancelled = true; };
   }, [booting]);
 
-  // Renew the access token a minute before it runs out, so a person at the keyboard never sees it expire.
+  // Refresh 60s before expiry (clamped to browser setTimeout limit).
   useEffect(() => {
     if (!session || !expiresAt) return;
-    // Never longer than the access token's own life: a timer cannot hold more than ~24 days anyway.
     const wait = Math.min(Math.max(5_000, expiresAt - Date.now() - 60_000), 20 * 60_000);
     const timer = window.setTimeout(() => void refreshAccess().then((view) => { if (!view) clearSession(); }), wait);
     return () => window.clearTimeout(timer);
@@ -195,9 +197,11 @@ export function AppShell() {
   const statusDotBg = !isAuthenticated ? "bg-slate-400" : connection.isSuccess ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]" : connection.isError ? "bg-rose-500" : "bg-amber-500 animate-pulse";
 
   const sessionState = session ? { user: session.user, memberships: session.memberships, project: current, environment, role: session.user.platform_admin ? "owner" as const : current?.role, switchProject, refresh: reloadSession, adopt, signOut } : undefined;
+  const liveEnabled = Boolean(credential) && !mustChangePassword && !needsProject && !unknownProject && connection.isSuccess;
   if (booting) return <div className="app-shell relative flex h-screen items-center justify-center" role="status"><span className="loading-label inline-flex items-center gap-2 text-xs font-semibold text-muted [&_svg]:text-accent">Restoring your session…</span></div>;
 
   return <AuthContext.Provider value={{ credential, isAuthenticated, signIn, session: sessionState }}>
+    <LiveAlertsProvider enabled={liveEnabled} credential={credential} scopeKey={scopeKey}>
     <div className="app-shell relative flex flex-col h-dvh max-h-dvh overflow-hidden">
       <a className="fixed -top-24 left-4 z-100 rounded-lg border-2 border-accent bg-surface-solid px-3 py-2 text-text! focus:top-2" href="#content">Skip to content</a>
 
@@ -229,5 +233,6 @@ export function AppShell() {
       </main>
       {tabBar && <MobileTabBar status={status} dot={statusDotBg} />}
     </div>
+    </LiveAlertsProvider>
   </AuthContext.Provider>;
 }

@@ -53,12 +53,12 @@ func (store *Traces) ListTraces(ctx context.Context, projectID string, filter qu
 	matching = client.AddEquals(matching, parameters, [3]string{"service_name", "service", filter.Service},
 		[3]string{"span_name", "operation", filter.Operation}, [3]string{"status_code", "status", filter.Status},
 		[3]string{"trace_id", "trace", filter.TraceID})
-	page := fmt.Sprintf(traceMatchesSQL, strings.Join(matching, " AND "))
+	cursorHaving := ""
 	if !filter.Before.IsZero() {
-		page += `
-    HAVING (last_match, trace_id) < ({before:DateTime64(9, 'UTC')}, {cursor:String})`
+		cursorHaving = "HAVING (last_match, trace_id) < ({before:DateTime64(9, 'UTC')}, {cursor:String})"
 		parameters["before"], parameters["cursor"] = client.Time(filter.Before), filter.CursorID
 	}
+	page := fmt.Sprintf(traceMatchesSQL, strings.Join(matching, " AND "), cursorHaving)
 	parameters["limit"] = strconv.Itoa(filter.Limit + 1)
 	summaryWhere := []string{"s.project_id = {project:UUID}", "s.environment_id = {environment:UUID}"}
 	summaryFrom := filter.Since
@@ -70,9 +70,7 @@ func (store *Traces) ListTraces(ctx context.Context, projectID string, filter qu
 		summaryWhere = client.AddTime(summaryWhere, parameters, "s.started_at", "summary_to", "<=", filter.To.Add(traceSummaryLookaround))
 	}
 	if filter.MinDurationNs == nil && filter.MaxDurationNs == nil {
-		return store.summarizeTracePage(ctx, page+`
-    ORDER BY last_match DESC, trace_id DESC
-    LIMIT {limit:UInt32}`, summaryWhere, parameters)
+		return store.summarizeTracePage(ctx, fmt.Sprintf(traceMatchPageSQL, page, client.FinalSettings), summaryWhere, parameters)
 	}
 	having := []string{}
 	if filter.MinDurationNs != nil {
@@ -91,7 +89,7 @@ func (store *Traces) ListTraces(ctx context.Context, projectID string, filter qu
 }
 
 func (store *Traces) summarizeTracePage(ctx context.Context, page string, summaryWhere []string, parameters map[string]string) ([]query.TraceSummary, error) {
-	matches, err := client.QueryRows[tracePageRow](ctx, store.client, page+client.FinalSettings, parameters)
+	matches, err := client.QueryRows[tracePageRow](ctx, store.client, page, parameters)
 	if err != nil || len(matches) == 0 {
 		return []query.TraceSummary{}, err
 	}

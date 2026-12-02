@@ -11,7 +11,6 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 )
 
-// telemetryTable is a table retention expires; the span rollups expire with the spans they summarize.
 type telemetryTable struct {
 	name, column string
 	partition    config.LogPartition
@@ -21,6 +20,7 @@ func (store *Retention) telemetryTables() []telemetryTable {
 	return []telemetryTable{
 		{"tracepilot_log_records", "occurred_at", store.client.Config().LogPartition},
 		{"tracepilot_spans", "started_at", config.LogPartitionWeekly},
+		{"tracepilot_failure_events", "occurred_at", config.LogPartitionWeekly},
 		{"tracepilot_trace_index", "started_at", config.LogPartitionWeekly},
 		{"tracepilot_metric_points", "occurred_at", config.LogPartitionWeekly},
 		{"tracepilot_span_minutes", "minute", config.LogPartitionWeekly},
@@ -29,10 +29,28 @@ func (store *Retention) telemetryTables() []telemetryTable {
 	}
 }
 
-// ExpireProjectTelemetry removes one project's rows before the start of the
-// cutoff's UTC day with lightweight deletes, which mark rows instead of
-// rewriting parts. Partitions every project has expired go through
-// DropPartitionsBefore instead.
+// pendingDeleteSQL finds an unfinished mutation on one table whose command names
+// the project. A mutation keeps its WHERE clause with the parameters substituted,
+// so the project ID appears in its command as a literal.
+const pendingDeleteSQL = `SELECT 1 FROM system.mutations
+WHERE database = {database:String} AND table = {table:String} AND NOT is_done
+  AND position(command, {project:String}) > 0
+LIMIT 1`
+
+// backgroundDelete submits a lightweight DELETE without waiting for its mutation.
+var backgroundDelete = client.Settings{"lightweight_deletes_sync": 0}
+
+// ExpireProjectTelemetry submits, for each telemetry table that holds the
+// project's rows from before the cutoff's UTC day, a lightweight DELETE that runs
+// in the background.
+//
+// A DELETE waits for its mutation by default, and marking rows across a large
+// table can outlast the request timeout. The client would then report a failure
+// while the server kept working, and the tables after it would wait for the next
+// sweep. Submitting the mutation without waiting keeps the sweep within its
+// deadline. Reads already apply the project's cutoff, so no expired row becomes
+// visible while a mutation runs. A table that still has an unfinished delete for
+// the project is skipped, so a slow mutation never gets a duplicate behind it.
 func (store *Retention) ExpireProjectTelemetry(ctx context.Context, projectID string, before time.Time) error {
 	if !telemetry.ValidUUID(projectID) || before.IsZero() {
 		return errors.New("invalid ClickHouse retention scope")
@@ -42,10 +60,21 @@ func (store *Retention) ExpireProjectTelemetry(ctx context.Context, projectID st
 		return nil // DateTime64 cannot represent any earlier row.
 	}
 	for _, table := range store.telemetryTables() {
+		// 1. Leave the table alone while an earlier delete for the project still runs there.
+		pending, err := store.exists(ctx, pendingDeleteSQL, map[string]string{
+			"database": store.client.Config().Database, "table": table.name, "project": projectID,
+		})
+		if err != nil {
+			return err
+		}
+		if pending {
+			continue
+		}
+
+		// 2. Look for expired rows; most sweeps find none and submit nothing.
 		params := map[string]string{"project": projectID}
 		terms := client.AddTime([]string{"project_id = {project:UUID}"}, params, table.column, "before", "<", cutoff)
 		if table.name == "tracepilot_metric_points" {
-			// The cutoff is a UTC midnight, so every hour before it is wholly expired.
 			terms = append(terms, "toStartOfHour(occurred_at) < {before:DateTime64(9, 'UTC')}")
 		}
 		predicate := strings.Join(terms, " AND ")
@@ -56,14 +85,15 @@ func (store *Retention) ExpireProjectTelemetry(ctx context.Context, projectID st
 		if !expired {
 			continue
 		}
-		if err := store.client.Exec(ctx, "DELETE FROM "+table.name+" WHERE "+predicate, params); err != nil {
+
+		// 3. Submit the mutation and move on without waiting for it.
+		if err := store.client.ExecWith(ctx, "DELETE FROM "+table.name+" WHERE "+predicate, params, backgroundDelete); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// exists reports whether the statement returns a row.
 func (store *Retention) exists(ctx context.Context, statement string, parameters map[string]string) (bool, error) {
 	rows, err := store.client.Query(ctx, statement, parameters, nil)
 	if err != nil {
@@ -78,8 +108,7 @@ type partitionRow struct {
 	ID string `ch:"partition_id"`
 }
 
-// DropPartitionsBefore drops every partition whose time range ends at or before
-// the cutoff, which callers derive from the longest project policy.
+// DropPartitionsBefore drops partitions whose range ends at or before cutoff.
 func (store *Retention) DropPartitionsBefore(ctx context.Context, before time.Time) error {
 	for _, table := range store.telemetryTables() {
 		parts, err := client.QueryRows[partitionRow](ctx, store.client, "SELECT DISTINCT partition_id FROM system.parts WHERE database = {database:String} AND table = {table:String} AND active",

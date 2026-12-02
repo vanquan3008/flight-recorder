@@ -26,12 +26,12 @@ type contextRecordingStore struct {
 	calls     int
 }
 
-func (store *contextRecordingStore) RecordDeliveryAttempt(ctx context.Context, _, _, _ string, _ int, _ string, success bool) error {
+func (store *contextRecordingStore) RecordDeliveryOutcome(ctx context.Context, outcome notificationdomain.DeliveryOutcome) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	store.calls++
 	store.cancelled = ctx.Err() != nil
-	store.success = success
+	store.success = outcome.Succeeded
 	return ctx.Err()
 }
 

@@ -20,21 +20,28 @@ import (
 type Backend interface {
 	ListWebhooks(context.Context, string, notificationdomain.WebhookFilter) ([]notificationdomain.Webhook, error)
 	GetWebhook(context.Context, string, string) (notificationdomain.Webhook, error)
-	CreateWebhook(context.Context, string, string, notificationdomain.CreateWebhookParams) (notificationdomain.IssuedWebhook, error)
-	UpdateWebhook(context.Context, string, string, notificationdomain.UpdateWebhookParams) (notificationdomain.Webhook, error)
-	DeleteWebhook(context.Context, string, string) (bool, error)
-	RotateWebhookSecret(context.Context, string, string) (string, error)
+	GetWebhookRecord(context.Context, string, string) (notificationdomain.WebhookRecord, error)
+	CreateWebhook(context.Context, string, auth.Actor, notificationdomain.CreateWebhookParams) (notificationdomain.IssuedWebhook, error)
+	UpdateWebhook(context.Context, string, string, auth.Actor, notificationdomain.UpdateWebhookParams) (notificationdomain.Webhook, error)
+	DeleteWebhook(context.Context, string, string, auth.Actor) (bool, error)
+	RotateWebhookSecret(context.Context, string, string, auth.Actor) (string, error)
 	ListWebhookDeliveries(context.Context, string, notificationdomain.DeliveryFilter) ([]notificationdomain.Delivery, error)
+}
+
+// Tester dispatches an immediate test delivery for a configured webhook endpoint.
+type Tester interface {
+	SendTest(context.Context, notificationdomain.WebhookRecord) notificationdomain.WebhookTestResult
 }
 
 type Handler struct {
 	backend Backend
+	tester  Tester
 	errors  api.Errors
 }
 
 // New answers 501 on every route when backend is nil, which is how disabled notifications are served.
-func New(backend Backend, logger *slog.Logger) *Handler {
-	return &Handler{backend: backend, errors: api.Errors{Logger: logger}}
+func New(backend Backend, tester Tester, logger *slog.Logger) *Handler {
+	return &Handler{backend: backend, tester: tester, errors: api.Errors{Logger: logger}}
 }
 
 func (handler *Handler) Routes() []api.Route {
@@ -45,7 +52,8 @@ func (handler *Handler) Routes() []api.Route {
 		{Path: "/api/v1/webhooks/{webhookID}", Method: http.MethodPut, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "updateWebhook", RequestBody: true, Handler: handler.update, Request: openapi.TypeOf[webhookRequest](), Response: openapi.Object[notificationdomain.Webhook]()},
 		{Path: "/api/v1/webhooks/{webhookID}", Method: http.MethodDelete, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "deleteWebhook", Handler: handler.delete, Response: openapi.Empty()},
 		{Path: "/api/v1/webhooks/{webhookID}/rotate", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "rotateWebhookSecret", SuccessStatus: http.StatusOK, Handler: handler.rotateSecret, Response: openapi.Object[webhookSecretResponse]()},
-		{Path: "/api/v1/webhooks/{webhookID}/deliveries", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "listWebhookDeliveries", Query: []string{"Limit", "Cursor"}, Handler: handler.listDeliveries, Response: openapi.Page[notificationdomain.Delivery]()},
+		{Path: "/api/v1/webhooks/{webhookID}/test", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "testWebhook", SuccessStatus: http.StatusOK, Handler: handler.testWebhook, Response: openapi.Object[notificationdomain.WebhookTestResult]()},
+		{Path: "/api/v1/webhooks/{webhookID}/deliveries", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "listWebhookDeliveries", Query: []string{"Limit", "Cursor", "Status"}, Handler: handler.listDeliveries, Response: openapi.Page[notificationdomain.Delivery]()},
 	}
 }
 
@@ -106,7 +114,7 @@ func (handler *Handler) create(responseWriter http.ResponseWriter, request *http
 		render.WriteAPIError(responseWriter, http.StatusBadRequest, "INVALID_REQUEST", decodeError.Error())
 		return
 	}
-	issued, createError := handler.backend.CreateWebhook(request.Context(), principal.ProjectID, principal.UserID, notificationdomain.CreateWebhookParams{
+	issued, createError := handler.backend.CreateWebhook(request.Context(), principal.ProjectID, principal.Actor(), notificationdomain.CreateWebhookParams{
 		Name: strings.TrimSpace(payload.Name), URL: strings.TrimSpace(payload.URL), Secret: payload.Secret, Events: payload.Events,
 	})
 	if handler.writeError(responseWriter, request, "create webhook", createError) {
@@ -137,7 +145,7 @@ func (handler *Handler) update(responseWriter http.ResponseWriter, request *http
 		render.WriteAPIError(responseWriter, http.StatusBadRequest, "INVALID_REQUEST", decodeError.Error())
 		return
 	}
-	updated, updateError := handler.backend.UpdateWebhook(request.Context(), principal.ProjectID, webhookID, notificationdomain.UpdateWebhookParams{
+	updated, updateError := handler.backend.UpdateWebhook(request.Context(), principal.ProjectID, webhookID, principal.Actor(), notificationdomain.UpdateWebhookParams{
 		Name: strings.TrimSpace(payload.Name), URL: strings.TrimSpace(payload.URL), Events: payload.Events, Enabled: payload.Enabled,
 	})
 	if handler.writeError(responseWriter, request, "update webhook", updateError) {
@@ -151,7 +159,7 @@ func (handler *Handler) delete(responseWriter http.ResponseWriter, request *http
 	if !ok {
 		return
 	}
-	deleted, deleteError := handler.backend.DeleteWebhook(request.Context(), principal.ProjectID, webhookID)
+	deleted, deleteError := handler.backend.DeleteWebhook(request.Context(), principal.ProjectID, webhookID, principal.Actor())
 	if handler.writeError(responseWriter, request, "delete webhook", deleteError) {
 		return
 	}
@@ -167,11 +175,28 @@ func (handler *Handler) rotateSecret(responseWriter http.ResponseWriter, request
 	if !ok {
 		return
 	}
-	secret, rotateError := handler.backend.RotateWebhookSecret(request.Context(), principal.ProjectID, webhookID)
+	secret, rotateError := handler.backend.RotateWebhookSecret(request.Context(), principal.ProjectID, webhookID, principal.Actor())
 	if handler.writeError(responseWriter, request, "rotate webhook secret", rotateError) {
 		return
 	}
 	render.WriteJSON(responseWriter, http.StatusOK, webhookSecretResponse{Secret: secret})
+}
+
+func (handler *Handler) testWebhook(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
+	webhookID, ok := handler.target(responseWriter, request)
+	if !ok {
+		return
+	}
+	if handler.tester == nil {
+		render.WriteAPIError(responseWriter, http.StatusNotImplemented, "FEATURE_DISABLED", "webhook notifications are not enabled")
+		return
+	}
+	record, queryError := handler.backend.GetWebhookRecord(request.Context(), principal.ProjectID, webhookID)
+	if handler.writeError(responseWriter, request, "load webhook for test", queryError) {
+		return
+	}
+	result := handler.tester.SendTest(request.Context(), record)
+	render.WriteJSON(responseWriter, http.StatusOK, result)
 }
 
 func (handler *Handler) listDeliveries(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
@@ -179,9 +204,19 @@ func (handler *Handler) listDeliveries(responseWriter http.ResponseWriter, reque
 	if !ok {
 		return
 	}
+	rawStatus := strings.TrimSpace(request.URL.Query().Get("status"))
+	var statusFilter string
+	if rawStatus != "" {
+		normalized, valid := notificationdomain.NormalizeDeliveryStatus(rawStatus)
+		if !valid {
+			render.WriteInvalidQuery(responseWriter, errors.New("status must be pending, sending, succeeded, or failed"))
+			return
+		}
+		statusFilter = normalized
+	}
 	api.ListPage(responseWriter, request, func(page api.Page) ([]notificationdomain.Delivery, error) {
 		return handler.backend.ListWebhookDeliveries(request.Context(), principal.ProjectID, notificationdomain.DeliveryFilter{
-			WebhookID: webhookID, Before: page.Before, CursorID: page.CursorID, Limit: page.Limit,
+			WebhookID: webhookID, Status: statusFilter, Before: page.Before, CursorID: page.CursorID, Limit: page.Limit,
 		})
 	}, func(delivery notificationdomain.Delivery) render.PageCursor {
 		return render.PageCursor{At: delivery.CreatedAt, ID: delivery.ID}

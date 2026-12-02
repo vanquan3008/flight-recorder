@@ -172,3 +172,27 @@ func TestFactory_Drivers(t *testing.T) {
 	}
 	_ = memCache.Close()
 }
+
+func TestResilientCache_HalfOpenSingleProbeAndRedissRedaction(t *testing.T) {
+	now := time.Now()
+	rc := NewResilientCache(&RedisCache{}, NewMemoryCache(time.Minute, 10), nil, false)
+	rc.now = func() time.Time { return now }
+	rc.cooldown = time.Second
+
+	now = now.Add(2 * time.Second)
+	if !rc.shouldAttemptRedis() {
+		t.Fatal("expected first HalfOpen probe to be allowed")
+	}
+	if rc.shouldAttemptRedis() {
+		t.Fatal("expected concurrent second HalfOpen probe to be rejected until first resolves")
+	}
+	rc.onSuccess()
+	if !rc.shouldAttemptRedis() {
+		t.Fatal("expected Closed state to allow attempts again")
+	}
+
+	sanitized := sanitizeRedisError(errors.New(`dial rediss://user:top-secret@redis.internal:6380/0 failed`))
+	if strings.Contains(sanitized, "top-secret") || strings.Contains(sanitized, "rediss://") {
+		t.Fatalf("rediss credential leaked: %s", sanitized)
+	}
+}

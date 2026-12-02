@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -191,19 +192,26 @@ func AllowsCORSMethod(methods, wanted string) bool {
 	return false
 }
 
-// PanicRecovery catches panics, logs the error and returns a 500.
+// PanicRecovery catches panics, logs the error with stack trace, and returns a 500 when headers have not yet been sent.
 func PanicRecovery(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(nextHandler http.Handler) http.Handler {
 		return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+			statusWriter := &responseStatusWriter{ResponseWriter: responseWriter, statusCode: http.StatusOK}
 			defer func() {
 				if recoveredValue := recover(); recoveredValue != nil {
 					if logger != nil {
-						logger.ErrorContext(request.Context(), "http panic", "request_id", request.Header.Get(RequestIDHeader), "error", recoveredValue)
+						logger.ErrorContext(request.Context(), "http panic",
+							"request_id", request.Header.Get(RequestIDHeader),
+							"error", recoveredValue,
+							"stack", string(debug.Stack()),
+						)
 					}
-					render.WriteAPIError(responseWriter, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
+					if !statusWriter.headerSent {
+						render.WriteAPIError(statusWriter, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
+					}
 				}
 			}()
-			nextHandler.ServeHTTP(responseWriter, request)
+			nextHandler.ServeHTTP(statusWriter, request)
 		})
 	}
 }

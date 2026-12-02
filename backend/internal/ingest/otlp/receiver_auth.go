@@ -23,14 +23,12 @@ func withScope(ctx context.Context, scope config.IngestionConfig) context.Contex
 	return context.WithValue(ctx, scopeContextKey{}, scope)
 }
 
-// WithScopes lets one receiver serve many projects: the project comes from the ingest token and the
-// environment from the sender. Without it the receiver serves only the configured project.
+// WithScopes enables multi-project routing using the ingest token's project and sender's environment.
 func (receiver *Receiver) WithScopes(resolve ScopeResolver) *Receiver {
 	receiver.scopes = resolve
 	return receiver
 }
 
-// normalizerFor returns the normalizer for the scope the request was authorized into.
 func (receiver *Receiver) normalizerFor(ctx context.Context) *normalize.Normalizer {
 	if scope, scoped := ctx.Value(scopeContextKey{}).(config.IngestionConfig); scoped {
 		return normalize.New(scope)
@@ -38,16 +36,12 @@ func (receiver *Receiver) normalizerFor(ctx context.Context) *normalize.Normaliz
 	return receiver.normalizer
 }
 
-// authorizeScope checks the ingest token and resolves where the request's telemetry goes. client
-// identifies the caller for failure accounting; environment is what the sender asked for, and an
-// empty value means the project's default. It returns auth.ErrUnauthorized for a bad token, a
-// throttled error while the client is over its failure budget, and any other error for an
-// authentication outage, which callers must treat as retryable. The returned context carries the
-// scope to the export.
 func (receiver *Receiver) authorizeScope(ctx context.Context, rawKey, environment, client string) (context.Context, error) {
 	if receiver.authenticate == nil {
 		return ctx, nil
 	}
+
+	// 1. Reject throttled clients and recently failed key digests
 	if retryAfter, blocked := receiver.guard.throttled(client); blocked {
 		return ctx, &throttledError{retryAfter: retryAfter}
 	}
@@ -55,6 +49,8 @@ func (receiver *Receiver) authorizeScope(ctx context.Context, rawKey, environmen
 		receiver.guard.failed(client, rawKey, false)
 		return ctx, auth.ErrUnauthorized
 	}
+
+	// 2. Authenticate ingest token and check scope
 	principal, authError := receiver.authenticate(ctx, rawKey)
 	if authError != nil {
 		if errors.Is(authError, auth.ErrUnauthorized) {
@@ -66,6 +62,8 @@ func (receiver *Receiver) authorizeScope(ctx context.Context, rawKey, environmen
 		receiver.guard.failed(client, rawKey, false)
 		return ctx, auth.ErrUnauthorized
 	}
+
+	// 3. Resolve target project/environment ingestion scope
 	if receiver.scopes == nil {
 		if principal.ProjectID != receiver.projectID {
 			receiver.guard.failed(client, rawKey, false)

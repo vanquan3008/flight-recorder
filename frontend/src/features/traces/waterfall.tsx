@@ -24,7 +24,7 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
   const searchRef = useRef<HTMLInputElement>(null);
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const useSheet = useMediaQuery("(width < 80rem)");
-  const selectedRow = model.rows.find((row) => row.span.span_id === selected);
+  const selectedRow = model.rows.find((row) => row.span.span_id.toLowerCase() === selected);
   const filtering = Boolean(search.trim()) || errorsOnly;
   const rows = useMemo(() => {
     const source = filtering ? model.rows : visibleRows(model.rows, collapsed);
@@ -36,7 +36,7 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
   useEffect(() => {
     if (!selected) return;
     const viewport = viewportRef.current;
-    const index = rows.findIndex((row) => row.span.span_id === selected);
+    const index = rows.findIndex((row) => row.span.span_id.toLowerCase() === selected);
     if (!viewport || index < 0) return;
     const top = index * ROW_HEIGHT;
     if (top < viewport.scrollTop || top + ROW_HEIGHT > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = top;

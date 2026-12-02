@@ -2,12 +2,9 @@ package architecture
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"io/fs"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -24,19 +21,11 @@ var autoNamedField = regexp.MustCompile(`^Column\d+$|pgCatalog`)
 // zero value. Name the parameter (`@parent_window_start::timestamptz`) and compute
 // the value in Go.
 func TestSqlcParametersAreNamed(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate architecture test")
-	}
-	generated := filepath.Join(filepath.Dir(filepath.Dir(currentFile)), "storage", "postgres", "sqlc")
-	walkError := filepath.WalkDir(generated, func(path string, entry fs.DirEntry, walkError error) error {
-		if walkError != nil || entry.IsDir() || filepath.Ext(path) != ".go" {
-			return walkError
-		}
-		file, parseError := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if parseError != nil {
-			return parseError
-		}
+	generated := filepath.Join(internalRoot(t), "storage", "postgres", "sqlc")
+	fset := token.NewFileSet()
+	paramStructs := 0
+	walkGoFiles(t, generated, false, nil, func(path string) {
+		file := parseFileAST(t, fset, path)
 		ast.Inspect(file, func(node ast.Node) bool {
 			spec, isType := node.(*ast.TypeSpec)
 			if !isType || !strings.HasSuffix(spec.Name.Name, "Params") {
@@ -46,6 +35,7 @@ func TestSqlcParametersAreNamed(t *testing.T) {
 			if !isStruct {
 				return true
 			}
+			paramStructs++
 			for _, field := range structType.Fields.List {
 				for _, name := range field.Names {
 					if autoNamedField.MatchString(name.Name) {
@@ -55,9 +45,8 @@ func TestSqlcParametersAreNamed(t *testing.T) {
 			}
 			return true
 		})
-		return nil
 	})
-	if walkError != nil {
-		t.Fatal(walkError)
+	if paramStructs == 0 {
+		t.Fatal("found 0 sqlc Params structs; check the generated sqlc directory path")
 	}
 }

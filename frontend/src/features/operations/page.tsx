@@ -21,10 +21,12 @@ export function OperationsPage() {
   const window = useTimeWindow();
 
   const currentService = params.get("service") || "";
+  const currentSeverity = params.get("severity") || "";
   const currentStatus = params.get("status") || "";
 
   const { query, incidents, counts } = useIncidentsQuery({
     service: currentService,
+    severity: currentSeverity,
     status: currentStatus,
     from: window.from,
     to: window.to,
@@ -128,7 +130,7 @@ export function OperationsPage() {
               aria-label="Filter by status"
               value={currentStatus}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-[34px] rounded-full bg-white/75 dark:bg-white/5 border border-white/80 dark:border-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer hidden sm:inline-flex"
+              className="h-[34px] rounded-full bg-white/75 dark:bg-white/5 border border-white/80 dark:border-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer hidden sm:inline-flex"
             >
               <option value="" className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">
                 All statuses
@@ -147,6 +149,19 @@ export function OperationsPage() {
               </option>
             </select>
 
+            <select
+              name="severity"
+              aria-label="Filter by severity"
+              defaultValue={currentSeverity}
+              key={currentSeverity}
+              className="h-[34px] rounded-full bg-white/75 dark:bg-white/5 border border-white/80 dark:border-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer hidden sm:inline-flex"
+            >
+              <option value="" className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">All severities</option>
+              {["CRITICAL", "HIGH", "ERROR", "MEDIUM", "WARNING", "LOW"].map((sev) => (
+                <option key={sev} value={sev} className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">{sev}</option>
+              ))}
+            </select>
+
             <button
               type="submit"
               className="inline-flex items-center gap-1.5 h-[34px] px-4 rounded-full text-xs font-bold bg-sky-500 hover:bg-sky-600 text-white transition-all shadow-xs cursor-pointer active:scale-95"
@@ -155,7 +170,7 @@ export function OperationsPage() {
               Apply filters
             </button>
 
-            {(currentService || currentStatus) && (
+            {(currentService || currentSeverity || currentStatus) && (
               <button
                 type="button"
                 onClick={clearAllFilters}
@@ -179,8 +194,9 @@ export function OperationsPage() {
       >
         <PagedTable
           query={query}
+          rowKeys={incidents.map((incident) => incident.id)}
           empty={
-            currentService || currentStatus ? (
+            currentService || currentSeverity || currentStatus ? (
               <div className="flex flex-col items-center justify-center gap-2 py-2">
                 <span>No incidents match the active filters.</span>
                 <button
@@ -249,6 +265,7 @@ export function OperationsPage() {
               to={`/incidents/${incident.id}`}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white/70 dark:bg-white/5 border border-slate-200/80 dark:border-white/10 text-slate-700 dark:text-sky-300 hover:text-sky-600 dark:hover:text-white hover:border-sky-500/40 shadow-2xs hover:shadow-xs transition-all no-underline group"
               aria-label="Inspect"
+              title={`Inspect ${incident.title}`}
             >
               <span>Inspect</span>
               <ArrowRight size={13} className="shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />

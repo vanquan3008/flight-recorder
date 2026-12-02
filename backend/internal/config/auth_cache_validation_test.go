@@ -125,4 +125,55 @@ func TestValidateProductionSecretsPrivilegeIsolation(t *testing.T) {
 	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "auth.ingest_jwt_secret: required in production") {
 		t.Fatalf("expected a missing IngestJWTSecret to be rejected in production, got %v", err)
 	}
+
+	for name, change := range map[string]func(*Config){
+		"env.example JWT placeholder": func(c *Config) { c.Auth.JWTSecret = "<GENERATE_RANDOM_SECRET_MIN_32_CHARS>" },
+		"env.example DB placeholder": func(c *Config) {
+			c.Database.URL = "postgres://tracepilot:<DB_PASSWORD>@db.internal/tracepilot?sslmode=verify-full"
+		},
+		"sample ClickHouse password": func(c *Config) { c.ClickHouse.Password = "changeme-ch-password" },
+		"sample Cache URL":           func(c *Config) { c.Cache.URL = "rediss://default:placeholder@redis.internal:6379/0" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := production()
+			change(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("expected %s to fail production validation", name)
+			}
+		})
+	}
+}
+
+func TestValidatePreviousSecretsRotationAndEntropy(t *testing.T) {
+	valid := validConfig()
+	valid.Auth.JWTSecret = strings.Repeat("a", 32)
+	if err := valid.Validate(); err == nil || !strings.Contains(err.Error(), "trivial pattern") {
+		t.Fatalf("expected low-entropy repeated secret to fail, got %v", err)
+	}
+
+	rot := validConfig()
+	rot.App.Production = true
+	rot.Database.URL = "postgres://tracepilot:s3cure-random-pw@db.internal/tracepilot?sslmode=verify-full"
+	rot.Auth.JWTSecret = "b0f3a1c9e7d24a6f8c15e2d97a40b3c6f1e8d205"
+	rot.Auth.PreviousJWTSecret = "d4e5f6a7b8c90123456789abcdef0123456789ab"
+	rot.Auth.IngestJWTSecret = "c1a4e2d97a40b3c6f1e8d205b0f3a1c9e7d24a6f"
+	rot.Auth.PreviousIngestJWTSecret = "9876543210fedcba9876543210fedcba11223344"
+	rot.App.TLS.CertificateFile = "certificate.pem"
+	rot.App.TLS.PrivateKeyFile = "private-key.pem"
+	rot.ClickHouse.Addresses, rot.ClickHouse.TLS.Enabled = []string{"ch.internal:9440"}, true
+
+	if err := rot.Validate(); err != nil {
+		t.Fatalf("valid key rotation config failed: %v", err)
+	}
+	if got := rot.Auth.VerificationSecrets(); len(got) != 2 {
+		t.Fatalf("VerificationSecrets len = %d, want 2", len(got))
+	}
+	if got := rot.Auth.IngestVerificationSecrets(); len(got) != 2 {
+		t.Fatalf("IngestVerificationSecrets len = %d, want 2", len(got))
+	}
+
+	rot.Auth.PreviousIngestJWTSecret = rot.Auth.JWTSecret
+	if err := rot.Validate(); err == nil {
+		t.Fatal("expected PreviousIngestJWTSecret matching JWTSecret to fail production validation")
+	}
 }

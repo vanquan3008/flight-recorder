@@ -17,7 +17,7 @@ WITH claim AS (
     WHERE d.status IN ('pending', 'sending')
       AND (
             (d.status = 'pending' AND d.next_attempt_at <= now())
-         OR (d.status = 'sending' AND d.updated_at < now() - interval '6 minutes')
+         OR (d.status = 'sending' AND d.updated_at < now() - interval '6 minutes' AND d.attempt < d.max_attempts)
           )
       AND EXISTS (
           SELECT 1 FROM webhooks w
@@ -28,7 +28,7 @@ WITH claim AS (
     LIMIT $1::integer
 )
 UPDATE webhook_deliveries d
-SET status = 'sending', updated_at = now()
+SET status = 'sending', attempt = d.attempt + 1, updated_at = now()
 FROM claim c, webhooks w
 WHERE d.id = c.id
   AND w.project_id = d.project_id AND w.id = d.webhook_id AND w.enabled = true
@@ -54,8 +54,9 @@ type ClaimDueDeliveriesRow struct {
 	Payload       []byte
 }
 
-// Requests are capped at five minutes, so a lease older than six belongs to a
-// crashed process and the delivery is claimable again.
+// Leases due deliveries, and expired leases with attempts left. The claim counts as an attempt, so
+// a worker that crashes mid-request still uses one up and a delivery that keeps crashing its worker
+// runs out of attempts instead of being retried forever.
 func (q *Queries) ClaimDueDeliveries(ctx context.Context, rowLimit int32) ([]ClaimDueDeliveriesRow, error) {
 	rows, err := q.db.Query(ctx, claimDueDeliveries, rowLimit)
 	if err != nil {
@@ -122,6 +123,27 @@ func (q *Queries) EnqueueWebhookDelivery(ctx context.Context, arg EnqueueWebhook
 	return err
 }
 
+const failExhaustedDeliveryLeases = `-- name: FailExhaustedDeliveryLeases :execrows
+UPDATE webhook_deliveries
+SET status = 'failed', last_error = 'delivery lease expired during the final attempt', updated_at = now()
+WHERE status = 'sending'
+  AND updated_at < now() - interval '6 minutes'
+  AND attempt >= max_attempts
+`
+
+// Requests are capped at five minutes, so a lease older than six belongs to a crashed or hung
+// worker. Both statements below use that bound; change them together.
+//
+// A lease that expired during the final attempt has no attempt left to retry with, so the
+// delivery fails instead of being claimed past max_attempts.
+func (q *Queries) FailExhaustedDeliveryLeases(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, failExhaustedDeliveryLeases)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listSubscribedWebhookIDs = `-- name: ListSubscribedWebhookIDs :many
 SELECT id FROM webhooks
 WHERE project_id = $1 AND enabled = true AND $2::text = ANY(events)
@@ -156,37 +178,43 @@ const recordDeliveryAttempt = `-- name: RecordDeliveryAttempt :exec
 UPDATE webhook_deliveries
 SET status = CASE
         WHEN $1::boolean THEN 'succeeded'
-        WHEN attempt + 1 >= max_attempts THEN 'failed'
+        WHEN $2::boolean OR attempt >= max_attempts THEN 'failed'
         ELSE 'pending'
     END,
-    attempt = attempt + 1,
-    http_status = $2,
-    last_error = NULLIF($3::text, ''),
-    next_attempt_at = $4,
+    http_status = $3,
+    last_error = NULLIF($4::text, ''),
+    next_attempt_at = $5,
     updated_at = now()
-WHERE project_id = $5 AND id = $6 AND webhook_id = $7
+WHERE project_id = $6 AND id = $7 AND webhook_id = $8
+  AND status = 'sending' AND attempt = $9
 `
 
 type RecordDeliveryAttemptParams struct {
 	Succeeded     bool
+	Permanent     bool
 	HTTPStatus    *int32
 	LastError     string
 	NextAttemptAt time.Time
 	ProjectID     string
 	ID            string
 	WebhookID     string
+	Attempt       int32
 }
 
-// A success is terminal; a failure returns to pending until max_attempts.
+// A success is terminal; a failure returns to pending until max_attempts. The claim already counted
+// this attempt, and its number fences the lease: once another worker reclaims an expired lease the
+// number moves on, so a late outcome from the first worker matches no row and changes nothing.
 func (q *Queries) RecordDeliveryAttempt(ctx context.Context, arg RecordDeliveryAttemptParams) error {
 	_, err := q.db.Exec(ctx, recordDeliveryAttempt,
 		arg.Succeeded,
+		arg.Permanent,
 		arg.HTTPStatus,
 		arg.LastError,
 		arg.NextAttemptAt,
 		arg.ProjectID,
 		arg.ID,
 		arg.WebhookID,
+		arg.Attempt,
 	)
 	return err
 }

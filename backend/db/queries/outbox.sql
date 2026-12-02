@@ -13,23 +13,38 @@ INSERT INTO webhook_deliveries (
 )
 ON CONFLICT DO NOTHING;
 
--- A success is terminal; a failure returns to pending until max_attempts.
+-- A success is terminal; a failure returns to pending until max_attempts. The claim already counted
+-- this attempt, and its number fences the lease: once another worker reclaims an expired lease the
+-- number moves on, so a late outcome from the first worker matches no row and changes nothing.
 -- name: RecordDeliveryAttempt :exec
 UPDATE webhook_deliveries
 SET status = CASE
         WHEN @succeeded::boolean THEN 'succeeded'
-        WHEN attempt + 1 >= max_attempts THEN 'failed'
+        WHEN @permanent::boolean OR attempt >= max_attempts THEN 'failed'
         ELSE 'pending'
     END,
-    attempt = attempt + 1,
     http_status = sqlc.narg(http_status),
     last_error = NULLIF(@last_error::text, ''),
     next_attempt_at = @next_attempt_at,
     updated_at = now()
-WHERE project_id = @project_id AND id = @id AND webhook_id = @webhook_id;
+WHERE project_id = @project_id AND id = @id AND webhook_id = @webhook_id
+  AND status = 'sending' AND attempt = @attempt;
 
--- Requests are capped at five minutes, so a lease older than six belongs to a
--- crashed process and the delivery is claimable again.
+-- Requests are capped at five minutes, so a lease older than six belongs to a crashed or hung
+-- worker. Both statements below use that bound; change them together.
+--
+-- A lease that expired during the final attempt has no attempt left to retry with, so the
+-- delivery fails instead of being claimed past max_attempts.
+-- name: FailExhaustedDeliveryLeases :execrows
+UPDATE webhook_deliveries
+SET status = 'failed', last_error = 'delivery lease expired during the final attempt', updated_at = now()
+WHERE status = 'sending'
+  AND updated_at < now() - interval '6 minutes'
+  AND attempt >= max_attempts;
+
+-- Leases due deliveries, and expired leases with attempts left. The claim counts as an attempt, so
+-- a worker that crashes mid-request still uses one up and a delivery that keeps crashing its worker
+-- runs out of attempts instead of being retried forever.
 -- name: ClaimDueDeliveries :many
 WITH claim AS (
     SELECT d.id FROM webhook_deliveries d
@@ -37,7 +52,7 @@ WITH claim AS (
     WHERE d.status IN ('pending', 'sending')
       AND (
             (d.status = 'pending' AND d.next_attempt_at <= now())
-         OR (d.status = 'sending' AND d.updated_at < now() - interval '6 minutes')
+         OR (d.status = 'sending' AND d.updated_at < now() - interval '6 minutes' AND d.attempt < d.max_attempts)
           )
       AND EXISTS (
           SELECT 1 FROM webhooks w
@@ -48,7 +63,7 @@ WITH claim AS (
     LIMIT sqlc.arg(row_limit)::integer
 )
 UPDATE webhook_deliveries d
-SET status = 'sending', updated_at = now()
+SET status = 'sending', attempt = d.attempt + 1, updated_at = now()
 FROM claim c, webhooks w
 WHERE d.id = c.id
   AND w.project_id = d.project_id AND w.id = d.webhook_id AND w.enabled = true

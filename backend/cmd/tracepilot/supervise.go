@@ -20,27 +20,27 @@ const (
 	stableRunDuration = time.Minute
 )
 
-// component represents a long-running service or background worker.
+// component is a long-running server or background worker. A critical component that stops
+// stops the process; any other is restarted with backoff.
 type component struct {
 	name     string
 	critical bool
 	run      func(context.Context) error
 }
 
-// superviseComponents manages all component lifecycles.
+// superviseComponents runs every component until ctx ends or a critical component fails.
 func superviseComponents(ctx context.Context, logger *slog.Logger, components []component) error {
 	logger.Info("starting component supervisor", "components", len(components))
 
 	group, groupCtx := errgroup.WithContext(ctx)
 	started := time.Now()
 
-	for _, comp := range components {
-		c := comp
+	for _, current := range components {
 		group.Go(func() error {
-			if c.critical {
-				return runComponent(groupCtx, logger, c.name, c.run)
+			if current.critical {
+				return runComponent(groupCtx, logger, current.name, current.run)
 			}
-			return runResilientComponent(groupCtx, logger, c.name, c.run)
+			return runResilientComponent(groupCtx, logger, current.name, current.run)
 		})
 	}
 
@@ -66,7 +66,7 @@ func superviseComponents(ctx context.Context, logger *slog.Logger, components []
 func runComponent(ctx context.Context, logger *slog.Logger, name string, run func(context.Context) error) error {
 	log := logger.With("component", name, "critical", true)
 	started := time.Now()
-	log.Info("Component starting")
+	log.Info("component starting")
 
 	err := run(ctx)
 	duration := time.Since(started)
@@ -99,7 +99,8 @@ func runComponent(ctx context.Context, logger *slog.Logger, name string, run fun
 	return fmt.Errorf("%s: %w", name, err)
 }
 
-// runResilientComponent automatically restarts auxiliary workers.
+// runResilientComponent restarts a background worker that stops, backing off from one second to
+// thirty; a run that lasted a minute resets the backoff.
 func runResilientComponent(ctx context.Context, logger *slog.Logger, name string, run func(context.Context) error) error {
 	log := logger.With("component", name, "critical", false)
 	backoff := minRestartBackoff
@@ -164,82 +165,27 @@ func runResilientComponent(ctx context.Context, logger *slog.Logger, name string
 	return nil
 }
 
-// drainPipelines gracefully stops ingestion pipelines concurrently.
+// drainPipelines stops both ingestion pipelines at once; each persists what it holds before ctx
+// ends. Exporters retry anything left unacknowledged.
 func drainPipelines(ctx context.Context, logger *slog.Logger, events *pipeline.Pipeline, points *pipeline.MetricsPipeline) error {
 	log := logger.With("component", "ingestion")
-	started := time.Now()
-	log.Info("pipeline drain starting")
-	var (
-		wg        sync.WaitGroup
-		mu        sync.Mutex
-		eventErr  error
-		metricErr error
-	)
-
-	shutdown := func(name string, stop func(context.Context) error, setErr func(error)) {
-		defer wg.Done()
-
-		pipelineLog := log.With("pipeline", name)
-		pipelineStarted := time.Now()
-
-		pipelineLog.Info("pipeline shutdown starting")
-
-		err := stop(ctx)
-		duration := time.Since(pipelineStarted).String()
-
-		if err != nil {
-			pipelineLog.Error("pipeline shutdown failed",
-				"error", err,
-				"duration", duration,
-			)
-			setErr(err)
-			return
-		}
-
-		pipelineLog.Info("pipeline shutdown completed",
-			"duration", duration,
-		)
-	}
-
-	if events != nil {
-		wg.Add(1)
-		go shutdown("events", events.Shutdown, func(err error) {
-			mu.Lock()
-			eventErr = err
-			mu.Unlock()
+	stops := []struct {
+		name string
+		stop func(context.Context) error
+	}{{"events", events.Shutdown}, {"metrics", points.Shutdown}}
+	errs := make([]error, len(stops))
+	var group sync.WaitGroup
+	for index, pipe := range stops {
+		group.Go(func() {
+			started := time.Now()
+			if err := pipe.stop(ctx); err != nil {
+				log.Error("pipeline drain failed", "pipeline", pipe.name, "error", err, "duration", time.Since(started))
+				errs[index] = err
+				return
+			}
+			log.Info("pipeline drained", "pipeline", pipe.name, "duration", time.Since(started))
 		})
-	} else {
-		log.Debug("event pipeline not initialized; skipping")
 	}
-
-	if points != nil {
-		wg.Add(1)
-		go shutdown("metrics", points.Shutdown, func(err error) {
-			mu.Lock()
-			metricErr = err
-			mu.Unlock()
-		})
-	} else {
-		log.Debug("metrics pipeline not initialized; skipping")
-	}
-
-	wg.Wait()
-
-	err := errors.Join(eventErr, metricErr)
-	duration := time.Since(started).String()
-
-	if err != nil {
-		log.Error("pipeline drain completed with errors",
-			"error", err,
-			"duration", duration,
-			"context_error", ctx.Err(),
-		)
-		return err
-	}
-
-	log.Info("pipeline drain completed",
-		"duration", duration,
-	)
-
-	return nil
+	group.Wait()
+	return errors.Join(errs...)
 }

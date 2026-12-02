@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"strings"
@@ -118,5 +120,79 @@ func TestIngestTokenAuthentication(t *testing.T) {
 	}
 	if _, err := AuthenticateIngestToken(context.Background(), testSecret, rows, good, expires.Add(time.Minute)); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("an expired token: error = %v, want ErrUnauthorized", err)
+	}
+}
+
+func TestVerifyRejectsEmptyOrShortSecretsAndOversizedTokens(t *testing.T) {
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"tracepilot","aud":"tracepilot","sub":"admin","jti":"","tp":"access","iat":1793448000,"exp":1793458000}`))
+	unsigned := jwtHeader + "." + payload
+	mac := hmac.New(sha256.New, nil)
+	mac.Write([]byte(unsigned))
+	emptySigned := unsigned + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+
+	for _, secret := range [][]byte{nil, []byte(""), []byte("too-short")} {
+		if _, err := VerifyJWT(secret, emptySigned, TokenAccess, now); !errors.Is(err, ErrInvalidToken) {
+			t.Fatalf("secret %q accepted forged token: %v", secret, err)
+		}
+	}
+
+	oversized := jwtHeader + "." + strings.Repeat("a", maxJWTTokenBytes) + ".sig"
+	if _, err := VerifyJWT(testSecret, oversized, TokenAccess, now); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("oversized token error = %v, want ErrInvalidToken", err)
+	}
+}
+
+func TestSignJWTRejectsInvalidClaims(t *testing.T) {
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+	later := now.Add(time.Hour)
+	for name, claims := range map[string]Claims{
+		"unknown kind":        {Kind: "refresh", Subject: "u", IssuedAt: now, ExpiresAt: later},
+		"empty subject":       {Kind: TokenAccess, Subject: "   ", IssuedAt: now, ExpiresAt: later},
+		"ingest missing id":   {Kind: TokenIngest, Subject: "p1", IssuedAt: now, ExpiresAt: later},
+		"zero expiry":         {Kind: TokenAccess, Subject: "u", IssuedAt: now},
+		"expiry before issue": {Kind: TokenAccess, Subject: "u", IssuedAt: later, ExpiresAt: now},
+	} {
+		if _, err := SignJWT(testSecret, claims); err == nil {
+			t.Errorf("%s: expected error, got nil", name)
+		}
+	}
+}
+
+func TestJWTKeyRotationAndIngestIssuerAudience(t *testing.T) {
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+	expires := now.Add(time.Hour)
+	oldSecret := []byte("old-secret-0123456789abcdef01234567")
+	newSecret := []byte("new-secret-fedcba9876543210fedcba98")
+
+	token, err := SignJWT(oldSecret, Claims{
+		Kind: TokenAccess, Subject: "user-1", KeyID: "key-2026-11",
+		Issuer: "custom-iss", Audience: "custom-aud", IssuedAt: now, ExpiresAt: expires,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := VerifyJWTWithIssuerAudienceKeys([][]byte{newSecret, oldSecret}, token, TokenAccess, "custom-iss", "custom-aud", now)
+	if err != nil || claims.KeyID != "key-2026-11" || claims.Subject != "user-1" {
+		t.Fatalf("rotation verify failed: claims=%+v err=%v", claims, err)
+	}
+
+	b64 := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	parts := strings.Split(token, ".")
+	unknownHeader := b64(`{"alg":"HS256","typ":"JWT","crit":["exp"]}`) + "." + parts[1] + "." + parts[2]
+	if _, err := VerifyJWTWithIssuerAudienceKeys([][]byte{oldSecret}, unknownHeader, TokenAccess, "custom-iss", "custom-aud", now); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expected unknown header field rejection, got %v", err)
+	}
+
+	rows := tokenRows{"t1": {ID: "t1", ProjectID: "p1", ExpiresAt: expires}}
+	ingestJWT, err := IssueIngestTokenWithOptions(oldSecret, "p1", "t1", now, expires, "custom-iss", "custom-aud")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AuthenticateIngestTokenWithOptions(context.Background(), [][]byte{newSecret, oldSecret}, rows, ingestJWT, "custom-iss", "custom-aud", now); err != nil {
+		t.Fatalf("rotated ingest token rejected: %v", err)
+	}
+	if _, err := AuthenticateIngestTokenWithOptions(context.Background(), [][]byte{newSecret, oldSecret}, rows, ingestJWT, "other-iss", "custom-aud", now); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("mismatched ingest issuer accepted: %v", err)
 	}
 }

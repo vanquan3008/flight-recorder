@@ -1,6 +1,9 @@
 package pgvalue
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // OrNil returns nil for the zero value, so an optional field is stored as NULL
 // through a sqlc parameter.
@@ -40,4 +43,15 @@ func IntPointer(value *int32) *int {
 	}
 	widened := int(*value)
 	return &widened
+}
+
+// PageLimit returns limit+1 bounded for cursor pagination lookahead without integer overflow.
+func PageLimit(limit int) int32 {
+	if limit <= 0 {
+		return 1
+	}
+	if limit >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(limit + 1)
 }

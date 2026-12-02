@@ -24,7 +24,7 @@ func (store *IncidentStore) ListIncidents(ctx context.Context, projectID string,
 		ToTime:        pgvalue.TimeOrNil(filter.To),
 		Before:        pgvalue.TimeOrNil(filter.Before),
 		CursorID:      pgvalue.OrNil(filter.CursorID),
-		RowLimit:      int32(filter.Limit + 1),
+		RowLimit:      pgvalue.PageLimit(filter.Limit),
 	})
 	if queryError != nil {
 		return nil, fmt.Errorf("list incidents: %w", queryError)
@@ -48,10 +48,13 @@ func (store *IncidentStore) GetIncident(ctx context.Context, projectID, environm
 	return incidentRecord(row), nil
 }
 
-func (store *IncidentStore) ListIncidentOccurrences(ctx context.Context, projectID, environmentID, incidentID string, limit int, before time.Time, beforeID string) ([]incident.Occurrence, error) {
+// ListIncidentOccurrenceLinks returns a page of the incident's occurrences, newest first. Each
+// carries the fields every occurrence of the incident shares (service, error type, HTTP status);
+// the caller replaces them with the event's details from ClickHouse where they are retained.
+func (store *IncidentStore) ListIncidentOccurrenceLinks(ctx context.Context, projectID, environmentID, incidentID string, limit int, before time.Time, beforeID string) ([]incident.Occurrence, error) {
 	rows, queryError := store.queries.ListIncidentOccurrences(ctx, sqlcstore.ListIncidentOccurrencesParams{
 		ProjectID: projectID, EnvironmentID: environmentID, IncidentID: incidentID,
-		Before: pgvalue.TimeOrNil(before), CursorID: pgvalue.OrNil(beforeID), RowLimit: int32(limit + 1),
+		Before: pgvalue.TimeOrNil(before), CursorID: pgvalue.OrNil(beforeID), RowLimit: pgvalue.PageLimit(limit),
 	})
 	if queryError != nil {
 		return nil, fmt.Errorf("list incident occurrences: %w", queryError)
@@ -60,17 +63,18 @@ func (store *IncidentStore) ListIncidentOccurrences(ctx context.Context, project
 	for _, row := range rows {
 		occurrences = append(occurrences, incident.Occurrence{
 			ID: row.ID, EventID: row.EventID, OccurredAt: row.OccurredAt, ServiceName: row.ServiceName,
-			TraceID: row.TraceID, EventType: row.EventType, Operation: row.Operation,
-			ErrorType: row.ErrorType, ErrorMessage: row.ErrorMessage, HTTPStatus: pgvalue.IntPointer(row.HTTPStatus),
+			ErrorType: row.ErrorType, HTTPStatus: pgvalue.IntPointer(row.HTTPStatus),
 		})
 	}
 	return occurrences, nil
 }
 
-func (store *IncidentStore) ListIncidentEvents(ctx context.Context, projectID, environmentID, incidentID string, limit int, after time.Time, afterID string) ([]incident.Event, error) {
+// ListIncidentEventLinks returns a page of the incident's events, oldest first, with the same
+// fallback fields as ListIncidentOccurrenceLinks.
+func (store *IncidentStore) ListIncidentEventLinks(ctx context.Context, projectID, environmentID, incidentID string, limit int, after time.Time, afterID string) ([]incident.Event, error) {
 	rows, queryError := store.queries.ListIncidentEvents(ctx, sqlcstore.ListIncidentEventsParams{
 		ProjectID: projectID, EnvironmentID: environmentID, IncidentID: incidentID,
-		After: pgvalue.TimeOrNil(after), CursorID: pgvalue.OrNil(afterID), RowLimit: int32(limit + 1),
+		After: pgvalue.TimeOrNil(after), CursorID: pgvalue.OrNil(afterID), RowLimit: pgvalue.PageLimit(limit),
 	})
 	if queryError != nil {
 		return nil, fmt.Errorf("list incident events: %w", queryError)
@@ -78,9 +82,8 @@ func (store *IncidentStore) ListIncidentEvents(ctx context.Context, projectID, e
 	events := make([]incident.Event, 0, len(rows))
 	for _, row := range rows {
 		events = append(events, incident.Event{
-			EventID: row.ID, OccurredAt: row.OccurredAt, ServiceName: row.ServiceName, TraceID: row.TraceID,
-			EventType: row.EventType, Operation: row.Operation, ErrorType: row.ErrorType,
-			ErrorMessage: row.ErrorMessage, HTTPStatus: pgvalue.IntPointer(row.HTTPStatus),
+			EventID: row.ID, OccurredAt: row.OccurredAt, ServiceName: row.ServiceName,
+			ErrorType: row.ErrorType, HTTPStatus: pgvalue.IntPointer(row.HTTPStatus),
 		})
 	}
 	return events, nil
@@ -89,7 +92,7 @@ func (store *IncidentStore) ListIncidentEvents(ctx context.Context, projectID, e
 func (store *IncidentStore) ListIncidentStatusChanges(ctx context.Context, projectID, environmentID, incidentID string, limit int, before time.Time, beforeID string) ([]incident.StatusChange, error) {
 	rows, queryError := store.queries.ListIncidentStatusChanges(ctx, sqlcstore.ListIncidentStatusChangesParams{
 		ProjectID: projectID, EnvironmentID: environmentID, IncidentID: incidentID,
-		Before: pgvalue.TimeOrNil(before), CursorID: pgvalue.OrNil(beforeID), RowLimit: int32(limit + 1),
+		Before: pgvalue.TimeOrNil(before), CursorID: pgvalue.OrNil(beforeID), RowLimit: pgvalue.PageLimit(limit),
 	})
 	if queryError != nil {
 		return nil, fmt.Errorf("list incident status changes: %w", queryError)

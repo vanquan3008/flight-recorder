@@ -93,8 +93,14 @@ RETURNING *;
 INSERT INTO environments (id, project_id, name) VALUES (@id, @project_id, @name)
 RETURNING *;
 
+-- A reference is a project ID or slug; the caller passes id only when the reference is a UUID.
+-- Comparing the uuid column with a uuid, not its text, keeps the primary key usable. A slug may
+-- spell another project's UUID, so an ID match wins and nobody can shadow a project by its ID.
 -- name: GetProjectByReference :one
-SELECT * FROM projects WHERE id::text = @reference OR slug = @reference;
+SELECT * FROM projects
+WHERE id = sqlc.narg(id)::uuid OR slug = @slug
+ORDER BY id = sqlc.narg(id)::uuid DESC NULLS LAST
+LIMIT 1;
 
 -- name: RenameProject :one
 UPDATE projects SET name = @name, updated_at = now()
@@ -155,22 +161,6 @@ SELECT count(*)
 FROM project_members m
 JOIN users u ON u.id = m.user_id
 WHERE m.project_id = @project_id AND m.role = 'owner' AND m.user_id <> @user_id AND u.disabled_at IS NULL;
-
--- Audit trail of control-plane changes
-
--- name: InsertAuditEvent :exec
-INSERT INTO audit_events (id, project_id, actor_user_id, action, target_type, target_id, detail)
-VALUES (@id, sqlc.narg(project_id), sqlc.narg(actor_user_id), @action, @target_type, @target_id, @detail);
-
--- name: ListAuditEvents :many
-SELECT id, project_id, actor_user_id, action, target_type, target_id, detail, created_at
-FROM audit_events
-WHERE project_id = @project_id
-  AND (sqlc.narg(before)::timestamptz IS NULL
-       OR created_at < sqlc.narg(before)
-       OR (created_at = sqlc.narg(before) AND id < sqlc.narg(cursor_id)::uuid))
-ORDER BY created_at DESC, id DESC
-LIMIT sqlc.arg(row_limit)::integer;
 
 -- Every project and environment, for work that runs for all of them, such as incident detection.
 -- name: ListScopes :many

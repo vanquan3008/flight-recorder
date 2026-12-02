@@ -49,9 +49,9 @@ func TestTelemetryIngestionPreservesIncidentsAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer connections.lifecycle.Close()
-	database, telemetryStore := connections.metadata, connections.telemetry
+	database, telemetryStore := connections.postgres, connections.clickhouse
 	policies := retention.NewPolicyService(database, cfg.Storage.Retention.MaxAge, time.Minute, 16, func() time.Time { return at })
-	queries := telemetryquery.New(telemetryStore, telemetryStore, telemetryStore, database, policies)
+	queries := telemetryquery.New(telemetryStore, telemetryStore, telemetryStore, telemetryStore, database, policies)
 	maintenance := retention.NewTelemetryMaintenance(database, telemetryStore)
 	if err := database.EnsureIngestionScope(ctx, scope); err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestTelemetryIngestionPreservesIncidentsAndRetry(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		defer pool.Close()
-		for _, table := range []string{"incidents", "events", "projects"} {
+		for _, table := range []string{"incidents", "projects"} {
 			column := "project_id"
 			if table == "projects" {
 				column = "id"
@@ -89,11 +89,11 @@ func TestTelemetryIngestionPreservesIncidentsAndRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// PostgreSQL has no signal tables; it keeps only the error log's incident envelope.
-	var signalTables, envelopes int
-	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM pg_class WHERE relname IN ('logs', 'spans', 'metric_data_points')),
-		(SELECT count(*) FROM events WHERE project_id=$1)`, project).Scan(&signalTables, &envelopes); err != nil || signalTables != 0 || envelopes != 1 {
-		t.Fatalf("healthy telemetry reached PG: signal tables=%d events=%d error=%v", signalTables, envelopes, err)
+	// PostgreSQL has no telemetry tables; it only links the error log to its incident.
+	var telemetryTables, links int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM pg_class WHERE relname IN ('logs', 'spans', 'metric_data_points', 'events')),
+		(SELECT count(*) FROM incident_occurrences WHERE project_id=$1)`, project).Scan(&telemetryTables, &links); err != nil || telemetryTables != 0 || links != 1 {
+		t.Fatalf("telemetry reached PG: telemetry tables=%d links=%d error=%v", telemetryTables, links, err)
 	}
 	// A PostgreSQL failure after ClickHouse commits must not ACK; retry repairs it.
 	broken, err := postgres.Open(ctx, cfg.Database)
@@ -119,11 +119,21 @@ func TestTelemetryIngestionPreservesIncidentsAndRetry(t *testing.T) {
 		t.Fatalf("telemetry quality mixed signals incorrectly: %+v, %v", quality, err)
 	}
 	// A healthy log routed straight to PostgreSQL writes nothing there.
-	if err := database.StoreEvents(ctx, scope, []telemetry.Event{info}); err != nil {
+	if err := database.RecordFailures(ctx, scope, []telemetry.Event{info}); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM events WHERE project_id=$1", project).Scan(&envelopes); err != nil || envelopes != 2 {
-		t.Fatalf("envelopes = %d, want the error log and its retry only, %v", envelopes, err)
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM incident_occurrences WHERE project_id=$1", project).Scan(&links); err != nil || links != 2 {
+		t.Fatalf("links = %d, want the error log and its retry only, %v", links, err)
+	}
+	// The timeline reads each linked failure back from ClickHouse, not from the incident's fields.
+	timeline, err := queries.ListIncidentOccurrences(ctx, project, scope.EnvironmentID, incidents[0].ID, 10, time.Time{}, "")
+	if err != nil || len(timeline) != 2 {
+		t.Fatalf("incident timeline = %+v, %v", timeline, err)
+	}
+	for _, occurrence := range timeline {
+		if occurrence.EventType != string(telemetry.EventLog) || occurrence.TraceID != failure.TraceID || occurrence.ErrorMessage != failure.ErrorMessage {
+			t.Fatalf("occurrence lacks its ClickHouse details: %+v", occurrence)
+		}
 	}
 	if record, err := queries.GetLog(ctx, project, scope.EnvironmentID, info.ID); err != nil || record.EventID != info.ID {
 		t.Fatalf("log missing from ClickHouse: %+v, %v", record, err)

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
+	"github.com/vanquan3008/tracepilot/internal/storage/postgres/pglock"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/pgvalue"
 	sqlcstore "github.com/vanquan3008/tracepilot/internal/storage/postgres/sqlc"
 )
@@ -44,7 +45,7 @@ func (store *IdentityStore) CreateUser(ctx context.Context, params auth.CreateUs
 	var user auth.User
 	createError := store.inTransaction(ctx, func(queries *sqlcstore.Queries) error {
 		if params.PlatformAdmin {
-			if lockError := queries.AcquireTransactionLock(ctx, adminLockKey); lockError != nil {
+			if lockError := queries.AcquireTransactionLock(ctx, pglock.PlatformAdmin); lockError != nil {
 				return lockError
 			}
 			exists, existsError := queries.PlatformAdminExists(ctx)
@@ -60,7 +61,7 @@ func (store *IdentityStore) CreateUser(ctx context.Context, params auth.CreateUs
 			return insertError
 		}
 		user = created
-		return audit(ctx, queries, "", actor, "user.created", "user", created.ID, map[string]any{"email": created.Email, "platform_admin": created.PlatformAdmin})
+		return recordAudit(ctx, queries, "", actor, "user.created", "user", created.ID, map[string]any{"email": created.Email, "platform_admin": created.PlatformAdmin})
 	})
 	if createError != nil {
 		return auth.User{}, fmt.Errorf("create user: %w", createError)
@@ -120,7 +121,7 @@ func (store *IdentityStore) RecordLogin(ctx context.Context, userID string) erro
 
 func (store *IdentityStore) ListUsers(ctx context.Context, filter auth.UserFilter) ([]auth.User, error) {
 	rows, queryError := store.queries.ListUsers(ctx, sqlcstore.ListUsersParams{
-		Before: pgvalue.TimeOrNil(filter.Before), CursorID: pgvalue.OrNil(filter.CursorID), RowLimit: int32(filter.Limit + 1),
+		Before: pgvalue.TimeOrNil(filter.Before), CursorID: pgvalue.OrNil(filter.CursorID), RowLimit: pgvalue.PageLimit(filter.Limit),
 	})
 	if queryError != nil {
 		return nil, fmt.Errorf("list users: %w", queryError)
@@ -162,7 +163,7 @@ func (store *IdentityStore) UpdateUser(ctx context.Context, userID string, updat
 			}
 		}
 		user = userFrom(updated)
-		return audit(ctx, queries, "", actor, "user.updated", "user", userID, map[string]any{
+		return recordAudit(ctx, queries, "", actor, "user.updated", "user", userID, map[string]any{
 			"platform_admin": updated.PlatformAdmin, "disabled": updated.DisabledAt != nil,
 		})
 	})
@@ -199,7 +200,7 @@ func (store *IdentityStore) SetPassword(ctx context.Context, userID, newPassword
 		if revokeError != nil {
 			return revokeError
 		}
-		return audit(ctx, queries, "", actor, "user.password_set", "user", userID, map[string]any{"must_change": mustChange})
+		return recordAudit(ctx, queries, "", actor, "user.password_set", "user", userID, map[string]any{"must_change": mustChange})
 	})
 	if setError != nil {
 		return fmt.Errorf("set password: %w", setError)

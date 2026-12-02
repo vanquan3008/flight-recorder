@@ -1,4 +1,5 @@
-// Package users serves the accounts the super administrator manages.
+// Package users serves the accounts the super administrator manages and the platform audit
+// trail that records changes to them.
 package users
 
 import (
@@ -17,6 +18,7 @@ type Backend interface {
 	ListUsers(context.Context, auth.UserFilter) ([]auth.User, error)
 	UpdateUser(ctx context.Context, userID string, update auth.UpdateUserParams, actor auth.Actor) (auth.User, error)
 	SetPassword(ctx context.Context, userID, newPassword string, mustChange bool, keepToken string, actor auth.Actor) error
+	ListPlatformAuditEvents(context.Context, auth.AuditFilter) ([]auth.AuditEvent, error)
 }
 
 type Handler struct {
@@ -33,6 +35,7 @@ func (handler *Handler) Routes() []api.Route {
 		{Path: "/api/v1/users", Method: http.MethodGet, Scope: auth.ScopePlatform, Tags: []string{"users"}, OperationID: "listUsers", Query: []string{"Limit", "Cursor"}, Handler: handler.list, Response: openapi.Page[auth.User]()},
 		{Path: "/api/v1/users", Method: http.MethodPost, Scope: auth.ScopePlatform, Tags: []string{"users"}, OperationID: "createUser", RequestBody: true, Handler: handler.create, Request: openapi.TypeOf[createUserRequest](), Response: openapi.Object[createUserResponse]()},
 		{Path: "/api/v1/users/{userID}", Method: http.MethodPatch, Scope: auth.ScopePlatform, Tags: []string{"users"}, OperationID: "updateUser", RequestBody: true, SuccessStatus: http.StatusOK, Handler: handler.update, Request: openapi.TypeOf[updateUserRequest](), Response: openapi.Object[userResponse]()},
+		{Path: "/api/v1/platform/audit-events", Method: http.MethodGet, Scope: auth.ScopePlatform, Tags: []string{"audit"}, OperationID: "listPlatformAuditEvents", Query: []string{"Limit", "Cursor"}, Handler: handler.listAuditEvents, Response: openapi.Page[auth.AuditEvent]()},
 		{Path: "/api/v1/users/{userID}/password-reset", Method: http.MethodPost, Scope: auth.ScopePlatform, Tags: []string{"users"}, OperationID: "resetUserPassword", SuccessStatus: http.StatusOK, Handler: handler.resetPassword, Response: openapi.Object[temporaryPasswordResponse]()},
 	}
 }
@@ -68,6 +71,18 @@ func (handler *Handler) list(responseWriter http.ResponseWriter, request *http.R
 	}, func(user auth.User) render.PageCursor {
 		return render.PageCursor{At: user.CreatedAt, ID: user.ID}
 	}, func(listError error) { handler.errors.Identity(responseWriter, request, "list users", listError) })
+}
+
+// listAuditEvents pages the changes that belong to no project, newest first. Each project's
+// changes are read from /api/v1/audit-events, which the super administrator reaches as an owner.
+func (handler *Handler) listAuditEvents(responseWriter http.ResponseWriter, request *http.Request, _ auth.Principal) {
+	api.ListPage(responseWriter, request, func(page api.Page) ([]auth.AuditEvent, error) {
+		return handler.backend.ListPlatformAuditEvents(request.Context(), auth.AuditFilter{Before: page.Before, CursorID: page.CursorID, Limit: page.Limit})
+	}, func(event auth.AuditEvent) render.PageCursor {
+		return render.PageCursor{At: event.CreatedAt, ID: event.ID}
+	}, func(listError error) {
+		handler.errors.Identity(responseWriter, request, "list platform audit events", listError)
+	})
 }
 
 // create makes an account with a password the administrator hands over once; the person must

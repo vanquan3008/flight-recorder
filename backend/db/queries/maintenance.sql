@@ -1,5 +1,5 @@
--- Serializes work across replicas until the transaction ends: partition DDL and
--- startup provisioning, each under its own key.
+-- Serializes work across replicas until the transaction ends, such as startup provisioning and
+-- ClickHouse partition drops, each under its own key.
 -- name: AcquireTransactionLock :exec
 SELECT pg_advisory_xact_lock(@lock_key::bigint);
 
@@ -11,25 +11,45 @@ SELECT pg_try_advisory_xact_lock(@lock_key::bigint)::boolean;
 -- name: AllowIdleTransaction :exec
 SELECT set_config('idle_in_transaction_session_timeout', '0', true);
 
--- name: ListChildPartitions :many
-SELECT child.relname::text AS name
-FROM pg_catalog.pg_inherits
-JOIN pg_catalog.pg_class AS child ON child.oid = pg_inherits.inhrelid
-JOIN pg_catalog.pg_class AS parent ON parent.oid = pg_inherits.inhparent
-WHERE parent.relname = @parent_table::text
-  AND parent.relnamespace = current_schema()::regnamespace;
-
--- name: CountEventsBefore :one
-SELECT count(*) FROM events WHERE occurred_at < @before::timestamptz;
-
 -- Retention for operational history. Each statement removes one bounded batch;
--- the caller repeats until a batch comes back short. Child rows (occurrences,
--- evidence, event links, status history, replay results) go with their incident
--- through ON DELETE CASCADE, so no orphan can remain.
-
+-- the caller repeats until a batch comes back short.
+--
 -- Only incidents nobody is working on expire: an open or investigating incident
 -- stays however old it is, and a resolved one keeps its full history for the
--- whole window after its last activity.
+-- whole window after its last activity. The three DeleteExpiredIncident*
+-- statements share that predicate; change them together.
+--
+-- An incident can own one occurrence and one evidence row per failing event, so
+-- those two tables are drained in bounded batches first. Deleting the incident
+-- then cascades only its status history and replay results, which stay small,
+-- and ON DELETE CASCADE still guarantees that no orphan remains.
+
+-- name: DeleteExpiredIncidentOccurrences :execrows
+DELETE FROM incident_occurrences
+WHERE id IN (
+    SELECT occurrence.id
+    FROM incidents AS expired
+    JOIN incident_occurrences AS occurrence
+      ON occurrence.project_id = expired.project_id AND occurrence.incident_id = expired.id
+    WHERE expired.status IN ('RESOLVED', 'IGNORED')
+      AND expired.last_seen_at < @before::timestamptz
+      AND expired.updated_at < @before::timestamptz
+    LIMIT @batch_size::integer
+);
+
+-- name: DeleteExpiredIncidentEvidence :execrows
+DELETE FROM incident_evidence
+WHERE id IN (
+    SELECT evidence.id
+    FROM incidents AS expired
+    JOIN incident_evidence AS evidence
+      ON evidence.project_id = expired.project_id AND evidence.incident_id = expired.id
+    WHERE expired.status IN ('RESOLVED', 'IGNORED')
+      AND expired.last_seen_at < @before::timestamptz
+      AND expired.updated_at < @before::timestamptz
+    LIMIT @batch_size::integer
+);
+
 -- name: DeleteExpiredIncidents :execrows
 DELETE FROM incidents
 WHERE id IN (
@@ -60,6 +80,9 @@ WHERE id IN (
     ORDER BY expired.updated_at
     LIMIT @batch_size::integer
 );
+
+-- Telemetry retention policies. ClickHouse cleanup holds these locks so a policy cannot change
+-- while the rows it governs are being removed.
 -- name: ListProjectRetention :many
 SELECT id, telemetry_retention_days FROM projects ORDER BY id;
 
@@ -68,14 +91,3 @@ LOCK TABLE projects IN SHARE MODE;
 
 -- name: LockProjectRetention :one
 SELECT telemetry_retention_days FROM projects WHERE id = @project_id FOR NO KEY UPDATE;
-
--- tableoid and ctid together identify a tuple across the daily partitions.
--- name: DeleteProjectEventsBefore :execrows
-DELETE FROM events AS target USING (
-    SELECT e.tableoid, e.ctid FROM events AS e
-    WHERE e.project_id = @project_id AND e.occurred_at < @before_time
-    LIMIT @batch_size::integer
-) AS expired WHERE target.tableoid = expired.tableoid AND target.ctid = expired.ctid;
-
--- name: CountProjectEventsBefore :one
-SELECT count(*) FROM events WHERE project_id = @project_id AND occurred_at < @before_time;

@@ -21,8 +21,7 @@ type Normalizer struct {
 	redactedKeys  map[string]struct{}
 }
 
-// New builds a normalizer that stamps every record with the configured scope and redacts the
-// configured keys.
+// New builds a scope-configured normalizer with redacted keys.
 func New(configuration config.IngestionConfig) *Normalizer {
 	if configuration.MaxLogBodyBytes <= 0 {
 		configuration.MaxLogBodyBytes = configuration.MaxAttributeValueBytes
@@ -171,34 +170,6 @@ var errNULText = errors.New("record text contains a NUL character")
 
 func containsNUL(value string) bool {
 	return strings.IndexByte(value, 0) >= 0
-}
-
-// spanEventType maps SERVER and CLIENT spans to the HTTP types even when they
-// are not HTTP.
-func spanEventType(span *tracepb.Span, attributes map[string]any) telemetry.EventType {
-	if _, found := attributes["exception.type"]; found {
-		return telemetry.EventException
-	}
-	if _, found := attributes["exception.message"]; found {
-		return telemetry.EventException
-	}
-	if _, found := attributes["db.system"]; found {
-		return telemetry.EventDatabase
-	}
-	if _, found := attributes["rpc.system"]; found {
-		return telemetry.EventRPC
-	}
-	if _, found := attributes["messaging.system"]; found {
-		return telemetry.EventMessage
-	}
-	switch span.GetKind() {
-	case tracepb.Span_SPAN_KIND_SERVER:
-		return telemetry.EventHTTPServer
-	case tracepb.Span_SPAN_KIND_CLIENT:
-		return telemetry.EventHTTPClient
-	default:
-		return telemetry.EventCustom
-	}
 }
 
 func spanStatus(span *tracepb.Span) string {

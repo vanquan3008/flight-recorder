@@ -8,8 +8,11 @@ const PAGE_SIZE_OPTIONS = [10, 15, 25, 50];
 
 type TraceQueryFilters = {
   service?: string;
+  operation?: string;
   status?: string;
   traceId?: string;
+  minDuration?: string;
+  maxDuration?: string;
   from: string;
   to: string;
 };
@@ -24,15 +27,18 @@ export function useTracesQuery(
   const [pageSize, setPageSize] = useState(validInitialSize);
   const [pageIndex, setPageIndex] = useState(0);
 
-  const filterKey = `${filters.service || ""}|${filters.status || ""}|${filters.traceId || ""}|${filters.from}|${filters.to}|${pageSize}`;
+  const filterKey = `${filters.service || ""}|${filters.operation || ""}|${filters.status || ""}|${filters.traceId || ""}|${filters.minDuration || ""}|${filters.maxDuration || ""}|${filters.from}|${filters.to}|${pageSize}`;
   useEffect(() => {
     setPageIndex(0);
   }, [filterKey]);
 
   const path = `/api/v1/traces?${queryString({
     service: filters.service || undefined,
+    operation: filters.operation || undefined,
     status: filters.status || undefined,
     traceId: filters.traceId || undefined,
+    minDuration: filters.minDuration || undefined,
+    maxDuration: filters.maxDuration || undefined,
     from: filters.from,
     to: filters.to,
     limit: String(pageSize),

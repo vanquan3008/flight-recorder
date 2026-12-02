@@ -2,10 +2,7 @@
 package telemetry
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"strings"
 	"time"
 )
 
@@ -26,7 +23,6 @@ const (
 	EventLog        EventType = "LOG"
 	EventException  EventType = "EXCEPTION"
 	EventDatabase   EventType = "DATABASE"
-	EventCache      EventType = "CACHE"
 	EventMessage    EventType = "MESSAGE"
 	EventRPC        EventType = "RPC"
 	EventCustom     EventType = "CUSTOM"
@@ -91,60 +87,4 @@ type SpanLink struct {
 	Flags             uint32
 	Attributes        map[string]any
 	DroppedAttributes uint32
-}
-
-func (event *Event) Validate() error {
-	if event == nil {
-		return errors.New("event cannot be nil")
-	}
-	if event.ID == "" || event.ProjectID == "" || event.ServiceName == "" {
-		return errors.New("event ID, project ID, and service name are required")
-	}
-	if event.Timestamp.IsZero() {
-		return errors.New("event timestamp is required")
-	}
-	if event.Type == "" {
-		return errors.New("event type is required")
-	}
-	if event.Duration < 0 {
-		return errors.New("event duration must not be negative")
-	}
-	if event.TraceID != "" && (len(event.TraceID) != 32 || !isHex(event.TraceID)) {
-		return errors.New("trace ID must be 16 bytes of hexadecimal")
-	}
-	if event.SpanID != "" && (len(event.SpanID) != 16 || !isHex(event.SpanID)) {
-		return errors.New("span ID must be 8 bytes of hexadecimal")
-	}
-	if event.ParentSpanID != "" && (len(event.ParentSpanID) != 16 || !isHex(event.ParentSpanID)) {
-		return errors.New("parent span ID must be 8 bytes of hexadecimal")
-	}
-	if event.HTTPStatus != 0 && (event.HTTPStatus < 100 || event.HTTPStatus > 599) {
-		return errors.New("HTTP status must be between 100 and 599")
-	}
-	return nil
-}
-
-// DeterministicID returns a time-ordered UUIDv7 that is stable for the same
-// inputs, so retried records deduplicate.
-func DeterministicID(timestamp time.Time, identity ...string) string {
-	milliseconds := timestamp.UnixMilli()
-	hash := sha256.Sum256([]byte(strings.Join(identity, "\x00")))
-	var identifier [16]byte
-	identifier[0] = byte(milliseconds >> 40)
-	identifier[1] = byte(milliseconds >> 32)
-	identifier[2] = byte(milliseconds >> 24)
-	identifier[3] = byte(milliseconds >> 16)
-	identifier[4] = byte(milliseconds >> 8)
-	identifier[5] = byte(milliseconds)
-	copy(identifier[6:], hash[:10])
-	identifier[6] = 0x70 | identifier[6]&0x0f
-	identifier[8] = 0x80 | identifier[8]&0x3f
-
-	encoded := hex.EncodeToString(identifier[:])
-	return encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
-}
-
-func isHex(value string) bool {
-	_, decodeError := hex.DecodeString(value)
-	return decodeError == nil
 }

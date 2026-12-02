@@ -30,6 +30,7 @@ export function OverviewPage() {
     traces,
     hasNextIncident,
     metricPoints,
+    quality,
     performance,
     performancePending,
     isPending,
@@ -152,6 +153,60 @@ export function OverviewPage() {
             })}
           </div>
         )}
+        {!quiet && (performance?.services.length || (quality && (quality.spans > 0 || quality.logs > 0))) ? (
+          <div className="mb-3.5 grid gap-3 min-[901px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <div className="rounded-[18px] border border-glass-edge bg-glass px-4 py-3 shadow-glass backdrop-glass">
+              <div className="mb-2 flex items-center justify-between text-xs">
+                <strong className="font-semibold text-text">Service health snapshot</strong>
+                <Link to={contextURL(`/services?${filters}`, location.search, true)} className="text-[11px] font-semibold text-accent hover:underline">
+                  All services →
+                </Link>
+              </div>
+              {performance?.services.length ? (
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {[...performance.services].sort((a, b) => b.errors - a.errors || b.requests - a.requests).slice(0, 6).map((svc) => (
+                    <Link
+                      key={svc.service}
+                      to={contextURL(`/traces?from=${encodeURIComponent(window.from)}&to=${encodeURIComponent(window.to)}&service=${encodeURIComponent(svc.service)}`, location.search, true)}
+                      className="flex items-center justify-between rounded-xl border border-glass-divider bg-glass-nested px-2.5 py-1.5 text-xs no-underline hover:bg-glass-hover"
+                    >
+                      <span className="truncate font-semibold text-text">{svc.service}</span>
+                      <span className={`shrink-0 font-mono text-[11px] font-semibold ${svc.errors > 0 ? "text-danger-fg" : "text-ok-fg"}`}>
+                        {svc.errors > 0 ? `${svc.errors} err` : formatDuration(svc.p95_latency_nanos)}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <p className="m-0 text-xs text-muted">No inbound service traffic in this window.</p>
+              )}
+            </div>
+            {quality && (
+              <div className="rounded-[18px] border border-glass-edge bg-glass px-4 py-3 shadow-glass backdrop-glass">
+                <div className="mb-2 flex items-center justify-between text-xs">
+                  <strong className="font-semibold text-text">Telemetry quality</strong>
+                  <Link to={contextURL(`/performance?${filters}`, location.search, true)} className="text-[11px] font-semibold text-accent hover:underline">
+                    Details →
+                  </Link>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-xl border border-glass-divider bg-glass-nested px-2.5 py-1.5">
+                    <span className="block text-[10px] font-semibold uppercase text-faint">Orphan spans</span>
+                    <strong className={`font-mono text-sm ${quality.orphan_spans > 0 ? "text-amber-500" : "text-text"}`}>
+                      {quality.orphan_spans.toLocaleString()} / {quality.spans.toLocaleString()}
+                    </strong>
+                  </div>
+                  <div className="rounded-xl border border-glass-divider bg-glass-nested px-2.5 py-1.5">
+                    <span className="block text-[10px] font-semibold uppercase text-faint">Uncorrelated logs</span>
+                    <strong className={`font-mono text-sm ${quality.uncorrelated_logs > 0 ? "text-amber-500" : "text-text"}`}>
+                      {quality.uncorrelated_logs.toLocaleString()} / {quality.logs.toLocaleString()}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
       </div>
 
       {!quiet && (

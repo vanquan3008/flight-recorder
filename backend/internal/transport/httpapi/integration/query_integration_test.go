@@ -42,8 +42,8 @@ func TestAuthenticatedQueryIntegration(t *testing.T) {
 	secondEvent := event
 	secondEvent.ID = telemetry.DeterministicID(timestamp.Add(time.Second), "query-integration", projectID)
 	secondEvent.Timestamp = timestamp.Add(time.Second)
-	// Raw logs go to ClickHouse; PostgreSQL keeps only the incident envelope of error logs.
-	if storeError := database.StoreEvents(context.Background(), ingestion, []telemetry.Event{event, secondEvent}); storeError != nil {
+	// Logs go to ClickHouse; PostgreSQL only links error logs to their incident.
+	if storeError := database.RecordFailures(context.Background(), ingestion, []telemetry.Event{event, secondEvent}); storeError != nil {
 		t.Fatal(storeError)
 	}
 

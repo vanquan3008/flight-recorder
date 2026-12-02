@@ -93,8 +93,7 @@ func defaultClickHouseConfig() ClickHouseConfig {
 
 func (configuration Config) validateClickHouse(v *validator) {
 	configuration.ClickHouse.validate(v, configuration.App.Production)
-	// Each event worker writes logs and spans at once and each metric worker writes points; two
-	// more connections keep reads and detection from waiting behind ingestion.
+	// Reserve 2 connections per event worker + 1 per metric worker + 2 headroom for reads/detection.
 	if 3*configuration.Queue.Workers+2 > configuration.ClickHouse.MaxConnections {
 		v.add("clickhouse.max_connections", "must reserve two connections per event worker, one per metric worker, plus two")
 	}

@@ -35,6 +35,10 @@ export type AuditEvent = {
   target_id: string;
   detail: Record<string, unknown>;
   created_at: string;
+  /** Where the change came from; absent for changes made outside the API. */
+  request_id?: string;
+  client_ip?: string;
+  user_agent?: string;
 };
 export type IngestToken = {
   id: string;
@@ -44,18 +48,14 @@ export type IngestToken = {
   revoked_at?: string;
 };
 
-// ── Roles ─────────────────────────────────────────────────────────────────────
-
 export const roles: Role[] = ["owner", "user"];
 
-/** Each role as people know it. Super administrators are an account flag, not a project role. */
+/** Each role as people know it; platform admins are an account flag, not a project role. */
 export const roleLabels: Record<Role, string> = { owner: "Owner", user: "User" };
 export const roleHints: Record<Role, string> = {
   owner: "Created the project: manages members, ingest tokens, webhooks and settings",
   user: "Allowed in by an owner: reads telemetry and works incidents",
 };
-
-// ── Auth helpers ───────────────────────────────────────────────────────────────
 
 export const signedInHint = "tracepilot-signed-in";
 export const projectStorageKey = "tracepilot-project";

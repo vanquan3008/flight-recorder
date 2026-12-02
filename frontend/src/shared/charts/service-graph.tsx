@@ -1,3 +1,4 @@
+import { RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import type { TopologyEdge, TopologyNode } from "../types";
 import { edgeLabelPoint, edgePath, layoutTopology, nodeHeight, nodeWidth, truncate } from "./graph-layout";
@@ -16,6 +17,8 @@ const edgeKey = (edge: TopologyEdge) => `${edge.source_node_id}>${edge.target_no
 export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Service graph" }: Props) {
   const id = useId().replace(/:/g, "");
   const [hovered, setHovered] = useState("");
+  const [zoom, setZoom] = useState(1);
+  const [errorsOnly, setErrorsOnly] = useState(false);
   const layout = useMemo(() => layoutTopology(nodes, edges), [nodes, edges]);
   const stats = useMemo(() => {
     const byNode = new Map<string, NodeStats>();
@@ -38,7 +41,17 @@ export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Servic
 
   return (
     <div className="graph-scroll relative flex min-h-[340px] h-full min-h-0 flex-1 overflow-auto rounded-none bg-glass-sunken bg-[radial-gradient(circle_at_1px_1px,color-mix(in_srgb,var(--text)_14%,transparent)_1px,transparent_0)] bg-size-[24px_24px] focus-visible:-outline-offset-2" tabIndex={0} role="region" aria-label={label}>
-      <svg className="graph-svg m-auto block h-auto w-full flex-[0_1_auto] overflow-visible" style={{ maxWidth: layout.width }} viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label={`${layout.nodes.length} nodes and ${edges.length} relationships`}>
+      <div className="sticky top-2.5 left-full z-10 m-2.5 inline-flex h-8 shrink-0 items-center gap-1 self-start rounded-full border border-glass-edge bg-surface-solid/90 px-2 shadow-sm backdrop-blur-md">
+        <button type="button" onClick={() => setErrorsOnly((v) => !v)} aria-pressed={errorsOnly} className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer ${errorsOnly ? "bg-danger-bg text-danger-fg" : "text-muted hover:text-text"}`} title="Highlight failing calls">
+          Errors
+        </button>
+        <span className="h-3.5 w-px bg-glass-divider" aria-hidden="true" />
+        <button type="button" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))} aria-label="Zoom out graph" className="p-1 text-muted hover:text-text cursor-pointer"><ZoomOut size={13} /></button>
+        <span className="min-w-9 text-center font-mono text-[10.5px] font-semibold text-muted">{Math.round(zoom * 100)}%</span>
+        <button type="button" onClick={() => setZoom((z) => Math.min(1.8, +(z + 0.15).toFixed(2)))} aria-label="Zoom in graph" className="p-1 text-muted hover:text-text cursor-pointer"><ZoomIn size={13} /></button>
+        {zoom !== 1 && <button type="button" onClick={() => setZoom(1)} aria-label="Reset zoom" className="p-1 text-muted hover:text-text cursor-pointer"><RotateCcw size={12} /></button>}
+      </div>
+      <svg className="graph-svg m-auto block h-auto w-full flex-[0_1_auto] overflow-visible" style={{ maxWidth: Math.round(layout.width * zoom) }} viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label={`${layout.nodes.length} nodes and ${edges.length} relationships`}>
         <defs>
           {(["ok", "bad"] as const).map((tone) => (
             <marker key={tone} id={`${id}-${tone}`} viewBox="0 0 12 12" refX="10" refY="6" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
@@ -55,7 +68,7 @@ export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Servic
           if (!from || !to || from === to) return null;
           const failing = edge.error_count > 0;
           const active = Boolean(selected) && related(edge);
-          const dim = Boolean(selected) && !active;
+          const dim = (Boolean(selected) && !active) || (errorsOnly && !failing);
           const path = edgePath(from, to);
           return (
             <g key={edgeKey(edge)} className={`graph-link transition-opacity ${dim ? "opacity-15 dim" : ""}`}>
@@ -97,11 +110,13 @@ export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Servic
               <rect className={`graph-stripe ${typeStripeFill(node.type)}`} x="10" y="14" width="4" height={nodeHeight - 28} rx="2" />
               {/* Node Title */}
               <text className="graph-name fill-text text-[13.5px] font-bold tracking-tight" x="22" y="27">{truncate(node.name, 16)}</text>
-              {/* Node Type Pill */}
-              <g transform={`translate(${nodeWidth - 58} 9)`}>
-                <rect width="48" height="15" rx="7.5" className="fill-glass-field stroke-glass-divider stroke-[0.8]" />
-                <text x="24" y="11" textAnchor="middle" className="graph-type fill-faint font-mono text-[8.5px] font-bold tracking-wider uppercase">{truncate(node.type, 7)}</text>
-              </g>
+              {/* Node Type Pill (replaced by error badge when failing so pills never overlap) */}
+              {!failing && (
+                <g transform={`translate(${nodeWidth - 58} 9)`}>
+                  <rect width="48" height="15" rx="7.5" className="fill-glass-field stroke-glass-divider stroke-[0.8]" />
+                  <text x="24" y="11" textAnchor="middle" className="graph-type fill-faint font-mono text-[8.5px] font-bold tracking-wider uppercase">{truncate(node.type, 7)}</text>
+                </g>
+              )}
               {/* Bottom stats capsule */}
               <rect x="20" y="38" width={nodeWidth - 28} height="22" rx="6" className="fill-glass-field stroke-glass-divider stroke-[0.8]" />
               <text className="graph-stats fill-muted font-mono text-[10.5px] font-medium tabular-nums" x="27" y="53">{node.isolated ? "No observed calls" : `in ${own.callsIn.toLocaleString()} · out ${own.callsOut.toLocaleString()}`}</text>
@@ -116,7 +131,7 @@ export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Servic
               {failing && (
                 <g className="graph-badge" transform={`translate(${nodeWidth - 68} 8)`}>
                   <rect width="60" height="17" rx="8.5" className="fill-danger-bg stroke-danger/40 stroke-1" />
-                  <circle cx="8" cy="8.5" r="2.5" className="fill-danger-fg animate-pulse" />
+                  <circle cx="8" cy="8.5" r="2.5" className="fill-danger-fg motion-safe:animate-pulse" />
                   <text x="34" y="12" textAnchor="middle" className="font-mono text-[9.5px] font-bold fill-danger-fg">{own.errorsOut.toLocaleString()} err</text>
                 </g>
               )}

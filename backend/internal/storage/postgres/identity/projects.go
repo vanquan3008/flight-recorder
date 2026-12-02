@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
+	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
+	"github.com/vanquan3008/tracepilot/internal/storage/postgres/pglock"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/pgvalue"
 	sqlcstore "github.com/vanquan3008/tracepilot/internal/storage/postgres/sqlc"
 )
@@ -26,7 +28,7 @@ func (store *IdentityStore) CreateProject(ctx context.Context, params auth.Creat
 	var environment auth.Environment
 	createError := store.inTransaction(ctx, func(queries *sqlcstore.Queries) error {
 		if creatorUserID != "" && ownedLimit > 0 {
-			if lockError := queries.AcquireTransactionLock(ctx, membershipLockKey); lockError != nil {
+			if lockError := queries.AcquireTransactionLock(ctx, pglock.Membership); lockError != nil {
 				return lockError
 			}
 			owned, countError := queries.CountOwnedProjects(ctx, creatorUserID)
@@ -55,7 +57,7 @@ func (store *IdentityStore) CreateProject(ctx context.Context, params auth.Creat
 				return memberError
 			}
 		}
-		return audit(ctx, queries, project.ID, actor, "project.created", "project", project.ID, map[string]any{"slug": project.Slug})
+		return recordAudit(ctx, queries, project.ID, actor, "project.created", "project", project.ID, map[string]any{"slug": project.Slug})
 	})
 	if createError != nil {
 		return auth.Project{}, auth.Environment{}, fmt.Errorf("create project: %w", createError)
@@ -65,7 +67,12 @@ func (store *IdentityStore) CreateProject(ctx context.Context, params auth.Creat
 
 // GetProject finds a project by ID or slug.
 func (store *IdentityStore) GetProject(ctx context.Context, reference string) (auth.Project, error) {
-	row, queryError := store.queries.GetProjectByReference(ctx, reference)
+	lookup := sqlcstore.GetProjectByReferenceParams{Slug: reference}
+	// Only a UUID can be an ID; anything else would make the uuid cast fail.
+	if telemetry.ValidUUID(reference) {
+		lookup.ID = &reference
+	}
+	row, queryError := store.queries.GetProjectByReference(ctx, lookup)
 	if errors.Is(queryError, pgx.ErrNoRows) {
 		return auth.Project{}, auth.ErrProjectNotFound
 	}
@@ -90,7 +97,7 @@ func (store *IdentityStore) RenameProject(ctx context.Context, projectID, name s
 			return updateError
 		}
 		project = projectFrom(renamed)
-		return audit(ctx, queries, projectID, actor, "project.renamed", "project", projectID, map[string]any{"name": name})
+		return recordAudit(ctx, queries, projectID, actor, "project.renamed", "project", projectID, map[string]any{"name": name})
 	})
 	if renameError != nil {
 		return auth.Project{}, fmt.Errorf("rename project: %w", renameError)
@@ -163,7 +170,7 @@ func (store *IdentityStore) AddMember(ctx context.Context, projectID, userID, ro
 			}
 			return insertError
 		}
-		return audit(ctx, queries, projectID, actor, "member.added", "user", userID, map[string]any{"role": role})
+		return recordAudit(ctx, queries, projectID, actor, "member.added", "user", userID, map[string]any{"role": role})
 	})
 	if addError != nil {
 		return fmt.Errorf("add member: %w", addError)
@@ -185,7 +192,7 @@ func (store *IdentityStore) ChangeMemberRole(ctx context.Context, projectID, use
 		if updateError := queries.UpdateProjectMemberRole(ctx, sqlcstore.UpdateProjectMemberRoleParams{ProjectID: projectID, UserID: userID, Role: role}); updateError != nil {
 			return updateError
 		}
-		return audit(ctx, queries, projectID, actor, "member.role_changed", "user", userID, map[string]any{"from": current, "to": role})
+		return recordAudit(ctx, queries, projectID, actor, "member.role_changed", "user", userID, map[string]any{"from": current, "to": role})
 	})
 	if changeError != nil {
 		return fmt.Errorf("change member role: %w", changeError)
@@ -203,7 +210,7 @@ func (store *IdentityStore) RemoveMember(ctx context.Context, projectID, userID 
 		if deleteError := queries.DeleteProjectMember(ctx, sqlcstore.DeleteProjectMemberParams{ProjectID: projectID, UserID: userID}); deleteError != nil {
 			return deleteError
 		}
-		return audit(ctx, queries, projectID, actor, "member.removed", "user", userID, map[string]any{"role": current})
+		return recordAudit(ctx, queries, projectID, actor, "member.removed", "user", userID, map[string]any{"role": current})
 	})
 	if removeError != nil {
 		return fmt.Errorf("remove member: %w", removeError)
@@ -214,7 +221,7 @@ func (store *IdentityStore) RemoveMember(ctx context.Context, projectID, userID 
 // guardMembership locks a membership and returns its current role. It refuses a change allowed
 // vetoes, and, when the member would stop being an owner, one that leaves the project ownerless.
 func guardMembership(ctx context.Context, queries *sqlcstore.Queries, projectID, userID string, allowed func(current string) bool, losesOwnership bool) (string, error) {
-	if lockError := queries.AcquireTransactionLock(ctx, membershipLockKey); lockError != nil {
+	if lockError := queries.AcquireTransactionLock(ctx, pglock.Membership); lockError != nil {
 		return "", lockError
 	}
 	current, loadError := queries.LockMemberRole(ctx, sqlcstore.LockMemberRoleParams{ProjectID: projectID, UserID: userID})
@@ -279,7 +286,7 @@ func (store *IdentityStore) CreateEnvironment(ctx context.Context, projectID, na
 			return insertError
 		}
 		environment = environmentFrom(created)
-		return audit(ctx, queries, projectID, actor, "environment.created", "environment", environment.ID, map[string]any{"name": name})
+		return recordAudit(ctx, queries, projectID, actor, "environment.created", "environment", environment.ID, map[string]any{"name": name})
 	})
 	if createError != nil {
 		return auth.Environment{}, fmt.Errorf("create environment: %w", createError)

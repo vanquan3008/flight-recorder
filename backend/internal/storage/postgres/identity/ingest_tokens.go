@@ -43,7 +43,7 @@ func (store *IdentityStore) CreateIngestToken(ctx context.Context, projectID str
 			return signError
 		}
 		issued.JWT = jwt
-		return audit(ctx, queries, projectID, actor, "ingest_token.created", "ingest_token", row.ID, map[string]any{"name": row.Name, "expires_at": row.ExpiresAt})
+		return recordAudit(ctx, queries, projectID, actor, "ingest_token.created", "ingest_token", row.ID, map[string]any{"name": row.Name, "expires_at": row.ExpiresAt})
 	})
 	if createError != nil {
 		return auth.IssuedIngestToken{}, fmt.Errorf("create ingest token: %w", createError)
@@ -53,7 +53,7 @@ func (store *IdentityStore) CreateIngestToken(ctx context.Context, projectID str
 
 func (store *IdentityStore) ListIngestTokens(ctx context.Context, projectID string, filter auth.IngestTokenFilter) ([]auth.IngestToken, error) {
 	rows, queryError := store.queries.ListIngestTokens(ctx, sqlcstore.ListIngestTokensParams{
-		ProjectID: projectID, Before: pgvalue.TimeOrNil(filter.Before), CursorID: pgvalue.OrNil(filter.CursorID), RowLimit: int32(filter.Limit + 1),
+		ProjectID: projectID, Before: pgvalue.TimeOrNil(filter.Before), CursorID: pgvalue.OrNil(filter.CursorID), RowLimit: pgvalue.PageLimit(filter.Limit),
 	})
 	if queryError != nil {
 		return nil, fmt.Errorf("list ingest tokens: %w", queryError)
@@ -83,7 +83,7 @@ func (store *IdentityStore) RevokeIngestToken(ctx context.Context, projectID, to
 			}
 			return updateError
 		}
-		return audit(ctx, queries, projectID, actor, "ingest_token.revoked", "ingest_token", tokenID, nil)
+		return recordAudit(ctx, queries, projectID, actor, "ingest_token.revoked", "ingest_token", tokenID, nil)
 	})
 	if revokeError != nil {
 		return fmt.Errorf("revoke ingest token: %w", revokeError)

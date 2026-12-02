@@ -14,25 +14,27 @@ type database interface {
 }
 
 type Databases struct {
-	metadata  database
-	telemetry database
+	postgres   database
+	clickhouse database
 }
 
-func NewDatabases(metadata, telemetry database) *Databases {
-	return &Databases{metadata: metadata, telemetry: telemetry}
+func NewDatabases(postgres, clickhouse database) *Databases {
+	return &Databases{
+		postgres:   postgres,
+		clickhouse: clickhouse,
+	}
 }
 
-// Ready cancels the peer check as soon as either database fails.
 func (databases *Databases) Ready(ctx context.Context) error {
 	group, ctx := errgroup.WithContext(ctx)
 	group.Go(func() error {
-		if err := databases.metadata.Ready(ctx); err != nil {
+		if err := databases.postgres.Ready(ctx); err != nil {
 			return fmt.Errorf("PostgreSQL readiness: %w", err)
 		}
 		return nil
 	})
 	group.Go(func() error {
-		if err := databases.telemetry.Ready(ctx); err != nil {
+		if err := databases.clickhouse.Ready(ctx); err != nil {
 			return fmt.Errorf("ClickHouse readiness: %w", err)
 		}
 		return nil
@@ -41,6 +43,6 @@ func (databases *Databases) Ready(ctx context.Context) error {
 }
 
 func (databases *Databases) Close() {
-	databases.telemetry.Close()
-	databases.metadata.Close()
+	databases.clickhouse.Close()
+	databases.postgres.Close()
 }

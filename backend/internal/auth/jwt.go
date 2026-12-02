@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,14 +20,13 @@ const (
 )
 
 const (
-	jwtIssuer   = "tracepilot"
-	jwtAudience = "tracepilot"
-	// MinJWTSecretBytes is the shortest signing secret accepted; HS256 wants at least 256 bits.
+	jwtIssuer         = "tracepilot"
+	jwtAudience       = "tracepilot"
 	MinJWTSecretBytes = 32
-	// AccessTokenTTL is how long a console access token lives; the refresh cookie renews it.
-	AccessTokenTTL = 15 * time.Minute
-	// clockSkew forgives small differences between the servers that sign and check tokens.
-	clockSkew = 30 * time.Second
+	AccessTokenTTL    = 15 * time.Minute
+	clockSkew         = 30 * time.Second
+	maxJWTTokenBytes  = 4096
+	maxJWTHeaderBytes = 512
 )
 
 var (
@@ -34,8 +34,6 @@ var (
 	ErrExpiredToken = errors.New("token expired")
 )
 
-// Claims are what a TracePilot JWT states. Subject is the user ID of an access token, and the
-// project ID of an ingest token; ID is the ingest token's row, so it can be revoked.
 type Claims struct {
 	Kind         string
 	Subject      string
@@ -44,7 +42,14 @@ type Claims struct {
 	ExpiresAt    time.Time
 	Issuer       string
 	Audience     string
+	KeyID        string
 	TokenVersion int64
+}
+
+type jwtHeaderPayload struct {
+	Algorithm string `json:"alg"`
+	Type      string `json:"typ"`
+	KeyID     string `json:"kid,omitempty"`
 }
 
 type jwtPayload struct {
@@ -65,6 +70,22 @@ func SignJWT(secret []byte, claims Claims) (string, error) {
 	if len(secret) < MinJWTSecretBytes {
 		return "", errors.New("JWT secret is too short")
 	}
+	if claims.Kind != TokenAccess && claims.Kind != TokenIngest {
+		return "", errors.New("invalid JWT kind")
+	}
+	if strings.TrimSpace(claims.Subject) == "" {
+		return "", errors.New("JWT subject is required")
+	}
+	if claims.Kind == TokenIngest && strings.TrimSpace(claims.ID) == "" {
+		return "", errors.New("ingest JWT ID is required")
+	}
+	if claims.IssuedAt.IsZero() || claims.IssuedAt.Unix() <= 0 || claims.ExpiresAt.IsZero() || !claims.ExpiresAt.After(claims.IssuedAt) {
+		return "", errors.New("invalid JWT validity window")
+	}
+	header, headerError := encodeJWTHeader(claims.KeyID)
+	if headerError != nil {
+		return "", fmt.Errorf("encode JWT header: %w", headerError)
+	}
 	issuer := claims.Issuer
 	if issuer == "" {
 		issuer = jwtIssuer
@@ -81,8 +102,42 @@ func SignJWT(secret []byte, claims Claims) (string, error) {
 	if marshalError != nil {
 		return "", fmt.Errorf("encode JWT: %w", marshalError)
 	}
-	signingInput := jwtHeader + "." + base64.RawURLEncoding.EncodeToString(body)
+	signingInput := header + "." + base64.RawURLEncoding.EncodeToString(body)
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sign(secret, signingInput)), nil
+}
+
+func encodeJWTHeader(keyID string) (string, error) {
+	if keyID == "" {
+		return jwtHeader, nil
+	}
+	raw, err := json.Marshal(jwtHeaderPayload{Algorithm: "HS256", Type: "JWT", KeyID: keyID})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+func validJWTHeader(segment string) (string, bool) {
+	if segment == jwtHeader {
+		return "", true
+	}
+	if len(segment) == 0 || len(segment) > maxJWTHeaderBytes {
+		return "", false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(segment)
+	if err != nil {
+		return "", false
+	}
+	var header jwtHeaderPayload
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&header); err != nil || decoder.More() {
+		return "", false
+	}
+	if header.Algorithm != "HS256" || header.Type != "JWT" {
+		return "", false
+	}
+	return header.KeyID, true
 }
 
 func sign(secret []byte, signingInput string) []byte {
@@ -93,26 +148,43 @@ func sign(secret []byte, signingInput string) []byte {
 
 // VerifyJWT checks the signature, issuer, audience, kind and expiry using defaults.
 func VerifyJWT(secret []byte, token, wantKind string, now time.Time) (Claims, error) {
-	return VerifyJWTWithIssuerAudience(secret, token, wantKind, jwtIssuer, jwtAudience, now)
+	return VerifyJWTWithIssuerAudienceKeys([][]byte{secret}, token, wantKind, jwtIssuer, jwtAudience, now)
 }
 
 // VerifyJWTWithIssuerAudience checks the signature, custom issuer and audience, kind and expiry.
 func VerifyJWTWithIssuerAudience(secret []byte, token, wantKind, wantIssuer, wantAudience string, now time.Time) (Claims, error) {
+	return VerifyJWTWithIssuerAudienceKeys([][]byte{secret}, token, wantKind, wantIssuer, wantAudience, now)
+}
+
+// VerifyJWTWithIssuerAudienceKeys verifies a JWT against one or more candidate HMAC secrets
+// (supporting zero-downtime key rotation), custom issuer/audience, token kind, and expiry.
+func VerifyJWTWithIssuerAudienceKeys(secrets [][]byte, token, wantKind, wantIssuer, wantAudience string, now time.Time) (Claims, error) {
+	if len(token) == 0 || len(token) > maxJWTTokenBytes {
+		return Claims{}, ErrInvalidToken
+	}
 	if wantIssuer == "" {
 		wantIssuer = jwtIssuer
 	}
 	if wantAudience == "" {
 		wantAudience = jwtAudience
 	}
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 || parts[0] != jwtHeader {
+	headerSeg, rest, ok := strings.Cut(token, ".")
+	if !ok {
 		return Claims{}, ErrInvalidToken
 	}
-	signature, signatureError := base64.RawURLEncoding.DecodeString(parts[2])
-	if signatureError != nil || subtle.ConstantTimeCompare(signature, sign(secret, parts[0]+"."+parts[1])) != 1 {
+	keyID, headerOK := validJWTHeader(headerSeg)
+	if !headerOK {
 		return Claims{}, ErrInvalidToken
 	}
-	body, bodyError := base64.RawURLEncoding.DecodeString(parts[1])
+	payloadSeg, sigSeg, ok := strings.Cut(rest, ".")
+	if !ok || payloadSeg == "" || sigSeg == "" || strings.ContainsRune(sigSeg, '.') {
+		return Claims{}, ErrInvalidToken
+	}
+	signature, signatureError := base64.RawURLEncoding.DecodeString(sigSeg)
+	if signatureError != nil || !verifySignatureWithAnyKey(secrets, token[:len(headerSeg)+1+len(payloadSeg)], signature) {
+		return Claims{}, ErrInvalidToken
+	}
+	body, bodyError := base64.RawURLEncoding.DecodeString(payloadSeg)
 	if bodyError != nil {
 		return Claims{}, ErrInvalidToken
 	}
@@ -120,12 +192,12 @@ func VerifyJWTWithIssuerAudience(secret []byte, token, wantKind, wantIssuer, wan
 	if unmarshalError := json.Unmarshal(body, &payload); unmarshalError != nil {
 		return Claims{}, ErrInvalidToken
 	}
-	if payload.Issuer != wantIssuer || payload.Audience != wantAudience || payload.Kind != wantKind || payload.Subject == "" || payload.ExpiresAt == 0 {
+	if !validJWTPayload(payload, wantKind, wantIssuer, wantAudience) {
 		return Claims{}, ErrInvalidToken
 	}
 	claims := Claims{
 		Kind: payload.Kind, Subject: payload.Subject, ID: payload.ID,
-		Issuer: payload.Issuer, Audience: payload.Audience,
+		Issuer: payload.Issuer, Audience: payload.Audience, KeyID: keyID,
 		IssuedAt: time.Unix(payload.IssuedAt, 0).UTC(), ExpiresAt: time.Unix(payload.ExpiresAt, 0).UTC(),
 		TokenVersion: payload.TokenVersion,
 	}
@@ -136,6 +208,32 @@ func VerifyJWTWithIssuerAudience(secret []byte, token, wantKind, wantIssuer, wan
 		return Claims{}, ErrInvalidToken
 	}
 	return claims, nil
+}
+
+func verifySignatureWithAnyKey(secrets [][]byte, signingInput string, signature []byte) bool {
+	matched := false
+	for _, secret := range secrets {
+		if len(secret) < MinJWTSecretBytes {
+			continue
+		}
+		if subtle.ConstantTimeCompare(signature, sign(secret, signingInput)) == 1 {
+			matched = true
+		}
+	}
+	return matched
+}
+
+func validJWTPayload(payload jwtPayload, wantKind, wantIssuer, wantAudience string) bool {
+	if payload.Issuer != wantIssuer || payload.Audience != wantAudience || payload.Kind != wantKind {
+		return false
+	}
+	if strings.TrimSpace(payload.Subject) == "" || payload.IssuedAt <= 0 || payload.ExpiresAt <= payload.IssuedAt {
+		return false
+	}
+	if wantKind == TokenIngest && strings.TrimSpace(payload.ID) == "" {
+		return false
+	}
+	return true
 }
 
 func NewJWTSecret() ([]byte, error) {

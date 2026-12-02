@@ -13,12 +13,9 @@ import (
 // groupTimeout bounds one group's cleanup so a slow delete cannot starve the others.
 const groupTimeout = 30 * time.Second
 
-// metadataMaintenance prunes incidents, their envelopes, and management history.
+// metadataMaintenance prunes PostgreSQL history and lists the projects whose telemetry expires.
 type metadataMaintenance interface {
 	ListRetentionProjects(context.Context) ([]string, error)
-	DropExpiredTelemetryPartitions(context.Context, time.Time, time.Duration) (events int64, err error)
-	PruneProjectTelemetry(context.Context, string, time.Time, time.Duration, int) (events int64, err error)
-	CountExpiredProjectEvents(context.Context, time.Time, time.Duration) (int64, error)
 	DeleteIncidentsBefore(context.Context, time.Time, int) (int64, error)
 	DeleteAuditBefore(context.Context, time.Time, int) (int64, error)
 	DeleteDeliveriesBefore(context.Context, time.Time, int) (int64, error)
@@ -83,12 +80,10 @@ func pruneAll(ctx context.Context, logger *slog.Logger, metadata metadataMainten
 			logger.InfoContext(ctx, "retention cleanup completed", "group", current.name, "deleted", deleted)
 		}
 	}
-	events, telemetryError := pruneTelemetry(ctx, logger, metadata, telemetry, now, policy.Telemetry, batchSize)
-	selfMetrics.ObserveRetentionGroup("telemetry", events)
+	telemetryError := pruneTelemetry(ctx, logger, metadata, telemetry, now, policy.Telemetry)
 	if telemetryError != nil && ctx.Err() == nil {
 		logger.ErrorContext(ctx, "telemetry retention sweep incomplete", "error", telemetryError)
 	}
-	recordBacklog(ctx, logger, metadata, selfMetrics, now, policy.Telemetry)
 	if source, ok := telemetry.(interface {
 		StorageUsage(context.Context) ([]query.StorageUsage, error)
 	}); ok {
@@ -101,60 +96,39 @@ func pruneAll(ctx context.Context, logger *slog.Logger, metadata metadataMainten
 			selfMetrics.ObserveClickHouseStorage(usage)
 		}
 	}
-	selfMetrics.ObserveRetention(time.Since(startedAt), events, failed || telemetryError != nil)
+	selfMetrics.ObserveRetention(time.Since(startedAt), failed || telemetryError != nil)
 }
 
-// pruneTelemetry expires incident envelopes in PostgreSQL and signals in
-// ClickHouse: whole partitions first, then each project's shorter policy.
-func pruneTelemetry(ctx context.Context, logger *slog.Logger, metadata metadataMaintenance, telemetry telemetryMaintenance, now time.Time, fallback time.Duration, batchSize int) (int64, error) {
-	if batchSize <= 0 {
-		return 0, errors.New("retention batch size must be positive")
-	}
+// pruneTelemetry expires ClickHouse telemetry: whole partitions past every project's policy
+// first, then each project's shorter policy. ClickHouse removes rows in the background, so the
+// sweep reports failures but no row counts.
+func pruneTelemetry(ctx context.Context, logger *slog.Logger, metadata metadataMaintenance, telemetry telemetryMaintenance, now time.Time, fallback time.Duration) error {
 	work, cancel := context.WithTimeout(ctx, groupTimeout)
-	events, dropError := metadata.DropExpiredTelemetryPartitions(work, now, fallback)
-	cancel()
-	work, cancel = context.WithTimeout(ctx, groupTimeout)
-	dropError = errors.Join(dropError, telemetry.DropExpiredPartitions(work, now, fallback))
+	dropError := telemetry.DropExpiredPartitions(work, now, fallback)
 	cancel()
 	work, cancel = context.WithTimeout(ctx, groupTimeout)
 	projects, listError := metadata.ListRetentionProjects(work)
 	cancel()
 	if listError != nil {
-		return events, errors.Join(dropError, listError)
+		return errors.Join(dropError, listError)
 	}
 	var projectFailed bool
 	for _, project := range projects {
 		if err := ctx.Err(); err != nil {
-			return events, err
+			return err
 		}
 		work, cancel = context.WithTimeout(ctx, groupTimeout)
-		removed, pgError := metadata.PruneProjectTelemetry(work, project, now, fallback, batchSize)
+		err := telemetry.PruneProject(work, project, now, fallback)
 		cancel()
-		events += removed
-		work, cancel = context.WithTimeout(ctx, groupTimeout)
-		telemetryError := telemetry.PruneProject(work, project, now, fallback)
-		cancel()
-		if err := errors.Join(pgError, telemetryError); err != nil {
+		if err != nil {
 			projectFailed = true
 			logger.ErrorContext(ctx, "project retention cleanup failed", "project_id", project, "error", err)
 		}
 	}
 	if projectFailed {
-		return events, errors.Join(dropError, errors.New("one or more projects could not be pruned"))
+		return errors.Join(dropError, errors.New("one or more projects could not be pruned"))
 	}
-	return events, dropError
-}
-
-// recordBacklog reports the events still older than the cutoff after cleanup.
-func recordBacklog(ctx context.Context, logger *slog.Logger, store metadataMaintenance, selfMetrics *metrics.Registry, now time.Time, maxAge time.Duration) {
-	backlogContext, cancel := context.WithTimeout(ctx, groupTimeout)
-	defer cancel()
-	backlog, backlogError := store.CountExpiredProjectEvents(backlogContext, now, maxAge)
-	if backlogError != nil {
-		logger.WarnContext(ctx, "retention backlog metric failed", "error", backlogError)
-		return
-	}
-	selfMetrics.SetRetentionBacklog(backlog)
+	return dropError
 }
 
 func DeleteExpired(ctx context.Context, before time.Time, batchSize int, deleteBatch func(context.Context, time.Time, int) (int64, error)) (int64, error) {

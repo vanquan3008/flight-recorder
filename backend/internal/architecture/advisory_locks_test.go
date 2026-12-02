@@ -1,50 +1,51 @@
 package architecture
 
 import (
-	"io/fs"
-	"os"
+	"go/ast"
+	"go/token"
 	"path/filepath"
-	"regexp"
-	"runtime"
-	"strings"
+	"strconv"
 	"testing"
 )
 
-// TestAdvisoryLockKeysAreDistinct catches two unrelated jobs sharing a PostgreSQL advisory lock,
-// which makes each wait for the other.
-func TestAdvisoryLockKeysAreDistinct(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate architecture test")
-	}
-	root := filepath.Join(filepath.Dir(currentFile), "..", "storage")
-	key := regexp.MustCompile(`\b7_203_411_\d{3}\b`)
-	owners := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
-			return walkErr
-		}
-		source, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		for _, line := range strings.Split(string(source), "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "//") {
-				continue
+// advisoryLockPrefix is the leading digits of every PostgreSQL advisory lock key, 7_203_411_NNN.
+const advisoryLockPrefix = 7_203_411
+
+// advisoryLockRegistry is the only file allowed to declare an advisory lock key.
+var advisoryLockRegistry = filepath.Join("internal", "storage", "postgres", "pglock", "keys.go")
+
+// TestAdvisoryLockKeysLiveInTheRegistry keeps every PostgreSQL advisory lock key in pglock, each
+// declared once. Two jobs sharing a key would wait for each other, and a key declared anywhere
+// else could not be checked against the rest at a glance. Keys are matched by value, so a key
+// written without digit separators is caught as well.
+func TestAdvisoryLockKeysLiveInTheRegistry(t *testing.T) {
+	root := backendRoot(t)
+	registry := filepath.Join(root, advisoryLockRegistry)
+	owners := map[int64]string{}
+	fset := token.NewFileSet()
+	walkGoFiles(t, root, false, nil, func(path string) {
+		file := parseFileAST(t, fset, path)
+		ast.Inspect(file, func(node ast.Node) bool {
+			literal, ok := node.(*ast.BasicLit)
+			if !ok || literal.Kind != token.INT {
+				return true
 			}
-			for _, found := range key.FindAllString(line, -1) {
-				if previous, taken := owners[found]; taken {
-					t.Errorf("advisory lock %s is used by %s and %s", found, previous, path)
-				}
-				owners[found] = path
+			// Base 0 reads Go literal syntax, digit separators included.
+			value, parseError := strconv.ParseInt(literal.Value, 0, 64)
+			if parseError != nil || value/1000 != advisoryLockPrefix {
+				return true
 			}
-		}
-		return nil
+			if path != registry {
+				t.Errorf("%s declares advisory lock %s; declare it in %s", path, literal.Value, advisoryLockRegistry)
+			}
+			if previous, taken := owners[value]; taken {
+				t.Errorf("advisory lock %s is declared in both %s and %s", literal.Value, previous, path)
+			}
+			owners[value] = path
+			return true
+		})
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(owners) < 6 {
-		t.Fatalf("found %d lock keys; the pattern no longer matches how keys are written", len(owners))
+	if len(owners) < 7 {
+		t.Fatalf("found %d lock keys; the registry moved or no longer matches this scan", len(owners))
 	}
 }

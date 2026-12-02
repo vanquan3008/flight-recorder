@@ -3,8 +3,8 @@ package config
 import "fmt"
 
 func LoadMigrations(database string) (Config, error) {
-	includePostgres := database == "postgres" || database == "all"
-	includeClickHouse := database == "clickhouse" || database == "all"
+	includePostgres := database == "postgres"
+	includeClickHouse := database == "clickhouse"
 	if !includePostgres && !includeClickHouse {
 		return Config{}, fmt.Errorf("unsupported migration database %q", database)
 	}

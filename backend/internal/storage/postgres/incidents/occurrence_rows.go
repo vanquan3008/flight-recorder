@@ -3,6 +3,7 @@ package incidents
 import (
 	"cmp"
 	"context"
+	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/config"
 	"github.com/vanquan3008/tracepilot/internal/domain/analysis"
@@ -13,7 +14,7 @@ import (
 )
 
 // incidentDetails holds the optional incident columns. Each keeps the newest
-// non-empty value across occurrences.
+// non-empty value at or after the incident's stored watermark.
 type incidentDetails struct {
 	traceID      string
 	requestID    string
@@ -22,9 +23,12 @@ type incidentDetails struct {
 	httpStatus   int
 }
 
-func newestDetails(events []telemetry.Event) incidentDetails {
+func newestDetails(events []telemetry.Event, since time.Time) incidentDetails {
 	var details incidentDetails
 	for _, event := range events { // oldest first, so later values win
+		if event.Timestamp.Before(since) {
+			continue
+		}
 		details.traceID = cmp.Or(event.TraceID, details.traceID)
 		details.requestID = cmp.Or(event.RequestID, details.requestID)
 		details.errorType = cmp.Or(event.ErrorType, details.errorType)
@@ -34,12 +38,12 @@ func newestDetails(events []telemetry.Event) incidentDetails {
 	return details
 }
 
-// queueIncidentWrite queues the incident row once, then one occurrence, event
-// link and evidence row per event. writes must be backed by a pgbatch.Queue,
-// whose Send reports execution errors.
+// queueIncidentWrite queues the incident row once, then one occurrence and one
+// evidence row per event. writes must be backed by a pgbatch.Queue, whose Send
+// reports execution errors.
 func queueIncidentWrite(ctx context.Context, writes *sqlcstore.Queries, ingestion config.IngestionConfig, fingerprint string, record *incidentOccurrences) {
 	first, latest := record.events[0], record.events[len(record.events)-1]
-	details := newestDetails(record.events)
+	details := newestDetails(record.events, record.storedLastSeenAt)
 	if record.created {
 		writes.InsertIncident(ctx, sqlcstore.InsertIncidentParams{
 			ID: record.id, ProjectID: ingestion.ProjectID, EnvironmentID: ingestion.EnvironmentID,
@@ -63,7 +67,6 @@ func queueIncidentWrite(ctx context.Context, writes *sqlcstore.Queries, ingestio
 			ID:        telemetry.DeterministicID(event.Timestamp, "incident-occurrence", record.id, event.ID),
 			ProjectID: ingestion.ProjectID, IncidentID: record.id, EventID: event.ID, OccurredAt: event.Timestamp,
 		})
-		writes.LinkIncidentEvent(ctx, sqlcstore.LinkIncidentEventParams{ProjectID: ingestion.ProjectID, IncidentID: record.id, EventID: event.ID})
 		queueEventEvidence(ctx, writes, ingestion, record.id, event)
 	}
 }

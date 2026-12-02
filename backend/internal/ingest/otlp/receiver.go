@@ -18,14 +18,12 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 )
 
-// Submitter stores trace and log events. It returns the committed count, the
-// count storage rejected as invalid, and an error for retryable failures.
+// Submitter stores trace and log events.
 type Submitter interface {
 	Submit(context.Context, []telemetry.Event) (persisted, rejected int, err error)
 }
 
-// MetricsSubmitter stores metric data points. It returns the committed count,
-// the count storage rejected as invalid, and an error for retryable failures.
+// MetricsSubmitter stores metric data points.
 type MetricsSubmitter interface {
 	SubmitMetrics(context.Context, []telemetry.MetricDataPoint) (persisted, rejected int, err error)
 }
@@ -40,10 +38,7 @@ type Receiver struct {
 	authenticate    func(context.Context, string) (auth.Principal, error)
 	guard           *authGuard
 	trustedProxies  []netip.Prefix
-	// slots bounds requests that are decoding, normalizing, or waiting on the
-	// pipeline. Without it every concurrent request holds its decoded payload
-	// plus per-record metadata, so memory grows with client concurrency instead
-	// of staying under the configured budget. nil means unlimited.
+	// Caps concurrent request payload decoding/waiting; nil means unlimited.
 	slots    chan struct{}
 	projects *admission.Projects
 }

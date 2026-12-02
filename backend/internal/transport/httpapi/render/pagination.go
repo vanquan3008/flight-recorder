@@ -19,13 +19,12 @@ const (
 	MaxPageSize     = 100
 )
 
-// PageCursor holds the timestamp and unique ID used for cursor pagination.
+// PageCursor identifies a pagination position by timestamp and record ID.
 type PageCursor struct {
 	At time.Time `json:"at"`
 	ID string    `json:"id"`
 }
 
-// ParsePageSize validates and parses a requested page limit.
 func ParsePageSize(value string) (int, error) {
 	if value == "" {
 		return DefaultPageSize, nil
@@ -37,7 +36,6 @@ func ParsePageSize(value string) (int, error) {
 	return limit, nil
 }
 
-// ParsePagination parses limit and cursor from an HTTP request.
 func ParsePagination(request *http.Request, validID func(string) bool) (int, PageCursor, error) {
 	limit, parseError := ParsePageSize(request.URL.Query().Get("limit"))
 	if parseError != nil {
@@ -50,7 +48,6 @@ func ParsePagination(request *http.Request, validID func(string) bool) (int, Pag
 	return limit, cursor, nil
 }
 
-// ParsePageCursor decodes and verifies a base64 encoded cursor.
 func ParsePageCursor(value string, validID func(string) bool) (PageCursor, error) {
 	cursor, parseError := DecodeCursor(value)
 	if parseError != nil {
@@ -62,7 +59,6 @@ func ParsePageCursor(value string, validID func(string) bool) (PageCursor, error
 	return cursor, nil
 }
 
-// DecodeCursor decodes a base64-encoded URL safe page cursor.
 func DecodeCursor(value string) (PageCursor, error) {
 	if value == "" {
 		return PageCursor{}, nil
@@ -78,17 +74,18 @@ func DecodeCursor(value string) (PageCursor, error) {
 	return cursor, nil
 }
 
-// EncodeCursor turns a cursor into a base64 URL-safe token.
 func EncodeCursor(cursor PageCursor) string {
 	encoded, _ := json.Marshal(cursor)
 	return base64.RawURLEncoding.EncodeToString(encoded)
 }
 
-// PageResponse constructs a paginated envelope response with next_cursor when more items follow.
 func PageResponse[T any](items []T, limit int, cursor func(T) PageCursor) map[string]any {
 	hasMore := len(items) > limit
 	if hasMore {
 		items = items[:limit]
+	}
+	if items == nil {
+		items = []T{}
 	}
 	response := map[string]any{"data": items}
 	if hasMore {
@@ -97,12 +94,10 @@ func PageResponse[T any](items []T, limit int, cursor func(T) PageCursor) map[st
 	return response
 }
 
-// WritePage writes a paginated JSON response.
 func WritePage[T any](w http.ResponseWriter, items []T, limit int, cursor func(T) PageCursor) {
 	WriteJSON(w, http.StatusOK, PageResponse(items, limit, cursor))
 }
 
-// ValidateTimeRange ensures from timestamp does not exceed to timestamp.
 func ValidateTimeRange(from, to time.Time) error {
 	if !from.IsZero() && !to.IsZero() && from.After(to) {
 		return errors.New("from must not be after to")
@@ -110,7 +105,6 @@ func ValidateTimeRange(from, to time.Time) error {
 	return nil
 }
 
-// ParseTime parses an RFC3339 string.
 func ParseTime(value string) (time.Time, error) {
 	if value == "" {
 		return time.Time{}, nil
@@ -122,7 +116,6 @@ func ParseTime(value string) (time.Time, error) {
 	return parsed, nil
 }
 
-// ParseTimeRange reads the from and to query values and checks their order.
 func ParseTimeRange(values url.Values) (from, to time.Time, err error) {
 	if from, err = ParseTime(values.Get("from")); err != nil {
 		return from, to, err
@@ -133,13 +126,10 @@ func ParseTimeRange(values url.Values) (from, to time.Time, err error) {
 	return from, to, ValidateTimeRange(from, to)
 }
 
-// DefaultWindow bounds a list that names no start. Listing aggregates every row in its window, so an
-// open-ended request would scan the whole environment.
+// DefaultWindow bounds open-ended list queries to avoid full-environment scans.
 const DefaultWindow = time.Hour
 
-// WindowStart is where such a list begins: DefaultWindow before its end, which is to when given,
-// else the page cursor, else now. Later pages therefore keep reading backwards one bounded window
-// at a time.
+// WindowStart computes the bounded start time stepping backwards from to, before, or now.
 func WindowStart(to, before, now time.Time) time.Time {
 	end := now
 	switch {
@@ -151,7 +141,6 @@ func WindowStart(to, before, now time.Time) time.Time {
 	return end.Add(-DefaultWindow)
 }
 
-// ParseDurationNanos parses a human-readable duration up to 24 hours into nanoseconds.
 func ParseDurationNanos(value string) (*int64, error) {
 	if value == "" {
 		return nil, nil
@@ -164,7 +153,6 @@ func ParseDurationNanos(value string) (*int64, error) {
 	return &nanos, nil
 }
 
-// ValidHex checks length and valid hex encoding.
 func ValidHex(value string, length int) bool {
 	if len(value) != length {
 		return false
@@ -173,7 +161,6 @@ func ValidHex(value string, length int) bool {
 	return decodeError == nil
 }
 
-// RequireUUID validates an identifier is a UUID, returning false and answering 400 if invalid.
 func RequireUUID(w http.ResponseWriter, value string) bool {
 	if telemetry.ValidUUID(value) {
 		return true
@@ -182,14 +169,10 @@ func RequireUUID(w http.ResponseWriter, value string) bool {
 	return false
 }
 
-// ValidTraceID checks for a W3C trace ID: 16 bytes of hexadecimal.
 func ValidTraceID(value string) bool { return ValidHex(value, 32) }
 
-// ValidSpanID checks for a W3C span ID: 8 bytes of hexadecimal.
 func ValidSpanID(value string) bool { return ValidHex(value, 16) }
 
-// PathTraceID reads the traceID path value in lower case, answering 400 and returning false if it is
-// not a trace ID.
 func PathTraceID(w http.ResponseWriter, request *http.Request) (string, bool) {
 	traceID := strings.ToLower(request.PathValue("traceID"))
 	if ValidTraceID(traceID) {
@@ -199,12 +182,10 @@ func PathTraceID(w http.ResponseWriter, request *http.Request) (string, bool) {
 	return "", false
 }
 
-// QueryTraceID reads the optional traceId query value in lower case.
 func QueryTraceID(values url.Values) (string, error) {
 	return queryHex(values, "traceId", ValidTraceID, "traceId must be 16 bytes of hexadecimal")
 }
 
-// QuerySpanID reads the optional spanId query value in lower case.
 func QuerySpanID(values url.Values) (string, error) {
 	return queryHex(values, "spanId", ValidSpanID, "spanId must be 8 bytes of hexadecimal")
 }

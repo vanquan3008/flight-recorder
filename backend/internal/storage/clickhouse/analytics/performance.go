@@ -44,7 +44,7 @@ func (store *Analytics) RequestPerformance(ctx context.Context, projectID string
 	rollups := append(append([]string{}, where...), "span_kind = 2")
 	prefix, exclusion, rollupSource := "", "", ""
 	if filter.To.Sub(filter.From) >= rollupMinimumWindow {
-		prefix = "WITH clean AS (" + cleanMinutes(from, filter.To, parameters) + ")\n"
+		prefix = cleanMinutes(from, filter.To, parameters)
 		exclusion = "AND toDateTime(toStartOfMinute(started_at), 'UTC') NOT IN (SELECT minute FROM clean)"
 		rollupSource = fmt.Sprintf(performanceRollupsSQL, strings.Join(rollups, " AND "))
 	}

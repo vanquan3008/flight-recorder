@@ -10,6 +10,7 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/analytics"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/detection"
+	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/failures"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/logs"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/metrics"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/retention"
@@ -25,6 +26,7 @@ type Store struct {
 	*schema.Schema
 	*logs.Logs
 	*traces.Traces
+	*failures.Failures
 	*metrics.Metrics
 	*analytics.Analytics
 	*detection.Detector
@@ -43,6 +45,7 @@ func New(cfg config.ClickHouseConfig, observer client.Observer) (*Store, error) 
 		Schema:    schema.New(clickhouse),
 		Logs:      logs.New(clickhouse),
 		Traces:    traces.New(clickhouse),
+		Failures:  failures.New(clickhouse),
 		Metrics:   metrics.New(clickhouse),
 		Analytics: analytics.New(clickhouse),
 		Detector:  detection.New(clickhouse),
@@ -51,14 +54,14 @@ func New(cfg config.ClickHouseConfig, observer client.Observer) (*Store, error) 
 	}, nil
 }
 
-// Close closes the connection pool. Ingestion must have drained first. A failure to close
-// changes nothing for a process that is shutting down, so it is not reported.
-func (store *Store) Close() { _ = store.client.Close() }
+func (store *Store) Close() {
+	_ = store.client.Close()
+}
 
-// PoolStats reports the connections in use and idle, and the pool limit.
-func (store *Store) PoolStats() (acquired, idle, limit int) { return store.client.PoolStats() }
+func (store *Store) PoolStats() (acquired, idle, limit int) {
+	return store.client.PoolStats()
+}
 
-// RunMigration opens a short-lived client and applies ("up") or reports ("status") the ClickHouse schema.
 func RunMigration(ctx context.Context, cfg config.ClickHouseConfig, operation string) (string, error) {
 	if operation != "up" && operation != "status" {
 		return "", fmt.Errorf("unsupported ClickHouse migration operation %q", operation)

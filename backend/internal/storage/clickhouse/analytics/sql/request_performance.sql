@@ -1,5 +1,4 @@
-%s
-SELECT
+%sSELECT
     multiIf(grouping(bucket) = 0, 'bucket', grouping(endpoint) = 0, 'endpoint', grouping(service_name) = 0, 'service', 'summary') AS dimension,
     service_name,
     endpoint,

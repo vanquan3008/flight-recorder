@@ -1,11 +1,13 @@
 import { ClipboardList, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
+import { useLiveAlerts } from "../../shared/api";
 import { contextURL } from "../../shared/ui/links";
 import { navGroups as groups } from "./nav-items";
 
 /** Sidebar on desktop, and a drop-down drawer on tablets. Phones use the bottom bar instead. */
 export function Sidebar({ open, collapsed, onToggle }: { open: boolean; collapsed: boolean; onToggle: () => void }) {
   const location = useLocation();
+  const { unreadCount } = useLiveAlerts();
 
   return <nav aria-label="Console sections" className={`flex h-full max-h-full shrink-0 flex-col gap-2 overflow-hidden rounded-[18px] border border-glass-edge bg-glass p-2.5 backdrop-glass shadow-glass transition-[width] max-[900px]:fixed max-[900px]:inset-x-3.5 max-[900px]:top-[74px] max-[900px]:z-40 max-[900px]:h-auto max-[900px]:max-h-[calc(100dvh-90px)] max-[900px]:w-auto max-[900px]:overflow-auto max-[900px]:bg-glass-strong max-[620px]:top-[116px] max-[620px]:max-h-[calc(100dvh-128px)] ${open ? "open max-[900px]:flex" : "max-[900px]:hidden"} ${collapsed ? "w-14 collapsed" : "w-52"}`}>
     <div className={`flex items-center min-h-[32px] pb-2 border-b border-black/5 dark:border-white/10 ${collapsed ? "justify-center" : "justify-between px-1"}`}>
@@ -36,7 +38,12 @@ export function Sidebar({ open, collapsed, onToggle }: { open: boolean; collapse
         }`}
       >
         <Icon size={16} className="shrink-0" />
-        {!collapsed && <span>{name}</span>}
+        {!collapsed && <span className="flex-1 truncate">{name}</span>}
+        {!collapsed && to === "/incidents" && unreadCount > 0 && (
+          <span className="rounded-full bg-rose-500 px-1.5 py-px font-mono text-[10px] font-bold leading-none text-white">
+            {unreadCount}
+          </span>
+        )}
       </NavLink>)}
     </div>)}
     <div className={`flex items-center gap-2 mt-auto pt-3 border-t border-black/5 dark:border-white/10 text-slate-700 dark:text-sky-400 text-[11px] font-bold ${collapsed ? "justify-center" : "px-2"}`} title="Operator console">

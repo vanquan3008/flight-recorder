@@ -13,30 +13,38 @@ import (
 
 func gauge() telemetry.MetricDataPoint {
 	at := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
+	value := 1.0
 	return telemetry.MetricDataPoint{ID: telemetry.DeterministicID(at, "gauge"), ProjectID: telemetrytest.Project, EnvironmentID: telemetrytest.Environment,
-		MetricName: "queue.depth", MetricType: telemetry.MetricTypeGauge, ServiceName: "api", OccurredAt: at}
+		MetricName: "queue.depth", MetricType: telemetry.MetricTypeGauge, ServiceName: "api", OccurredAt: at, Value: &value}
 }
 
-func TestMetricPointStoresNonFiniteValuesAsNullAndKeepsTheSeriesID(t *testing.T) {
+func TestMetricPointRejectsNonFiniteValues(t *testing.T) {
 	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		point := gauge()
-		point.Value, point.HistSum, point.HistMin, point.HistMax = &value, &value, &value, &value
-		row, err := metricPoint(point)
-		if err != nil {
-			t.Fatal(err)
+		point.Value = &value
+		if _, err := metricPoint(point); !errors.Is(err, telemetry.ErrInvalidEvent) {
+			t.Fatalf("value %v: want permanent content error, got %v", value, err)
 		}
-		if row.Value != nil || row.HistSum != nil || row.HistMin != nil || row.HistMax != nil {
-			t.Errorf("%v was stored: %+v", value, row)
-		}
-		if row.SeriesID != point.SeriesID() || row.StartedAt != nil || row.HistBuckets != "" || row.Attributes == nil {
-			t.Errorf("gauge row: %+v", row)
-		}
+	}
+}
+
+func TestMetricPointKeepsTheSeriesID(t *testing.T) {
+	point := gauge()
+	row, err := metricPoint(point)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seriesID, err := point.SeriesID()
+	if err != nil || row.SeriesID != seriesID || row.StartedAt != nil || row.HistBuckets != "" || row.Attributes == nil {
+		t.Fatalf("gauge row: %+v, %v", row, err)
 	}
 }
 
 func TestMetricPointKeepsTheOpenHistogramBound(t *testing.T) {
 	point := gauge()
 	point.MetricType, point.StartedAt = telemetry.MetricTypeHistogram, point.OccurredAt.Add(-time.Minute)
+	count := int64(3)
+	point.Value, point.HistCount, point.Temporality = nil, &count, "cumulative"
 	point.HistBuckets = []telemetry.HistogramBucket{{UpperBound: 1, Count: 2}, {UpperBound: math.Inf(1), Count: 1}}
 	row, err := metricPoint(point)
 	if err != nil || row.HistBuckets != `[{"bound":1,"count":2},{"bound":null,"count":1}]` || row.StartedAt == nil {
@@ -47,9 +55,11 @@ func TestMetricPointKeepsTheOpenHistogramBound(t *testing.T) {
 // The store has no client, so a batch that got as far as writing would panic.
 func TestStoreMetricsRejectsABadBatchBeforeWriting(t *testing.T) {
 	for name, change := range map[string]func(*telemetry.MetricDataPoint){
-		"another project":  func(point *telemetry.MetricDataPoint) { point.ProjectID = "01900000-0000-7000-8000-000000000099" },
-		"unsupported type": func(point *telemetry.MetricDataPoint) { point.MetricType = "summary" },
-		"no timestamp":     func(point *telemetry.MetricDataPoint) { point.OccurredAt = time.Time{} },
+		"another project":        func(point *telemetry.MetricDataPoint) { point.ProjectID = "01900000-0000-7000-8000-000000000099" },
+		"unsupported type":       func(point *telemetry.MetricDataPoint) { point.MetricType = "summary" },
+		"missing value":          func(point *telemetry.MetricDataPoint) { point.Value = nil },
+		"unencodable attributes": func(point *telemetry.MetricDataPoint) { point.Attributes = map[string]any{"bad": make(chan int)} },
+		"no timestamp":           func(point *telemetry.MetricDataPoint) { point.OccurredAt = time.Time{} },
 	} {
 		bad := gauge()
 		change(&bad)

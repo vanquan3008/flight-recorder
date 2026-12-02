@@ -15,12 +15,12 @@ UPDATE incidents
 SET first_seen_at = LEAST(first_seen_at, $1::timestamptz),
     last_seen_at = GREATEST(last_seen_at, $2::timestamptz),
     occurrence_count = occurrence_count + $3::bigint,
-    trace_id = COALESCE($4, trace_id),
-    request_id = COALESCE($5, request_id),
-    error_type = COALESCE($6, error_type),
-    error_message = COALESCE($7, error_message),
-    http_status = COALESCE($8, http_status),
-    severity = $9,
+    trace_id = CASE WHEN $2::timestamptz >= last_seen_at THEN COALESCE($4, trace_id) ELSE trace_id END,
+    request_id = CASE WHEN $2::timestamptz >= last_seen_at THEN COALESCE($5, request_id) ELSE request_id END,
+    error_type = CASE WHEN $2::timestamptz >= last_seen_at THEN COALESCE($6, error_type) ELSE error_type END,
+    error_message = CASE WHEN $2::timestamptz >= last_seen_at THEN COALESCE($7, error_message) ELSE error_message END,
+    http_status = CASE WHEN $2::timestamptz >= last_seen_at THEN COALESCE($8, http_status) ELSE http_status END,
+    severity = CASE WHEN $2::timestamptz >= last_seen_at THEN $9 ELSE severity END,
     updated_at = now()
 WHERE project_id = $10 AND id = $11
 `
@@ -39,7 +39,8 @@ type AddIncidentOccurrencesParams struct {
 	ID              string
 }
 
-// Optional details keep their current value unless the batch carries a newer one.
+// Late batches still extend the time range and count, but cannot replace newer details.
+// The caller omits optional values from events older than the stored last_seen_at.
 func (q *Queries) AddIncidentOccurrences(ctx context.Context, arg AddIncidentOccurrencesParams) error {
 	_, err := q.db.Exec(ctx, addIncidentOccurrences,
 		arg.FirstSeenAt,
@@ -308,43 +309,22 @@ func (q *Queries) InsertIncidentStatusChange(ctx context.Context, arg InsertInci
 	return err
 }
 
-const linkIncidentEvent = `-- name: LinkIncidentEvent :exec
-INSERT INTO incident_events (project_id, incident_id, event_id)
-VALUES ($1, $2, $3)
-ON CONFLICT DO NOTHING
-`
-
-type LinkIncidentEventParams struct {
-	ProjectID  string
-	IncidentID string
-	EventID    string
-}
-
-func (q *Queries) LinkIncidentEvent(ctx context.Context, arg LinkIncidentEventParams) error {
-	_, err := q.db.Exec(ctx, linkIncidentEvent, arg.ProjectID, arg.IncidentID, arg.EventID)
-	return err
-}
-
 const listIncidentEvents = `-- name: ListIncidentEvents :many
-SELECT event.id, event.occurred_at, event.service_name, COALESCE(event.trace_id, '')::text AS trace_id,
-       event.event_type, COALESCE(event.operation, '')::text AS operation,
-       COALESCE(event.error_type, '')::text AS error_type, COALESCE(event.error_message, '')::text AS error_message,
-       event.http_status
-FROM incident_events AS link
+SELECT occurrence.event_id AS id, occurrence.occurred_at,
+       scoped_incident.primary_service AS service_name,
+       COALESCE(scoped_incident.error_type, '')::text AS error_type,
+       scoped_incident.http_status
+FROM incident_occurrences AS occurrence
 JOIN incidents AS scoped_incident
-  ON scoped_incident.project_id = link.project_id
- AND scoped_incident.id = link.incident_id
+  ON scoped_incident.project_id = occurrence.project_id
+ AND scoped_incident.id = occurrence.incident_id
  AND scoped_incident.environment_id = $1
-JOIN events AS event
-  ON event.project_id = link.project_id
- AND event.id = link.event_id
- AND event.environment_id = $1
-WHERE link.project_id = $2
-  AND link.incident_id = $3
+WHERE occurrence.project_id = $2
+  AND occurrence.incident_id = $3
   AND ($4::timestamptz IS NULL
-       OR event.occurred_at > $4
-       OR (event.occurred_at = $4 AND event.id > $5::uuid))
-ORDER BY event.occurred_at ASC, event.id ASC
+       OR occurrence.occurred_at > $4
+       OR (occurrence.occurred_at = $4 AND occurrence.event_id > $5::uuid))
+ORDER BY occurrence.occurred_at ASC, occurrence.event_id ASC
 LIMIT $6::integer
 `
 
@@ -358,17 +338,14 @@ type ListIncidentEventsParams struct {
 }
 
 type ListIncidentEventsRow struct {
-	ID           string
-	OccurredAt   time.Time
-	ServiceName  string
-	TraceID      string
-	EventType    string
-	Operation    string
-	ErrorType    string
-	ErrorMessage string
-	HTTPStatus   *int32
+	ID          string
+	OccurredAt  time.Time
+	ServiceName string
+	ErrorType   string
+	HTTPStatus  *int32
 }
 
+// The incident's events, oldest first, with the same fallback fields as ListIncidentOccurrences.
 func (q *Queries) ListIncidentEvents(ctx context.Context, arg ListIncidentEventsParams) ([]ListIncidentEventsRow, error) {
 	rows, err := q.db.Query(ctx, listIncidentEvents,
 		arg.EnvironmentID,
@@ -389,11 +366,7 @@ func (q *Queries) ListIncidentEvents(ctx context.Context, arg ListIncidentEvents
 			&i.ID,
 			&i.OccurredAt,
 			&i.ServiceName,
-			&i.TraceID,
-			&i.EventType,
-			&i.Operation,
 			&i.ErrorType,
-			&i.ErrorMessage,
 			&i.HTTPStatus,
 		); err != nil {
 			return nil, err
@@ -407,21 +380,15 @@ func (q *Queries) ListIncidentEvents(ctx context.Context, arg ListIncidentEvents
 }
 
 const listIncidentOccurrences = `-- name: ListIncidentOccurrences :many
-SELECT occurrence.id, occurrence.event_id, occurrence.occurred_at, event.service_name,
-       COALESCE(event.trace_id, '')::text AS trace_id, event.event_type,
-       COALESCE(event.operation, '')::text AS operation, COALESCE(event.error_type, '')::text AS error_type,
-       COALESCE(event.error_message, '')::text AS error_message, event.http_status
+SELECT occurrence.id, occurrence.event_id, occurrence.occurred_at,
+       scoped_incident.primary_service AS service_name,
+       COALESCE(scoped_incident.error_type, '')::text AS error_type,
+       scoped_incident.http_status
 FROM incident_occurrences AS occurrence
 JOIN incidents AS scoped_incident
   ON scoped_incident.project_id = occurrence.project_id
  AND scoped_incident.id = occurrence.incident_id
  AND scoped_incident.environment_id = $1
-JOIN events AS event
-  ON event.project_id = occurrence.project_id
- AND event.id = occurrence.event_id
- -- An occurrence keeps its event's timestamp, which selects one daily partition.
- AND event.occurred_at = occurrence.occurred_at
- AND event.environment_id = $1
 WHERE occurrence.project_id = $2
   AND occurrence.incident_id = $3
   AND ($4::timestamptz IS NULL
@@ -441,18 +408,18 @@ type ListIncidentOccurrencesParams struct {
 }
 
 type ListIncidentOccurrencesRow struct {
-	ID           string
-	EventID      string
-	OccurredAt   time.Time
-	ServiceName  string
-	TraceID      string
-	EventType    string
-	Operation    string
-	ErrorType    string
-	ErrorMessage string
-	HTTPStatus   *int32
+	ID          string
+	EventID     string
+	OccurredAt  time.Time
+	ServiceName string
+	ErrorType   string
+	HTTPStatus  *int32
 }
 
+// The incident's occurrences, newest first. Event details live in ClickHouse. For an event whose
+// telemetry expired or never reached ClickHouse, each row carries the fields that the fingerprint
+// makes identical for every occurrence: the service, error type and HTTP status. The message is
+// left out, because the incident keeps only its latest one.
 func (q *Queries) ListIncidentOccurrences(ctx context.Context, arg ListIncidentOccurrencesParams) ([]ListIncidentOccurrencesRow, error) {
 	rows, err := q.db.Query(ctx, listIncidentOccurrences,
 		arg.EnvironmentID,
@@ -474,11 +441,7 @@ func (q *Queries) ListIncidentOccurrences(ctx context.Context, arg ListIncidentO
 			&i.EventID,
 			&i.OccurredAt,
 			&i.ServiceName,
-			&i.TraceID,
-			&i.EventType,
-			&i.Operation,
 			&i.ErrorType,
-			&i.ErrorMessage,
 			&i.HTTPStatus,
 		); err != nil {
 			return nil, err
@@ -683,13 +646,15 @@ func (q *Queries) ListRecordedOccurrenceEventIDs(ctx context.Context, arg ListRe
 }
 
 const lockIncidentFingerprints = `-- name: LockIncidentFingerprints :exec
-SELECT pg_advisory_xact_lock(hashtext(lock_key))
-FROM unnest($1::text[]) WITH ORDINALITY AS fingerprint(lock_key, position)
-ORDER BY position
+SELECT pg_advisory_xact_lock(hashed.lock_hash)
+FROM (SELECT DISTINCT hashtext(lock_key) AS lock_hash FROM unnest($1::text[]) AS lock_key) AS hashed
+ORDER BY hashed.lock_hash
 `
 
-// Serializes writers of the given fingerprints until the transaction ends. Locks are taken in the
-// order given, which callers sort, so two batches cannot deadlock on each other.
+// Serializes writers of the given fingerprints until the transaction ends. The lock is on each
+// key's hash, so locks are taken once per hash in hash order: two batches always lock in the same
+// order and cannot deadlock, even when different keys share a hash. PostgreSQL evaluates the
+// volatile lock call after the sort, so ORDER BY decides the locking order.
 func (q *Queries) LockIncidentFingerprints(ctx context.Context, lockKeys []string) error {
 	_, err := q.db.Exec(ctx, lockIncidentFingerprints, lockKeys)
 	return err

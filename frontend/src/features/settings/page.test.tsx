@@ -34,7 +34,7 @@ it("shows a plain user only their projects, with no way into owner settings", as
   }));
   render(<App />);
   expect(await screen.findByRole("button", { name: "Projects" })).toBeTruthy();
-  for (const owner of ["Ingest tokens", "Webhooks", "Members", "Audit", "Accounts"]) expect(screen.queryByRole("button", { name: owner })).toBeNull();
+  for (const owner of ["Ingest tokens", "Webhooks", "Members", "Audit", "Accounts", "Platform audit"]) expect(screen.queryByRole("button", { name: owner })).toBeNull();
   expect(screen.getByRole("heading", { name: "Your projects" })).toBeTruthy();
   expect(await screen.findByText("System default (7 days)")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Save retention" })).toBeNull();
@@ -109,6 +109,31 @@ it("lists webhook delivery history on demand", async () => {
   await waitFor(() => expect(screen.getByText("2/5")).toBeTruthy());
 });
 
+it("sends a webhook probe and filters delivery history by status", async () => {
+  const hook = { id: "01900000-0000-7000-8000-0000000000bb", name: "on-call", url: "https://hooks.example.com/x", events: ["incident.opened"], enabled: true, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z" };
+  const queries: string[] = [];
+  localStorage.setItem("tracepilot-signed-in", "1");
+  window.location.hash = "#/settings?tab=webhooks";
+  const fetch = vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+    const url = new URL(input, "http://localhost");
+    if (url.pathname.endsWith("/test") && init?.method === "POST") {
+      return respond({ webhook_id: hook.id, delivery_id: "probe-1", succeeded: true, http_status: 204, duration_ms: 19 });
+    }
+    if (url.pathname.endsWith("/deliveries")) {
+      queries.push(url.search);
+      return respond({ data: [] });
+    }
+    return respond({ data: [hook] });
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Send test to on-call" }));
+  expect(await screen.findByText(/HTTP 204/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Deliveries" }));
+  fireEvent.change(await screen.findByLabelText("Filter deliveries by status"), { target: { value: "failed" } });
+  await waitFor(() => expect(queries.some((q) => q.includes("status=failed"))).toBe(true));
+});
+
 it("lets a user leave a project after confirming", async () => {
   localStorage.setItem("tracepilot-signed-in", "1");
   window.location.hash = "#/settings";
@@ -127,4 +152,34 @@ it("lets a user leave a project after confirming", async () => {
   expect(fetch.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Confirm leave" }));
   await waitFor(() => expect(fetch.mock.calls.some(([path, init]) => String(path) === `/api/v1/projects/${project.id}/members/u2` && init?.method === "DELETE")).toBe(true));
+});
+
+it("shows where an audited change came from and what it changed", async () => {
+  const event = {
+    id: "a1", actor_user_id: "01900000-0000-7000-8000-0000000000c1", action: "webhook.updated", target_type: "webhook",
+    target_id: "01900000-0000-7000-8000-0000000000bb", created_at: "2026-10-01T00:00:00Z",
+    detail: { changes: { enabled: { from: true, to: false } } },
+    request_id: "req-42", client_ip: "203.0.113.7", user_agent: "console/1.0",
+  };
+  open("#/settings?tab=audit", (path) => respond({ data: path === "/api/v1/audit-events" ? [event] : [] }));
+  expect(await screen.findByText("Webhook updated")).toBeTruthy();
+  expect(screen.getByText("203.0.113.7").getAttribute("title")).toBe("console/1.0 · request req-42");
+  expect(screen.getByText('changes={"enabled":{"from":true,"to":false}}')).toBeTruthy();
+});
+
+it("shows the super administrator the changes that belong to no project", async () => {
+  const admin = { ...session, user: { ...session.user, platform_admin: true }, memberships: [{ project, role: "owner" }] };
+  const event = {
+    id: "p1", actor_user_id: "01900000-0000-7000-8000-0000000000c1", action: "user.created", target_type: "user",
+    target_id: "01900000-0000-7000-8000-0000000000c2", created_at: "2026-10-01T00:00:00Z", detail: { email: "new@example.com" },
+    request_id: "req-7", client_ip: "198.51.100.4", user_agent: "console/1.0",
+  };
+  const fetch = open("#/settings?tab=platform-audit", (path) => path === "/api/v1/auth/refresh"
+    ? respond(admin)
+    : respond({ data: path === "/api/v1/platform/audit-events" ? [event] : [] }));
+  expect(await screen.findByText("Account created")).toBeTruthy();
+  expect(screen.getByText("Platform audit log")).toBeTruthy();
+  expect(screen.getByText("198.51.100.4").getAttribute("title")).toBe("console/1.0 · request req-7");
+  const requested = fetch.mock.calls.map(([input]) => new URL(String(input), "http://localhost"));
+  expect(requested.some((url) => url.pathname === "/api/v1/platform/audit-events" && url.searchParams.get("limit") === "50")).toBe(true);
 });

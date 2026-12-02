@@ -18,6 +18,11 @@ func DecodeBody(responseWriter http.ResponseWriter, request *http.Request, paylo
 	if decodeError == nil {
 		return true
 	}
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(decodeError, &maxBytesErr) {
+		render.WriteAPIError(responseWriter, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "request body exceeds maximum allowed size")
+		return false
+	}
 	message := decodeError.Error()
 	if errors.Is(decodeError, io.EOF) {
 		message = "request body is required"

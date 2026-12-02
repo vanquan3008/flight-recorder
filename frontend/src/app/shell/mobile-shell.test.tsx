@@ -54,7 +54,7 @@ describe("console on a phone", () => {
     more.focus(); // a keyboard user opens the sheet from the focused button
     fireEvent.click(more);
     const sheet = screen.getByRole("dialog", { name: "More" });
-    expect(within(sheet).getAllByRole("link").map((link) => link.textContent)).toEqual(["Performance", "Service topology", "Settings", "How it works"]);
+    expect(within(sheet).getAllByRole("link").map((link) => link.textContent)).toEqual(["Services", "Performance", "Metrics", "Service topology", "Settings", "How it works"]);
     expect(within(sheet).getByRole("group", { name: "Color theme" })).toBeTruthy();
     expect(within(sheet).getByRole("button", { name: "Sign out" })).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });

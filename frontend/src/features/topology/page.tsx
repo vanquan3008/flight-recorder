@@ -20,13 +20,19 @@ export function TopologyPage() {
   const [selected, setSelected] = useState("");
   // The view lives in the URL, so it survives a refresh and the browser Back button returns to the other one.
   const [params, setParams] = useSearchParams();
+  const serviceFilter = params.get("service") || "";
   const view = params.get("view") === "graph" ? "graph" : "list";
   const setView = (value: "list" | "graph") => {
     const next = new URLSearchParams(params);
     if (value === "graph") next.set("view", "graph"); else next.delete("view");
     setParams(next);
   };
-  const path = `/api/v1/topology?${queryString({ from: window.from, to: window.to })}`;
+  const setServiceFilter = (value: string) => {
+    const next = new URLSearchParams(params);
+    if (value.trim()) next.set("service", value.trim()); else next.delete("service");
+    setParams(next, { replace: true });
+  };
+  const path = `/api/v1/topology?${queryString({ from: window.from, to: window.to, service: serviceFilter || undefined })}`;
   const query = useQuery({ queryKey: ["topology", path], queryFn: ({ signal }) => api<Topology>(path, credential, { signal }) });
   const nodes = query.data?.nodes ?? [];
   const edges = query.data?.edges ?? [];
@@ -50,8 +56,18 @@ export function TopologyPage() {
   const headers = ["From", "To", "Kind", "Calls", "Errors", "Avg", "P95", "Evidence"];
   const byId = new Map(nodes.map((item) => [item.id, item]));
   const link = (edge: TopologyEdge, otherId: string): FlowLink => ({ edge, node: byId.get(otherId) ?? { id: otherId, type: "UNKNOWN", name: otherId } });
-  const toggle = <div className="segmented inline-flex min-w-0 gap-0.5 rounded-lg border border-glass-field-edge bg-glass-field p-0.75 view-switch [&>button]:min-w-16 [&>button]:rounded-md [&>button]:px-4 [&>button]:py-1.25 [&>button]:text-xs [&>button]:font-semibold [&>button]:text-muted [&>button:hover]:text-text [&>button[aria-pressed=true]]:bg-btn [&>button[aria-pressed=true]]:text-btn-text" role="group" aria-label="Topology view">
-    {(["list", "graph"] as const).map((value) => <button type="button" key={value} aria-pressed={view === value} onClick={() => setView(value)}>{value === "list" ? "List" : "Graph"}</button>)}
+  const toggle = <div className="flex flex-wrap items-center gap-2">
+    <input
+      type="search"
+      aria-label="Filter topology service"
+      placeholder="Filter service..."
+      defaultValue={serviceFilter}
+      onChange={(e) => setServiceFilter(e.target.value)}
+      className="h-8.5 w-36 rounded-lg border border-glass-field-edge bg-glass-field px-2.5 text-xs text-text placeholder:text-faint"
+    />
+    <div className="segmented inline-flex min-w-0 gap-0.5 rounded-lg border border-glass-field-edge bg-glass-field p-0.75 view-switch [&>button]:min-w-16 [&>button]:rounded-md [&>button]:px-4 [&>button]:py-1.25 [&>button]:text-xs [&>button]:font-semibold [&>button]:text-muted [&>button:hover]:text-text [&>button[aria-pressed=true]]:bg-btn [&>button[aria-pressed=true]]:text-btn-text" role="group" aria-label="Topology view">
+      {(["list", "graph"] as const).map((value) => <button type="button" key={value} aria-pressed={view === value} onClick={() => setView(value)}>{value === "list" ? "List" : "Graph"}</button>)}
+    </div>
   </div>;
   const logLink = active ? `/logs?${queryString({ service: active.name, from: window.from, to: window.to })}` : "";
   const detailBody = node && <>
@@ -118,7 +134,7 @@ export function TopologyPage() {
           </div>
         </section>
       ) : (
-        <section className="panel flex flex-1 min-h-0 overflow-hidden rounded-3xl border border-glass-edge bg-glass backdrop-glass shadow-glass topology-workspace grid grid-cols-[300px_minmax(0,1fr)] max-[900px]:flex-none max-[900px]:grid-cols-1 mb-2" aria-label="Services and detail">
+        <section className="panel min-h-0 flex-1 overflow-hidden rounded-3xl border border-glass-edge bg-glass backdrop-glass shadow-glass topology-workspace grid grid-cols-[300px_minmax(0,1fr)] max-[900px]:flex-none max-[900px]:grid-cols-1 mb-2" aria-label="Services and detail">
           <aside className="topology-aside flex min-h-0 min-w-0 flex-col border-r border-glass-divider max-[900px]:border-r-0 max-[900px]:border-b">
             <header className="topology-bar shrink-0 flex min-h-11 items-center justify-between gap-2.5 border-b border-glass-divider px-4.5 py-2 [&>h2]:m-0 [&>h2]:text-[13px] [&>h2]:font-semibold">
               <h2>Services</h2>
@@ -142,12 +158,12 @@ export function TopologyPage() {
               </div>
               <div className="flex items-center gap-2">
                 {errorsOf(node.id) > 0 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-danger-fg">
-                    <i className="size-1.5 rounded-full bg-current animate-pulse" />
+                  <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-danger-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-danger-fg">
+                    <i className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />
                     {count(errorsOf(node.id), "error")}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-500">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-ok-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-ok-fg">
                     <i className="size-1.5 rounded-full bg-current" />
                     Nominal
                   </span>

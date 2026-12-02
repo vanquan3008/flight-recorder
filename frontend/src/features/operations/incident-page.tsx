@@ -8,10 +8,12 @@ import { ErrorState, Loading } from "../../shared/ui";
 import { IncidentAnalysisPanels } from "./incident-analysis";
 import { IncidentHeader } from "./incident-header";
 import { IncidentRecords } from "./incident-records";
+import { IncidentReplay } from "./incident-replay";
 
 const tabs = [
   { id: "analysis", label: "Investigation" }, { id: "occurrences", label: "Occurrences" },
-  { id: "telemetry", label: "Linked telemetry" }, { id: "history", label: "Status history" },
+  { id: "telemetry", label: "Linked telemetry" }, { id: "replay", label: "Request replay" },
+  { id: "history", label: "Status history" },
 ] as const;
 type Tab = typeof tabs[number]["id"];
 
@@ -60,6 +62,7 @@ function IncidentWorkspace({ incidentID }: { incidentID: string }) {
     </div>
     <div id="incident-panel" role="tabpanel" aria-labelledby={`incident-tab-${tab}`} tabIndex={0} className="min-w-0">
       {tab === "analysis" ? <IncidentAnalysisPanels key={incidentID} incidentID={incidentID} />
+        : tab === "replay" ? <IncidentReplay key={incidentID} incidentID={incidentID} />
         : <IncidentRecords key={`${incidentID}:${tab}`} incidentID={incidentID} kind={tab} totalOccurrences={incident.data.occurrence_count} />}
     </div>
   </div>;

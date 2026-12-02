@@ -45,199 +45,98 @@ type rollupGroup struct {
 }
 
 // RefreshSpanRollups recomputes closed minutes with new or updated spans.
-func (store *Rollups) RefreshSpanRollups(
-	ctx context.Context,
-) (int, error) {
+func (store *Rollups) RefreshSpanRollups(ctx context.Context) (int, error) {
 	now, err := store.serverTime(ctx)
 	if err != nil {
 		return 0, err
 	}
-
 	dirty, err := store.findDirtyMinutes(ctx, now)
-	if err != nil {
+	if err != nil || len(dirty) == 0 {
 		return 0, err
 	}
-
-	if len(dirty) == 0 {
-		return 0, nil
-	}
-
 	computedAt := now.Add(-rollupSafety)
-	groups := groupDirtyMinutes(dirty)
-
 	processed := 0
-
-	for _, group := range groups {
+	for _, group := range groupDirtyMinutes(dirty) {
 		if err := ctx.Err(); err != nil {
 			return processed, err
 		}
-
-		if err := store.rollupMinutes(
-			ctx,
-			group.Scope,
-			group.Minutes,
-			computedAt,
-		); err != nil {
-			return processed, fmt.Errorf(
-				"refresh rollup for project %s environment %s: %w",
-				group.Scope.ProjectID,
-				group.Scope.EnvironmentID,
-				err,
-			)
+		if err := store.rollupMinutes(ctx, group.Scope, group.Minutes, computedAt); err != nil {
+			return processed, fmt.Errorf("refresh rollup for project %s environment %s: %w",
+				group.Scope.ProjectID, group.Scope.EnvironmentID, err)
 		}
-
 		processed += len(group.Minutes)
 	}
-
 	return processed, nil
 }
 
-func (store *Rollups) serverTime(
-	ctx context.Context,
-) (time.Time, error) {
-	rows, err := client.QueryRows[serverClock](
-		ctx,
-		store.client,
-		serverTimeSQL,
-		nil,
-	)
+func (store *Rollups) serverTime(ctx context.Context) (time.Time, error) {
+	rows, err := client.QueryRows[serverClock](ctx, store.client, serverTimeSQL, nil)
 	if err != nil {
-		return time.Time{}, fmt.Errorf(
-			"query ClickHouse server time: %w",
-			err,
-		)
+		return time.Time{}, fmt.Errorf("query ClickHouse server time: %w", err)
 	}
-
 	if len(rows) == 0 || rows[0].Now.IsZero() {
-		return time.Time{}, errors.New(
-			"ClickHouse returned an invalid server time",
-		)
+		return time.Time{}, errors.New("ClickHouse returned an invalid server time")
 	}
-
 	return rows[0].Now.UTC(), nil
 }
 
-func (store *Rollups) findDirtyMinutes(
-	ctx context.Context,
-	now time.Time,
-) ([]dirtyMinute, error) {
+func (store *Rollups) findDirtyMinutes(ctx context.Context, now time.Time) ([]dirtyMinute, error) {
 	parameters := map[string]string{
 		"now":      client.Time(now),
 		"lookback": client.Time(now.Add(-rollupLookback)),
 		"limit":    strconv.Itoa(Batch),
 	}
-
-	rows, err := client.QueryRows[dirtyMinute](
-		ctx,
-		store.client,
-		selectDirtyMinutesSQL,
-		parameters,
-	)
+	rows, err := client.QueryRows[dirtyMinute](ctx, store.client, selectDirtyMinutesSQL, parameters)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"query dirty rollup minutes: %w",
-			err,
-		)
+		return nil, fmt.Errorf("query dirty rollup minutes: %w", err)
 	}
-
 	return rows, nil
 }
 
-func groupDirtyMinutes(
-	dirty []dirtyMinute,
-) []rollupGroup {
+func groupDirtyMinutes(dirty []dirtyMinute) []rollupGroup {
 	groups := make([]rollupGroup, 0)
 	indexes := make(map[rollupScope]int)
-
 	for _, minute := range dirty {
-		scope := rollupScope{
-			ProjectID:     minute.Project,
-			EnvironmentID: minute.Environment,
-		}
-
+		scope := rollupScope{ProjectID: minute.Project, EnvironmentID: minute.Environment}
 		index, exists := indexes[scope]
 		if !exists {
 			index = len(groups)
 			indexes[scope] = index
-
-			groups = append(groups, rollupGroup{
-				Scope: scope,
-			})
+			groups = append(groups, rollupGroup{Scope: scope})
 		}
-
-		groups[index].Minutes = append(
-			groups[index].Minutes,
-			minute.Minute,
-		)
+		groups[index].Minutes = append(groups[index].Minutes, minute.Minute)
 	}
-
 	return groups
 }
 
-func (store *Rollups) rollupMinutes(
-	ctx context.Context,
-	scope rollupScope,
-	minutes []time.Time,
-	computedAt time.Time,
-) error {
+func (store *Rollups) rollupMinutes(ctx context.Context, scope rollupScope, minutes []time.Time, computedAt time.Time) error {
 	if len(minutes) == 0 {
 		return nil
 	}
-
-	if err := client.ValidateScope(
-		scope.ProjectID,
-		scope.EnvironmentID,
-	); err != nil {
+	if err := client.ValidateScope(scope.ProjectID, scope.EnvironmentID); err != nil {
 		return err
 	}
-
-	parameters := rollupParameters(
-		scope,
-		minutes,
-		computedAt,
-	)
-
-	if err := store.client.Exec(
-		ctx,
-		insertSpanRollupsSQL+client.FinalSettings,
-		parameters,
-	); err != nil {
+	parameters := rollupParameters(scope, minutes, computedAt)
+	if err := store.client.Exec(ctx, insertSpanRollupsSQL+client.FinalSettings, parameters); err != nil {
 		return fmt.Errorf("insert span rollups: %w", err)
 	}
-
-	if err := store.client.Exec(
-		ctx,
-		insertRollupCompletionSQL,
-		parameters,
-	); err != nil {
+	if err := store.client.Exec(ctx, insertRollupCompletionSQL, parameters); err != nil {
 		return fmt.Errorf("mark rollups completed: %w", err)
 	}
-
 	return nil
 }
 
-func rollupParameters(
-	scope rollupScope,
-	minutes []time.Time,
-	computedAt time.Time,
-) map[string]string {
+func rollupParameters(scope rollupScope, minutes []time.Time, computedAt time.Time) map[string]string {
 	sorted := append([]time.Time(nil), minutes...)
-
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].Before(sorted[j])
 	})
-
 	values := make([]string, len(sorted))
-
 	for i, minute := range sorted {
-		values[i] = "'" +
-			minute.UTC().Format(time.DateTime) +
-			"'"
+		values[i] = "'" + minute.UTC().Format(time.DateTime) + "'"
 	}
-
 	first := sorted[0]
 	last := sorted[len(sorted)-1].Add(time.Minute)
-
 	return map[string]string{
 		"project":     scope.ProjectID,
 		"environment": scope.EnvironmentID,
