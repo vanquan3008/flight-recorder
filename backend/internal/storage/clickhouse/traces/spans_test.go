@@ -8,12 +8,16 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
-	"github.com/vanquan3008/tracepilot/internal/domain/telemetry/telemetrytest"
+)
+
+const (
+	testProjectID     = "01900000-0000-7000-8000-000000000001"
+	testEnvironmentID = "01900000-0000-7000-8000-000000000002"
 )
 
 func databaseSpan() telemetry.Event {
 	at := time.Date(2026, 11, 19, 8, 0, 0, 123456789, time.UTC)
-	return telemetry.Event{ID: telemetry.DeterministicID(at, "span"), ProjectID: telemetrytest.Project, EnvironmentID: telemetrytest.Environment,
+	return telemetry.Event{ID: telemetry.DeterministicID(at, "span"), ProjectID: testProjectID, EnvironmentID: testEnvironmentID,
 		ServiceName: "api", Signal: telemetry.SignalTrace, Type: telemetry.EventHTTPClient, Timestamp: at, Duration: 1500 * time.Microsecond,
 		TraceID: "0123456789abcdef0123456789abcdef", SpanID: "0123456789abcdef", Operation: "SELECT orders", SpanKind: 3, Status: "ERROR",
 		RecordAttributes: map[string]any{"db.system": "postgresql", "db.namespace": "orders"},
@@ -49,7 +53,7 @@ func TestStoreSpansRejectsForeignOrMistypedEventsBeforeWriting(t *testing.T) {
 	} {
 		bad := databaseSpan()
 		change(&bad)
-		err := New(nil).StoreSpans(context.Background(), telemetrytest.Project, telemetrytest.Environment, []telemetry.Event{databaseSpan(), bad})
+		err := New(nil).StoreSpans(context.Background(), testProjectID, testEnvironmentID, []telemetry.Event{databaseSpan(), bad})
 		if !errors.Is(err, telemetry.ErrInvalidEvent) {
 			t.Errorf("%s: want a permanent content failure, got %v", name, err)
 		}

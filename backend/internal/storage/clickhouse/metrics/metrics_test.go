@@ -8,13 +8,17 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
-	"github.com/vanquan3008/tracepilot/internal/domain/telemetry/telemetrytest"
+)
+
+const (
+	testProjectID     = "01900000-0000-7000-8000-000000000001"
+	testEnvironmentID = "01900000-0000-7000-8000-000000000002"
 )
 
 func gauge() telemetry.MetricDataPoint {
 	at := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
 	value := 1.0
-	return telemetry.MetricDataPoint{ID: telemetry.DeterministicID(at, "gauge"), ProjectID: telemetrytest.Project, EnvironmentID: telemetrytest.Environment,
+	return telemetry.MetricDataPoint{ID: telemetry.DeterministicID(at, "gauge"), ProjectID: testProjectID, EnvironmentID: testEnvironmentID,
 		MetricName: "queue.depth", MetricType: telemetry.MetricTypeGauge, ServiceName: "api", OccurredAt: at, Value: &value}
 }
 
@@ -63,7 +67,7 @@ func TestStoreMetricsRejectsABadBatchBeforeWriting(t *testing.T) {
 	} {
 		bad := gauge()
 		change(&bad)
-		err := New(nil).StoreMetrics(context.Background(), telemetrytest.Project, telemetrytest.Environment, []telemetry.MetricDataPoint{gauge(), bad})
+		err := New(nil).StoreMetrics(context.Background(), testProjectID, testEnvironmentID, []telemetry.MetricDataPoint{gauge(), bad})
 		if !errors.Is(err, telemetry.ErrInvalidEvent) {
 			t.Errorf("%s: want a permanent content failure, got %v", name, err)
 		}

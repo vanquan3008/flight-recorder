@@ -5,10 +5,8 @@ package audit
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
@@ -36,7 +34,7 @@ func Record(ctx context.Context, queries *sqlcstore.Queries, entry Entry) error 
 	if err != nil {
 		return fmt.Errorf("encode audit detail: %w", err)
 	}
-	id, err := newID()
+	id, err := telemetry.NewUUID()
 	if err != nil {
 		return err
 	}
@@ -49,13 +47,4 @@ func Record(ctx context.Context, queries *sqlcstore.Queries, entry Entry) error 
 		return fmt.Errorf("record audit event: %w", err)
 	}
 	return nil
-}
-
-// newID returns a time-ordered UUID, so entries sort by when they were written.
-func newID() (string, error) {
-	var entropy [16]byte
-	if _, err := rand.Read(entropy[:]); err != nil {
-		return "", fmt.Errorf("read random bytes: %w", err)
-	}
-	return telemetry.DeterministicID(time.Now().UTC(), string(entropy[:])), nil
 }

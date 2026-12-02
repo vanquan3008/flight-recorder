@@ -33,16 +33,36 @@ type cachedScope struct {
 
 // scopeCatalog resolves and briefly caches ingestion scopes per project/environment.
 type scopeCatalog struct {
-	base   config.IngestionConfig
-	source scopeSource
-	now    func() time.Time
+	base       config.IngestionConfig
+	source     scopeSource
+	now        func() time.Time
+	cacheTTL   time.Duration
+	cacheLimit int
 
 	mu    sync.Mutex
 	cache map[string]cachedScope
 }
 
 func newScopeCatalog(base config.IngestionConfig, source scopeSource) *scopeCatalog {
-	return &scopeCatalog{base: base, source: source, now: time.Now, cache: make(map[string]cachedScope)}
+	return &scopeCatalog{
+		base:       base,
+		source:     source,
+		now:        time.Now,
+		cacheTTL:   scopeCacheTTL,
+		cacheLimit: scopeCacheLimit,
+		cache:      make(map[string]cachedScope),
+	}
+}
+
+// withCache overrides the default TTL and capacity limit when positive values are provided.
+func (catalog *scopeCatalog) withCache(ttl time.Duration, limit int) *scopeCatalog {
+	if ttl > 0 {
+		catalog.cacheTTL = ttl
+	}
+	if limit > 0 {
+		catalog.cacheLimit = limit
+	}
+	return catalog
 }
 
 func (catalog *scopeCatalog) scopeFor(project auth.Project, environment auth.Environment) config.IngestionConfig {
@@ -66,7 +86,7 @@ func (catalog *scopeCatalog) Resolve(ctx context.Context, projectID, environment
 	catalog.mu.Lock()
 	entry, cached := catalog.cache[key]
 	catalog.mu.Unlock()
-	if cached && now.Sub(entry.loadedAt) < scopeCacheTTL {
+	if cached && now.Sub(entry.loadedAt) < catalog.cacheTTL {
 		return entry.scope, entry.err
 	}
 
@@ -74,7 +94,7 @@ func (catalog *scopeCatalog) Resolve(ctx context.Context, projectID, environment
 	scope, resolveError := catalog.load(ctx, projectID, environment)
 	if resolveError == nil || errors.Is(resolveError, ingestotlp.ErrUnknownEnvironment) {
 		catalog.mu.Lock()
-		if len(catalog.cache) >= scopeCacheLimit {
+		if len(catalog.cache) >= catalog.cacheLimit {
 			catalog.evictLocked(now)
 		}
 		catalog.cache[key] = cachedScope{scope: scope, err: resolveError, loadedAt: now}
@@ -85,18 +105,18 @@ func (catalog *scopeCatalog) Resolve(ctx context.Context, projectID, environment
 
 func (catalog *scopeCatalog) evictLocked(now time.Time) {
 	for k, entry := range catalog.cache {
-		if now.Sub(entry.loadedAt) >= scopeCacheTTL {
+		if now.Sub(entry.loadedAt) >= catalog.cacheTTL {
 			delete(catalog.cache, k)
 		}
 	}
-	if len(catalog.cache) < scopeCacheLimit {
+	if len(catalog.cache) < catalog.cacheLimit {
 		return
 	}
 	removed := 0
 	for k := range catalog.cache {
 		delete(catalog.cache, k)
 		removed++
-		if removed >= scopeCacheLimit/4 {
+		if removed >= max(1, catalog.cacheLimit/4) {
 			break
 		}
 	}

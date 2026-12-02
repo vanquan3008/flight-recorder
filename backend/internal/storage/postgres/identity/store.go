@@ -4,9 +4,7 @@ package identity
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -36,11 +34,11 @@ func New(pool *pgxpool.Pool) *IdentityStore {
 }
 
 func newID() string {
-	var entropy [16]byte
-	if _, readError := rand.Read(entropy[:]); readError != nil {
-		panic(fmt.Sprintf("read random bytes: %v", readError))
+	id, err := telemetry.NewUUID()
+	if err != nil {
+		panic(err)
 	}
-	return telemetry.DeterministicID(time.Now().UTC(), string(entropy[:]))
+	return id
 }
 
 func newToken() (string, error) {

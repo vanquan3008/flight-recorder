@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
-	"github.com/vanquan3008/tracepilot/internal/domain/telemetry/telemetrytest"
 )
 
 const PagingTraceID = "22222222222222222222222222222222"
@@ -25,7 +24,7 @@ func MetricPoint(at time.Time, name string, value float64, identity ...string) t
 
 // Span is a failed database span of 1.5 ms in the test project.
 func Span(at time.Time, identity string) telemetry.Event {
-	return telemetry.Event{ID: telemetry.DeterministicID(at, identity), ProjectID: telemetrytest.Project, EnvironmentID: telemetrytest.Environment,
+	return telemetry.Event{ID: telemetry.DeterministicID(at, identity), ProjectID: Project, EnvironmentID: Environment,
 		ServiceName: "api", Signal: telemetry.SignalTrace, Type: telemetry.EventHTTPClient, Timestamp: at, Duration: 1500 * time.Microsecond,
 		TraceID: "0123456789abcdef0123456789abcdef", SpanID: "0123456789abcdef", Operation: "SELECT orders", SpanKind: 3, Status: "ERROR",
 		RecordAttributes: map[string]any{"db.system": "postgresql", "db.namespace": "orders"},
@@ -35,7 +34,7 @@ func Span(at time.Time, identity string) telemetry.Event {
 
 // Log is an INFO log record in the test project.
 func Log(at time.Time, identity string) telemetry.Event {
-	return telemetry.Event{ID: telemetry.DeterministicID(at, identity), ProjectID: telemetrytest.Project, EnvironmentID: telemetrytest.Environment,
+	return telemetry.Event{ID: telemetry.DeterministicID(at, identity), ProjectID: Project, EnvironmentID: Environment,
 		ServiceName: "api", Signal: telemetry.SignalLog, Type: telemetry.EventLog, Timestamp: at, SeverityNumber: 9,
 		LogBody: map[string]any{"message": "đặt hàng\t\"ok\""}, RecordAttributes: map[string]any{"request.id": "r1"}}
 }
