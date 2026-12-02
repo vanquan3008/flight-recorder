@@ -6,12 +6,11 @@ import { useAuth } from "../../shared/session";
 import { api, queryString } from "../../shared/api";
 import { FlowDiagram, GraphLegend, ServiceGraph, type FlowLink } from "../../shared/charts";
 import type { LogRecord, Page, Topology, TopologyEdge, TopologyNode } from "../../shared/types";
-import { Badge, DataTable, DetailLink, Empty, ErrorState, Loading, PageHeader, Panel, TimeCell, TimeWindowFilter, formatDuration, formatTime, useTimeWindow } from "../../shared/ui";
+import { Badge, DataTable, DetailLink, Empty, ErrorState, Loading, PageHeader, Panel, TimeCell, TimeWindowFilter, formatCount, formatDuration, formatTime, useTimeWindow } from "../../shared/ui";
 import { ServiceDrawer } from "./drawer";
 import { FormattedLogLine, normalizeSeverity } from "./log-formatter";
 
 const recentLogLimit = "20";
-const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? "" : "s"}`;
 const isService = (node: TopologyNode) => node.type.toUpperCase() === "SERVICE";
 
 export function TopologyPage() {
@@ -121,7 +120,7 @@ export function TopologyPage() {
           <header className="topology-bar flex min-h-12 shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-glass-divider px-4 py-2.5 sm:px-5">
             <h2 className="m-0 text-sm font-bold">Dependency graph</h2>
             <span className="inline-flex items-center rounded-full border border-glass-divider bg-glass-field px-2.5 py-0.5 font-mono text-[10px] font-semibold text-muted">
-              {count(nodes.length, "node")} · {count(edges.length, "relationship")}
+              {formatCount(nodes.length, "node")} · {formatCount(edges.length, "relationship")}
             </span>
           </header>
           <div className={`topology-canvas flex-1 min-h-0 grid ${active ? "grid-cols-[minmax(0,1fr)_390px] with-drawer" : "grid-cols-1"} max-[900px]:grid-cols-1 max-[900px]:[&>.graph-scroll]:max-h-[min(24rem,50dvh)] overflow-hidden`}>
@@ -145,7 +144,7 @@ export function TopologyPage() {
               return <li key={item.id}><button type="button" className="service-row grid w-full grid-cols-[1fr_auto] gap-x-2 gap-y-px rounded-xl px-3 py-2 text-left hover:bg-glass-hover aria-pressed:bg-accent/16" aria-pressed={node.id === item.id} onClick={() => setSelected(item.id)}>
                 <span className="service-name text-[13px] font-semibold wrap-anywhere">{item.name}</span>{" "}
                 <span className="service-type self-center text-[10px] font-bold tracking-wider text-faint uppercase">{item.type}</span>{" "}
-                <span className="service-meta col-span-full text-[11.5px] text-muted">{callersOf(item.id).length} in · {calleesOf(item.id).length} out{errors > 0 && <span className="service-errors text-danger-fg"> · {count(errors, "error")}</span>}</span>
+                <span className="service-meta col-span-full text-[11.5px] text-muted">{callersOf(item.id).length} in · {calleesOf(item.id).length} out{errors > 0 && <span className="service-errors text-danger-fg"> · {formatCount(errors, "error")}</span>}</span>
               </button></li>;
             })}</ul>
           </aside>
@@ -160,7 +159,7 @@ export function TopologyPage() {
                 {errorsOf(node.id) > 0 ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-danger-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-danger-fg">
                     <i className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />
-                    {count(errorsOf(node.id), "error")}
+                    {formatCount(errorsOf(node.id), "error")}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-ok-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-ok-fg">

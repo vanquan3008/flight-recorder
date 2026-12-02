@@ -1,6 +1,7 @@
 import { CalendarRange, RefreshCw } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
+import { pad } from "./formatters";
 
 const durations = { "15m": 15 * 60_000, "1h": 60 * 60_000, "24h": 24 * 60 * 60_000, "7d": 7 * 24 * 60 * 60_000 };
 type Range = keyof typeof durations;
@@ -9,7 +10,6 @@ function toLocalDateTimeInput(iso?: string): string {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 

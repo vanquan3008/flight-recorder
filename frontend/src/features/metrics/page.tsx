@@ -5,7 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, compactSearchParams, queryString } from "../../shared/api";
 import { useAuth } from "../../shared/session";
 import type { MetricExemplar, MetricPoint, Page } from "../../shared/types";
-import { DataTable, Empty, ErrorState, Loading, PageHeader, Panel, TimeWindowFilter, formatTime, useTimeWindow } from "../../shared/ui";
+import { DataTable, Empty, ErrorState, Loading, PageHeader, Panel, TimeWindowFilter, formatSignificant, formatTime, useTimeWindow } from "../../shared/ui";
 import { secondaryButtonClass, toolbarClass } from "../../shared/ui/styles";
 import { MetricChart } from "./metric-chart";
 
@@ -19,7 +19,7 @@ type SeriesGroup = {
 };
 
 const formatMetricValue = (point: MetricPoint) => {
-  if (point.value !== undefined) return point.value.toLocaleString("en", { maximumSignificantDigits: 5 });
+  if (point.value !== undefined) return formatSignificant(point.value, 5);
   if (point.sum !== undefined && point.count !== undefined) return `sum ${point.sum} · count ${point.count}`;
   if (point.count !== undefined) return `count ${point.count}`;
   return "—";

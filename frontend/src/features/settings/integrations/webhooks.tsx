@@ -1,4 +1,4 @@
-import { CreateForm, FormError } from "../form-parts";
+import { CreateForm, FormError, InlineConfirm } from "../form-parts";
 import { secondaryButtonClass } from "../../../shared/ui/styles";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
@@ -120,14 +120,16 @@ export function WebhooksSection() {
 
 function HookActions({ webhook, selected, editing, busy, onSelect, onTest, onEdit, onToggle, onRotate, onDelete }: Actions) {
   const [confirming, setConfirming] = useState(false);
-  if (confirming) return <span className="inline-confirm inline-flex flex-wrap items-center gap-1.5"><button className="button-danger inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold leading-snug transition-colors hover:border-accent/45 border-danger/40 bg-danger-bg text-danger-fg hover:bg-danger/20" onClick={onDelete}>Confirm delete</button><button className={`button-secondary ${secondaryButtonClass}`} onClick={() => setConfirming(false)}>Cancel</button></span>;
+  if (confirming) {
+    return <InlineConfirm confirming label="Delete" confirmLabel="Confirm delete" onStart={() => setConfirming(true)} onConfirm={onDelete} onCancel={() => setConfirming(false)} />;
+  }
   return <span className="table-actions inline-flex flex-wrap items-center gap-1.5">
     <button className={`button-secondary ${secondaryButtonClass}`} aria-pressed={selected} onClick={() => onSelect(selected ? "" : webhook.id)}>{selected ? "Hide deliveries" : "Deliveries"}</button>
     <button className={`button-secondary ${secondaryButtonClass}`} disabled={busy} onClick={onTest} aria-label={`Send test to ${webhook.name}`}>Send test</button>
     <button className={`button-secondary ${secondaryButtonClass}`} aria-pressed={editing} onClick={onEdit}>Edit</button>
     <button className={`button-secondary ${secondaryButtonClass}`} disabled={busy} onClick={onToggle}>{webhook.enabled ? "Disable" : "Enable"}</button>
     <button className={`button-secondary ${secondaryButtonClass}`} disabled={busy} onClick={onRotate} aria-label={`Rotate secret for ${webhook.name}`}>Rotate secret</button>
-    <button className="button-danger inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold leading-snug transition-colors hover:border-accent/45 border-danger/40 bg-danger-bg text-danger-fg hover:bg-danger/20" onClick={() => setConfirming(true)} aria-label={`Delete ${webhook.name}`}>Delete</button>
+    <InlineConfirm confirming={false} label="Delete" confirmLabel="Confirm delete" ariaLabel={`Delete ${webhook.name}`} onStart={() => setConfirming(true)} onConfirm={onDelete} onCancel={() => setConfirming(false)} />
   </span>;
 }
 

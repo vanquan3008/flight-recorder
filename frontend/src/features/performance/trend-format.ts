@@ -1,4 +1,4 @@
-const pad = (n: number) => String(n).padStart(2, "0");
+import { pad } from "../../shared/ui";
 
 export const formatAxisTick = (isoString?: string, durationMs = 0) => {
   if (!isoString) return "";

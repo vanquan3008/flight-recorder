@@ -2,8 +2,8 @@ import { RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import type { TopologyEdge, TopologyNode } from "../types";
 import { edgeLabelPoint, edgePath, layoutTopology, nodeHeight, nodeWidth, truncate } from "./graph-layout";
-import { formatDuration } from "../ui";
-import { kindClass, plural, typeDotBg, typeStripeFill } from "./node-style";
+import { formatCount, formatDuration } from "../ui";
+import { kindClass, typeDotBg, typeStripeFill } from "./node-style";
 
 type Props = { nodes: TopologyNode[]; edges: TopologyEdge[]; selected: string; onSelect: (id: string) => void; label?: string };
 
@@ -76,7 +76,7 @@ export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Servic
               <path d={path} fill="none" className={`graph-edge stroke-[color-mix(in_srgb,var(--accent)_65%,var(--faint))] opacity-90 transition-all [stroke-linecap:round] ${failing ? "stroke-danger failing" : ""} ${active ? "[stroke-dasharray:8_6] motion-safe:animate-graph-flow live" : ""} ${failing && active ? "[stroke-dasharray:7_4]" : ""}`}
                 strokeWidth={1.8 + (edge.call_count / maxCalls) * 2.8}
                 markerEnd={`url(#${id}-${failing ? "bad" : "ok"})`}>
-                <title>{`${from.name} → ${to.name} · ${edge.kind} · ${plural(edge.call_count, "call")}, ${plural(edge.error_count, "error")} · avg ${formatDuration(edge.average_latency_nanos)} · p95 ${formatDuration(edge.p95_latency_nanos)}`}</title>
+                <title>{`${from.name} → ${to.name} · ${edge.kind} · ${formatCount(edge.call_count, "call")}, ${formatCount(edge.error_count, "error")} · avg ${formatDuration(edge.average_latency_nanos)} · p95 ${formatDuration(edge.p95_latency_nanos)}`}</title>
               </path>
               {/* Telemetry flow particle dash */}
               {(active || !dim) && (

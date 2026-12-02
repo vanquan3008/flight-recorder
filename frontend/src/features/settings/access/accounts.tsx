@@ -1,5 +1,5 @@
 import { CreateForm, FormError } from "../form-parts";
-import { secondaryButtonClass } from "../../../shared/ui/styles";
+import { dangerButtonClass, secondaryButtonClass } from "../../../shared/ui/styles";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useAuth } from "../../../shared/session";
@@ -58,7 +58,7 @@ export function AccountsSection() {
             account.last_login_at ? formatTime(account.last_login_at) : "Never", formatTime(account.created_at),
             self ? "—" : <span className="table-actions inline-flex flex-wrap items-center gap-1.5">
               <button className={`button-secondary ${secondaryButtonClass}`} disabled={reset.isPending} onClick={() => reset.mutate(account)} aria-label={`Reset password of ${account.email}`}>Reset password</button>
-              <button className={account.disabled_at ? `button-secondary ${secondaryButtonClass}` : "button-danger inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold leading-snug transition-colors hover:border-accent/45 border-danger/40 bg-danger-bg text-danger-fg hover:bg-danger/20"} disabled={update.isPending} onClick={() => update.mutate({ id: account.id, disabled: !account.disabled_at })} aria-label={`${account.disabled_at ? "Enable" : "Disable"} ${account.email}`}>{account.disabled_at ? "Enable" : "Disable"}</button>
+              <button className={account.disabled_at ? `button-secondary ${secondaryButtonClass}` : dangerButtonClass} disabled={update.isPending} onClick={() => update.mutate({ id: account.id, disabled: !account.disabled_at })} aria-label={`${account.disabled_at ? "Enable" : "Disable"} ${account.email}`}>{account.disabled_at ? "Enable" : "Disable"}</button>
             </span>,
           ];
         })} />

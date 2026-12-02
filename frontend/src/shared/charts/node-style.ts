@@ -17,5 +17,3 @@ function palette(type: string) {
 
 export const typeDotBg = (type: string) => palette(type).dot;
 export const typeStripeFill = (type: string) => palette(type).stripe;
-
-export const plural = (value: number, noun: string) => `${value.toLocaleString()} ${noun}${value === 1 ? "" : "s"}`;

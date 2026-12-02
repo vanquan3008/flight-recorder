@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { queryString } from "../../shared/api";
 import type { PerformanceBucket } from "../../shared/types";
-import { formatDuration, formatTime } from "../../shared/ui";
+import { formatDuration, formatSignificant, formatTime } from "../../shared/ui";
 import { buildSmoothSpline } from "./spline";
 import { formatAxisTick, formatDateRange, formatTooltipTime } from "./trend-format";
 
@@ -48,7 +48,7 @@ export function PerformanceTrend({
 
   const x = (bucket: PerformanceBucket) => 70 + 550 * ((Date.parse(bucket.from) + Date.parse(bucket.to)) / 2 - start) / duration;
   const y = (value: number) => 135 - 110 * (Number.isFinite(value) ? value : 0) / maximum;
-  const label = (value: number) => rate ? value.toLocaleString("en", { maximumSignificantDigits: 3 }) : value === 0 ? "0ms" : formatDuration(value);
+  const label = (value: number) => rate ? formatSignificant(value, 3) : value === 0 ? "0ms" : formatDuration(value);
 
   const validBuckets = series.filter((b) => rate || b.requests > 0);
   const [primaryLine, secondaryLine] = lines;

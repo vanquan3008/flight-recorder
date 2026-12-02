@@ -2,7 +2,7 @@ import { ChevronRight, FileText, Search } from "lucide-react";
 import { useMemo } from "react";
 import type { LogRecord } from "../../shared/types";
 import type { PagedQuery } from "../../shared/ui";
-import { CopyButton, DetailLink, Empty, ErrorState, LoadMore, Loading, formatTimeParts, logBodyText } from "../../shared/ui";
+import { CopyButton, DetailLink, Empty, ErrorState, LoadMore, Loading, formatTimeParts, logBodyText, normalizeSeverityText } from "../../shared/ui";
 
 type Props = { traceID: string; logs: LogRecord[]; query: PagedQuery; search: string; onSearch: (value: string) => void; embedded?: boolean };
 
@@ -31,15 +31,16 @@ export function TraceLogs({ traceID, logs, query, search, onSearch, embedded = f
 
 function LogLine({ log }: { log: LogRecord }) {
   const timestamp = formatTimeParts(log.occurred_at);
-  const severity = log.severity_text || "UNSET";
-  const error = /^(ERROR|FATAL|CRITICAL)$/i.test(severity);
-  const warning = /^(WARN|WARNING)$/i.test(severity);
+  const rawSeverity = log.severity_text || "UNSET";
+  const normalized = log.severity_text ? normalizeSeverityText(log.severity_text, log.severity_number) : "UNSET";
+  const error = normalized === "ERROR" || normalized === "FATAL" || normalized === "CRITICAL";
+  const warning = normalized === "WARN";
   const body = logBodyText(log.body);
   return <details className={`group border-l-2 ${error ? "border-l-rose-500" : warning ? "border-l-amber-500" : "border-l-transparent"}`}>
     <summary className="grid cursor-pointer list-none grid-cols-[16px_minmax(0,1fr)] items-start gap-x-2 gap-y-1 px-3 py-3 hover:bg-hover sm:grid-cols-[16px_100px_160px_minmax(0,1fr)] sm:px-4 [&::-webkit-details-marker]:hidden">
       <ChevronRight size={13} className="mt-0.5 text-faint transition-transform group-open:rotate-90" />
       <time dateTime={log.occurred_at} title={timestamp?.full} className="font-mono text-[11px] leading-5 text-muted">{timestamp?.time ?? "—"}</time>
-      <span className="col-start-2 flex min-w-0 items-center gap-2 sm:col-start-auto"><span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold ${error ? "bg-rose-500/10 text-rose-700 dark:text-rose-300" : warning ? "bg-amber-500/10 text-amber-700 dark:text-amber-300" : "bg-neutral-bg text-muted"}`}>{severity}</span><span className="truncate text-[11px] font-medium" title={log.service_name}>{log.service_name}</span></span>
+      <span className="col-start-2 flex min-w-0 items-center gap-2 sm:col-start-auto"><span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold ${error ? "bg-rose-500/10 text-rose-700 dark:text-rose-300" : warning ? "bg-amber-500/10 text-amber-700 dark:text-amber-300" : "bg-neutral-bg text-muted"}`}>{rawSeverity}</span><span className="truncate text-[11px] font-medium" title={log.service_name}>{log.service_name}</span></span>
       <span className="col-start-2 min-w-0 truncate font-mono text-xs leading-5 text-text sm:col-start-auto" title={body}> {body.length > 300 ? `${body.slice(0, 300)}…` : body}</span>
     </summary>
     <div className="mx-4 mb-4 rounded-lg border border-line-soft bg-surface-sunken p-3">
