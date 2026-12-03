@@ -17,6 +17,9 @@ type AuditEvent struct {
 	TargetID    string
 	Detail      []byte
 	CreatedAt   time.Time
+	RequestID   *string
+	ClientIP    *string
+	UserAgent   *string
 }
 
 type Environment struct {
@@ -24,29 +27,6 @@ type Environment struct {
 	ProjectID string
 	Name      string
 	CreatedAt time.Time
-}
-
-type Event struct {
-	ID             string
-	ProjectID      string
-	EnvironmentID  string
-	ServiceName    string
-	ServiceVersion *string
-	TraceID        *string
-	SpanID         *string
-	ParentSpanID   *string
-	RequestID      *string
-	EventType      string
-	OccurredAt     time.Time
-	DurationNS     *int64
-	Severity       *string
-	Status         *string
-	HTTPStatus     *int32
-	Operation      *string
-	ErrorType      *string
-	ErrorMessage   *string
-	Attributes     []byte
-	IngestedAt     time.Time
 }
 
 type EventsDefault struct {
@@ -91,13 +71,6 @@ type Incident struct {
 	OccurrenceCount int64
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
-}
-
-type IncidentEvent struct {
-	ProjectID  string
-	IncidentID string
-	EventID    string
-	CreatedAt  time.Time
 }
 
 type IncidentEvidence struct {

@@ -2,36 +2,30 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vanquan3008/tracepilot/internal/config"
 	notificationdomain "github.com/vanquan3008/tracepilot/internal/domain/notification"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/analytics"
+	"github.com/vanquan3008/tracepilot/internal/storage/postgres/client"
+	"github.com/vanquan3008/tracepilot/internal/storage/postgres/detection"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/identity"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/incidents"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/maintenance"
-	"github.com/vanquan3008/tracepilot/internal/storage/postgres/migrations"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/outbox"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/replays"
+	"github.com/vanquan3008/tracepilot/internal/storage/postgres/schema"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/signals"
-	sqlcstore "github.com/vanquan3008/tracepilot/internal/storage/postgres/sqlc"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/webhooks"
 )
 
-// scopeProvisioningLockKey serializes EnsureIngestionScope across replicas.
-const scopeProvisioningLockKey = 7_203_411_002
-
-// Database is the PostgreSQL adapter. It owns the pool and lifecycle; each
-// embedded store owns one feature and shares the pool. Store methods are
-// promoted, so callers depend on Database alone.
 type Database struct {
 	pool *pgxpool.Pool
+	*detection.DetectionStore
+	*schema.SchemaStore
 	*signals.SignalStore
 	*incidents.IncidentStore
 	*outbox.OutboxStore
@@ -39,71 +33,59 @@ type Database struct {
 	*identity.IdentityStore
 	*replays.ReplayStore
 	*analytics.AnalyticsStore
-	*maintenance.PartitionStore
+	*maintenance.MaintenanceStore
 }
 
-// Open creates a database adapter without webhook-secret capabilities.
-// Call OpenWithWebhookEncryptionKey when outbound notifications are enabled.
+type Observer = client.Observer
+
+type Options struct {
+	WebhookEncryptionKey string
+	Observer             Observer
+}
+
 func Open(applicationContext context.Context, configuration config.DatabaseConfig) (*Database, error) {
-	return open(applicationContext, configuration, "")
+	return open(applicationContext, configuration, Options{})
 }
 
-// OpenWithWebhookEncryptionKey creates a database adapter able to encrypt and
-// decrypt webhook secrets. The bootstrap layer supplies this secret explicitly
-// so loading configuration never requires a post-validation mutation.
-func OpenWithWebhookEncryptionKey(applicationContext context.Context, configuration config.DatabaseConfig, webhookEncryptionKey string) (*Database, error) {
-	return open(applicationContext, configuration, webhookEncryptionKey)
+func OpenWithOptions(applicationContext context.Context, configuration config.DatabaseConfig, options Options) (*Database, error) {
+	return open(applicationContext, configuration, options)
 }
 
-func open(applicationContext context.Context, configuration config.DatabaseConfig, webhookEncryptionKey string) (*Database, error) {
-	poolConfiguration, parseError := parsePoolConfig(configuration)
-	if parseError != nil {
-		return nil, fmt.Errorf("parse database configuration: %w", parseError)
-	}
-
-	databasePool, openError := pgxpool.NewWithConfig(applicationContext, poolConfiguration)
+func open(applicationContext context.Context, configuration config.DatabaseConfig, options Options) (*Database, error) {
+	databasePool, openError := client.Open(applicationContext, configuration, options.Observer)
 	if openError != nil {
-		return nil, fmt.Errorf("open database pool: %w", openError)
+		return nil, openError
 	}
+	database, err := New(databasePool, options.WebhookEncryptionKey)
+	if err != nil {
+		databasePool.Close()
+		return nil, err
+	}
+	return database, nil
+}
+
+func New(databasePool *pgxpool.Pool, webhookEncryptionKey string) (*Database, error) {
 	var webhookKey []byte
 	if webhookEncryptionKey != "" {
 		var keyError error
 		webhookKey, keyError = notificationdomain.DecodeEncryptionKey(webhookEncryptionKey)
 		if keyError != nil {
-			databasePool.Close()
 			return nil, fmt.Errorf("parse webhook encryption key: %w", keyError)
 		}
 	}
 	return &Database{
-		pool:           databasePool,
-		SignalStore:    signals.New(databasePool),
-		IncidentStore:  incidents.New(databasePool),
-		OutboxStore:    outbox.New(databasePool, webhookKey),
-		WebhookStore:   webhooks.New(databasePool, webhookKey),
-		IdentityStore:  identity.New(databasePool),
-		ReplayStore:    replays.New(databasePool),
-		AnalyticsStore: analytics.New(databasePool),
-		PartitionStore: maintenance.New(databasePool),
+		pool:             databasePool,
+		DetectionStore:   detection.New(databasePool),
+		SchemaStore:      schema.New(databasePool),
+		SignalStore:      signals.New(databasePool),
+		IncidentStore:    incidents.New(databasePool),
+		OutboxStore:      outbox.New(databasePool, webhookKey),
+		WebhookStore:     webhooks.New(databasePool, webhookKey),
+		IdentityStore:    identity.New(databasePool),
+		ReplayStore:      replays.New(databasePool),
+		AnalyticsStore:   analytics.New(databasePool),
+		MaintenanceStore: maintenance.New(databasePool),
 	}, nil
-}
-
-func (database *Database) Ready(readinessContext context.Context) error {
-	state, queryError := sqlcstore.New(database.pool).GetSchemaVersion(readinessContext)
-	if queryError != nil {
-		var pgError *pgconn.PgError
-		if errors.Is(queryError, pgx.ErrNoRows) || (errors.As(queryError, &pgError) && pgError.Code == "42P01") {
-			return fmt.Errorf("database schema is not initialized; run tracepilot migrate up: %w", queryError)
-		}
-		return fmt.Errorf("read schema version: %w", queryError)
-	}
-	expected, err := migrations.CurrentVersion()
-	if err != nil {
-		return fmt.Errorf("read embedded migration version: %w", err)
-	}
-	if state.Dirty || uint(state.Version) != expected {
-		return fmt.Errorf("schema version is %d (dirty=%t), expected %d; repair the schema or run tracepilot migrate up", state.Version, state.Dirty, expected)
-	}
-	return nil
 }
 
 // PoolSnapshot reports how busy the connection pool is, for saturation metrics.
@@ -117,23 +99,4 @@ func (database *Database) PoolSnapshot() metrics.PoolSnapshot {
 
 func (database *Database) Close() {
 	database.pool.Close()
-}
-
-func (database *Database) EnsureIngestionScope(ctx context.Context, ingestion config.IngestionConfig) error {
-	// Replicas started together all provision the same project. Its rows have
-	// several unique keys, so concurrent upserts can collide on one the conflict
-	// target does not name; the lock lets them run one after another instead.
-	if executeError := pgx.BeginFunc(ctx, database.pool, func(transaction pgx.Tx) error {
-		queries := sqlcstore.New(transaction)
-		if lockError := queries.AcquireTransactionLock(ctx, scopeProvisioningLockKey); lockError != nil {
-			return lockError
-		}
-		return queries.EnsureIngestionScope(ctx, sqlcstore.EnsureIngestionScopeParams{
-			ProjectID: ingestion.ProjectID, ProjectSlug: ingestion.ProjectSlug, ProjectName: ingestion.ProjectName,
-			EnvironmentID: ingestion.EnvironmentID, EnvironmentName: ingestion.EnvironmentName,
-		})
-	}); executeError != nil {
-		return fmt.Errorf("ensure ingestion scope: %w", executeError)
-	}
-	return nil
 }

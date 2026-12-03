@@ -12,6 +12,7 @@ func (p *MetricsPipeline) worker(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			p.rejectRemaining(ctx.Err())
 			return
 		case first, open := <-p.queue:
 			if !open {
@@ -25,6 +26,7 @@ func (p *MetricsPipeline) worker(ctx context.Context) {
 				select {
 				case <-ctx.Done():
 					p.flush(ctx, batches)
+					p.rejectRemaining(ctx.Err())
 					return
 				case more, open := <-p.queue:
 					if !open {
@@ -67,7 +69,7 @@ func (p *MetricsPipeline) flush(ctx context.Context, batches []metricBatch) {
 		points = append(points, batch.points...)
 	}
 
-	storeCtx, cancel := context.WithTimeout(ctx, batchStoreTimeout)
+	storeCtx, cancel := context.WithTimeout(ctx, p.batchTimeout)
 	defer cancel()
 
 	writeError := p.store(storeCtx, points)
@@ -84,14 +86,35 @@ func (p *MetricsPipeline) flush(ctx context.Context, batches []metricBatch) {
 	}
 
 	for _, batch := range batches {
-		p.queued.Add(-int64(len(batch.points)))
-		p.byteBudget.Release(batch.bytes)
-		if batch.releaseProject != nil {
-			batch.releaseProject()
-		}
+		p.releaseBatch(batch, writeError)
+	}
+}
+
+func (p *MetricsPipeline) releaseBatch(batch metricBatch, result error) {
+	p.queued.Add(-int64(len(batch.points)))
+	p.byteBudget.Release(batch.bytes)
+	if batch.releaseProject != nil {
+		batch.releaseProject()
+	}
+	select {
+	case batch.ack <- result:
+	default:
+	}
+}
+
+func (p *MetricsPipeline) rejectRemaining(reason error) {
+	if reason == nil {
+		reason = ErrUnavailable
+	}
+	for {
 		select {
-		case batch.ack <- writeError:
+		case batch, open := <-p.queue:
+			if !open {
+				return
+			}
+			p.releaseBatch(batch, reason)
 		default:
+			return
 		}
 	}
 }

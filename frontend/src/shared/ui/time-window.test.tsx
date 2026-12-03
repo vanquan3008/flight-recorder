@@ -26,3 +26,13 @@ it("refreshes a custom interval without shortening it to the default preset", ()
   fireEvent.click(screen.getByRole("button", { name: "Refresh window" }));
   expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual({ from: "2026-10-04T21:30:00.000Z", to: "2026-10-05T00:00:00.000Z" });
 });
+
+it("applies a custom datetime range from the picker", () => {
+  render(<MemoryRouter initialEntries={["/logs?range=15m"]}><Window /></MemoryRouter>);
+  fireEvent.click(screen.getByRole("button", { name: "Custom time range" }));
+  fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-10-01T10:00" } });
+  fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-10-01T12:15" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
+  const selected = JSON.parse(screen.getByRole("status").textContent!);
+  expect(Date.parse(selected.to) - Date.parse(selected.from)).toBe(135 * 60_000);
+});

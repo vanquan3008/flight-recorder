@@ -55,9 +55,12 @@ func (store *IncidentStore) UpdateIncidentStatus(ctx context.Context, projectID,
 		if !notifies {
 			return nil
 		}
-		return outbox.EnqueueDeliveries(ctx, transaction, projectID, eventType, changeID, map[string]any{
-			"incident_id": incidentID, "environment_id": environmentID,
-			"previous_status": previous, "status": status, "actor_user_id": actor.UserID,
+		return outbox.EnqueueDeliveries(ctx, transaction, projectID, eventType, changeID, incidentStatusPayload{
+			IncidentID:     incidentID,
+			EnvironmentID:  environmentID,
+			PreviousStatus: previous,
+			Status:         status,
+			ActorUserID:    actor.UserID,
 		})
 	})
 	if updateError != nil {

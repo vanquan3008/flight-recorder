@@ -2,7 +2,11 @@ package outbox
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
+
+	notificationdomain "github.com/vanquan3008/tracepilot/internal/domain/notification"
 )
 
 func TestWebhookDeliveryIDFollowsTheDomainEvent(t *testing.T) {
@@ -25,5 +29,34 @@ func TestEnqueueDeliveriesRequiresAnEventKey(t *testing.T) {
 	// The key check runs before the transaction is used.
 	if err := EnqueueDeliveries(context.Background(), nil, "project", "incident.opened", "", map[string]any{}); err == nil {
 		t.Fatal("a delivery without an event key would fall back to an ambiguous identity")
+	}
+}
+
+func TestRecordAttemptParamsFenceTheClaimedAttempt(t *testing.T) {
+	params := recordAttemptParams(notificationdomain.DeliveryOutcome{DeliveryID: "delivery", WebhookID: "webhook", ProjectID: "project", Attempt: 2})
+	// The attempt number is the lease fence: without it a stale worker could overwrite the result
+	// of the worker that reclaimed its expired lease.
+	if params.Attempt != 2 {
+		t.Fatalf("attempt = %d, want the claimed attempt 2", params.Attempt)
+	}
+	if params.NextAttemptAt.IsZero() {
+		t.Fatal("a missing retry time must default to now, not the zero time")
+	}
+	if params.HTTPStatus != nil {
+		t.Fatalf("http status = %v, want NULL when no response arrived", *params.HTTPStatus)
+	}
+}
+
+func TestUndecryptableOutcomeFailsOnlyThatDelivery(t *testing.T) {
+	attempt := notificationdomain.DeliveryAttempt{Delivery: notificationdomain.Delivery{ID: "delivery", WebhookID: "webhook", Attempt: 1}, ProjectID: "project"}
+	outcome := undecryptableOutcome(attempt, errors.New("webhook secret authentication failed"))
+	if !outcome.Permanent || outcome.Succeeded {
+		t.Fatalf("outcome = %+v, want a permanent failure", outcome)
+	}
+	if outcome.DeliveryID != "delivery" || outcome.WebhookID != "webhook" || outcome.ProjectID != "project" || outcome.Attempt != 1 {
+		t.Fatalf("outcome = %+v, want it addressed to the claimed delivery and attempt", outcome)
+	}
+	if !strings.HasPrefix(outcome.LastError, "decrypt webhook secret: ") {
+		t.Fatalf("last error = %q, want the cause recorded for operators", outcome.LastError)
 	}
 }

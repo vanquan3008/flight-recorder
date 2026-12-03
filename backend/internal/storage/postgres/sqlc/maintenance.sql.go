@@ -14,8 +14,8 @@ const acquireTransactionLock = `-- name: AcquireTransactionLock :exec
 SELECT pg_advisory_xact_lock($1::bigint)
 `
 
-// Serializes work across replicas until the transaction ends: partition DDL and
-// startup provisioning, each under its own key.
+// Serializes work across replicas until the transaction ends, such as startup provisioning and
+// ClickHouse partition drops, each under its own key.
 func (q *Queries) AcquireTransactionLock(ctx context.Context, lockKey int64) error {
 	_, err := q.db.Exec(ctx, acquireTransactionLock, lockKey)
 	return err
@@ -30,33 +30,6 @@ SELECT set_config('idle_in_transaction_session_timeout', '0', true)
 func (q *Queries) AllowIdleTransaction(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, allowIdleTransaction)
 	return err
-}
-
-const countEventsBefore = `-- name: CountEventsBefore :one
-SELECT count(*) FROM events WHERE occurred_at < $1::timestamptz
-`
-
-func (q *Queries) CountEventsBefore(ctx context.Context, before time.Time) (int64, error) {
-	row := q.db.QueryRow(ctx, countEventsBefore, before)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const countProjectEventsBefore = `-- name: CountProjectEventsBefore :one
-SELECT count(*) FROM events WHERE project_id = $1 AND occurred_at < $2
-`
-
-type CountProjectEventsBeforeParams struct {
-	ProjectID  string
-	BeforeTime time.Time
-}
-
-func (q *Queries) CountProjectEventsBefore(ctx context.Context, arg CountProjectEventsBeforeParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countProjectEventsBefore, arg.ProjectID, arg.BeforeTime)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
 }
 
 const deleteExpiredAuditEvents = `-- name: DeleteExpiredAuditEvents :execrows
@@ -82,8 +55,74 @@ func (q *Queries) DeleteExpiredAuditEvents(ctx context.Context, arg DeleteExpire
 	return result.RowsAffected(), nil
 }
 
-const deleteExpiredIncidents = `-- name: DeleteExpiredIncidents :execrows
+const deleteExpiredIncidentEvidence = `-- name: DeleteExpiredIncidentEvidence :execrows
+DELETE FROM incident_evidence
+WHERE id IN (
+    SELECT evidence.id
+    FROM incidents AS expired
+    JOIN incident_evidence AS evidence
+      ON evidence.project_id = expired.project_id AND evidence.incident_id = expired.id
+    WHERE expired.status IN ('RESOLVED', 'IGNORED')
+      AND expired.last_seen_at < $1::timestamptz
+      AND expired.updated_at < $1::timestamptz
+    LIMIT $2::integer
+)
+`
 
+type DeleteExpiredIncidentEvidenceParams struct {
+	Before    time.Time
+	BatchSize int32
+}
+
+func (q *Queries) DeleteExpiredIncidentEvidence(ctx context.Context, arg DeleteExpiredIncidentEvidenceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredIncidentEvidence, arg.Before, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredIncidentOccurrences = `-- name: DeleteExpiredIncidentOccurrences :execrows
+
+DELETE FROM incident_occurrences
+WHERE id IN (
+    SELECT occurrence.id
+    FROM incidents AS expired
+    JOIN incident_occurrences AS occurrence
+      ON occurrence.project_id = expired.project_id AND occurrence.incident_id = expired.id
+    WHERE expired.status IN ('RESOLVED', 'IGNORED')
+      AND expired.last_seen_at < $1::timestamptz
+      AND expired.updated_at < $1::timestamptz
+    LIMIT $2::integer
+)
+`
+
+type DeleteExpiredIncidentOccurrencesParams struct {
+	Before    time.Time
+	BatchSize int32
+}
+
+// Retention for operational history. Each statement removes one bounded batch;
+// the caller repeats until a batch comes back short.
+//
+// Only incidents nobody is working on expire: an open or investigating incident
+// stays however old it is, and a resolved one keeps its full history for the
+// whole window after its last activity. The three DeleteExpiredIncident*
+// statements share that predicate; change them together.
+//
+// An incident can own one occurrence and one evidence row per failing event, so
+// those two tables are drained in bounded batches first. Deleting the incident
+// then cascades only its status history and replay results, which stay small,
+// and ON DELETE CASCADE still guarantees that no orphan remains.
+func (q *Queries) DeleteExpiredIncidentOccurrences(ctx context.Context, arg DeleteExpiredIncidentOccurrencesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredIncidentOccurrences, arg.Before, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredIncidents = `-- name: DeleteExpiredIncidents :execrows
 DELETE FROM incidents
 WHERE id IN (
     SELECT expired.id FROM incidents AS expired
@@ -100,13 +139,6 @@ type DeleteExpiredIncidentsParams struct {
 	BatchSize int32
 }
 
-// Retention for operational history. Each statement removes one bounded batch;
-// the caller repeats until a batch comes back short. Child rows (occurrences,
-// evidence, event links, status history, replay results) go with their incident
-// through ON DELETE CASCADE, so no orphan can remain.
-// Only incidents nobody is working on expire: an open or investigating incident
-// stays however old it is, and a resolved one keeps its full history for the
-// whole window after its last activity.
 func (q *Queries) DeleteExpiredIncidents(ctx context.Context, arg DeleteExpiredIncidentsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredIncidents, arg.Before, arg.BatchSize)
 	if err != nil {
@@ -140,58 +172,6 @@ func (q *Queries) DeleteExpiredWebhookDeliveries(ctx context.Context, arg Delete
 	return result.RowsAffected(), nil
 }
 
-const deleteProjectEventsBefore = `-- name: DeleteProjectEventsBefore :execrows
-DELETE FROM events AS target USING (
-    SELECT e.tableoid, e.ctid FROM events AS e
-    WHERE e.project_id = $1 AND e.occurred_at < $2
-    LIMIT $3::integer
-) AS expired WHERE target.tableoid = expired.tableoid AND target.ctid = expired.ctid
-`
-
-type DeleteProjectEventsBeforeParams struct {
-	ProjectID  string
-	BeforeTime time.Time
-	BatchSize  int32
-}
-
-// tableoid and ctid together identify a tuple across the daily partitions.
-func (q *Queries) DeleteProjectEventsBefore(ctx context.Context, arg DeleteProjectEventsBeforeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteProjectEventsBefore, arg.ProjectID, arg.BeforeTime, arg.BatchSize)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const listChildPartitions = `-- name: ListChildPartitions :many
-SELECT child.relname::text AS name
-FROM pg_catalog.pg_inherits
-JOIN pg_catalog.pg_class AS child ON child.oid = pg_inherits.inhrelid
-JOIN pg_catalog.pg_class AS parent ON parent.oid = pg_inherits.inhparent
-WHERE parent.relname = $1::text
-  AND parent.relnamespace = current_schema()::regnamespace
-`
-
-func (q *Queries) ListChildPartitions(ctx context.Context, parentTable string) ([]string, error) {
-	rows, err := q.db.Query(ctx, listChildPartitions, parentTable)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		items = append(items, name)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listProjectRetention = `-- name: ListProjectRetention :many
 SELECT id, telemetry_retention_days FROM projects ORDER BY id
 `
@@ -201,6 +181,8 @@ type ListProjectRetentionRow struct {
 	TelemetryRetentionDays *int32
 }
 
+// Telemetry retention policies. ClickHouse cleanup holds these locks so a policy cannot change
+// while the rows it governs are being removed.
 func (q *Queries) ListProjectRetention(ctx context.Context) ([]ListProjectRetentionRow, error) {
 	rows, err := q.db.Query(ctx, listProjectRetention)
 	if err != nil {

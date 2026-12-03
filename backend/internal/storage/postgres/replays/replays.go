@@ -38,13 +38,24 @@ func (store *ReplayStore) StartReplayExecution(ctx context.Context, executionID,
 	return started == 1, nil
 }
 
-func (store *ReplayStore) CompleteReplayExecution(ctx context.Context, executionID, projectID string, result replaydomain.Result) error {
-	comparison, marshalError := json.Marshal(map[string]any{
-		"reason":         result.Reason,
-		"content_type":   result.ContentType,
-		"response_bytes": result.ResponseBytes,
-		"body_truncated": result.BodyTruncated,
+type replayComparison struct {
+	Reason        string `json:"reason"`
+	ContentType   string `json:"content_type"`
+	ResponseBytes int64  `json:"response_bytes"`
+	BodyTruncated bool   `json:"body_truncated"`
+}
+
+func encodeComparison(result replaydomain.Result) ([]byte, error) {
+	return json.Marshal(replayComparison{
+		Reason:        result.Reason,
+		ContentType:   result.ContentType,
+		ResponseBytes: result.ResponseBytes,
+		BodyTruncated: result.BodyTruncated,
 	})
+}
+
+func (store *ReplayStore) CompleteReplayExecution(ctx context.Context, executionID, projectID string, result replaydomain.Result) error {
+	comparison, marshalError := encodeComparison(result)
 	if marshalError != nil {
 		return fmt.Errorf("marshal replay comparison: %w", marshalError)
 	}
@@ -67,7 +78,7 @@ func (store *ReplayStore) ListReplayExecutions(ctx context.Context, projectID, e
 		ProjectID: projectID, EnvironmentID: environmentID, IncidentID: incidentID,
 		Before:   pgvalue.TimeOrNil(filter.Before),
 		CursorID: pgvalue.OrNil(filter.CursorID),
-		RowLimit: int32(filter.Limit + 1),
+		RowLimit: pgvalue.PageLimit(filter.Limit),
 	})
 	if queryError != nil {
 		return nil, fmt.Errorf("list replay executions: %w", queryError)

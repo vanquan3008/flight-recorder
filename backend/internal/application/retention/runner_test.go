@@ -61,21 +61,12 @@ func (store *recordingStore) record(group string, before time.Time) (int64, erro
 func (store *recordingStore) ListRetentionProjects(context.Context) ([]string, error) {
 	return []string{"alpha", "beta"}, nil
 }
-func (store *recordingStore) CountExpiredProjectEvents(context.Context, time.Time, time.Duration) (int64, error) {
-	return 0, nil
-}
-func (store *recordingStore) DropExpiredTelemetryPartitions(_ context.Context, now time.Time, fallback time.Duration) (int64, error) {
-	return store.record("shared-partitions", now.Add(-fallback))
-}
 func (store *recordingStore) DropExpiredPartitions(_ context.Context, now time.Time, fallback time.Duration) error {
 	_, err := store.record("clickhouse-partitions", now.Add(-fallback))
 	return err
 }
-func (store *recordingStore) PruneProjectTelemetry(_ context.Context, project string, now time.Time, fallback time.Duration, _ int) (int64, error) {
-	return store.record("telemetry-"+project, now.Add(-fallback))
-}
 func (store *recordingStore) PruneProject(_ context.Context, project string, now time.Time, fallback time.Duration) error {
-	_, err := store.record("logs-"+project, now.Add(-fallback))
+	_, err := store.record("telemetry-"+project, now.Add(-fallback))
 	return err
 }
 func (store *recordingStore) DeleteIncidentsBefore(_ context.Context, before time.Time, _ int) (int64, error) {
@@ -97,7 +88,7 @@ func TestEachGroupExpiresOnItsOwnCutoff(t *testing.T) {
 	store := &recordingStore{cutoffs: map[string]time.Time{}}
 	day := 24 * time.Hour
 	runOnce(store, Policy{Telemetry: 7 * day, Incidents: 90 * day, Audit: 180 * day, Deliveries: 30 * day})
-	for group, age := range map[string]time.Duration{"telemetry-alpha": 7 * day, "logs-beta": 7 * day, "incidents": 90 * day, "audit": 180 * day, "deliveries": 30 * day} {
+	for group, age := range map[string]time.Duration{"telemetry-alpha": 7 * day, "telemetry-beta": 7 * day, "clickhouse-partitions": 7 * day, "incidents": 90 * day, "audit": 180 * day, "deliveries": 30 * day} {
 		cutoff, ran := store.cutoffs[group]
 		if !ran {
 			t.Fatalf("group %s did not run", group)
@@ -122,7 +113,7 @@ func TestZeroAgeKeepsAGroupForever(t *testing.T) {
 func TestOneFailingGroupDoesNotStopTheOthers(t *testing.T) {
 	store := &recordingStore{cutoffs: map[string]time.Time{}, failing: "telemetry-alpha"}
 	runOnce(store, Policy{Telemetry: time.Hour, Incidents: time.Hour, Audit: time.Hour, Deliveries: time.Hour})
-	for _, group := range []string{"logs-alpha", "telemetry-beta", "logs-beta", "incidents", "audit", "deliveries"} {
+	for _, group := range []string{"clickhouse-partitions", "telemetry-beta", "incidents", "audit", "deliveries"} {
 		if _, ran := store.cutoffs[group]; !ran {
 			t.Fatalf("group %s was skipped after telemetry failed", group)
 		}

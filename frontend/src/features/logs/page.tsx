@@ -52,8 +52,8 @@ export function LogsPage() {
     setLiveLogs((previous) => mergeLogs(previous, liveQuery.data.data)
       .sort(compareLogs).slice(0, 100));
   }, [liveTail, liveQuery.data]);
-  const onGap = useCallback(() => {
-    setStreamGap(true);
+  const onGap = useCallback((reason?: "connected" | "gap") => {
+    if (reason !== "connected") setStreamGap(true);
     const now = Date.now();
     if (searchNeedsWindow || now - lastGapRefresh.current < liveLogRefreshInterval) return;
     lastGapRefresh.current = now;
@@ -82,15 +82,18 @@ export function LogsPage() {
       <PageHeader
         title="Log explorer"
         action={
-          <div className="header-controls flex flex-wrap items-center justify-end gap-3 log-header-controls gap-2.5">
+          <div className="header-controls log-header-controls flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"
-              className={`button-secondary ${secondaryButtonClass} compact px-2.5 py-1 text-[11.5px] live-tail-btn h-8 rounded-full px-3 py-0 ${liveTail ? "border-accent bg-accent/12 text-accent active" : ""}`}
+              className={`button-secondary ${secondaryButtonClass} compact live-tail-btn h-8 rounded-full px-3 py-0 text-[11.5px] ${liveTail ? "border-accent bg-accent/12 text-accent active" : ""}`}
               aria-pressed={liveTail}
               disabled={!liveTail && searchNeedsWindow}
               onClick={() => {
                 setLiveTail(!liveTail);
-                if (liveTail) setLiveLogs([]);
+                if (liveTail) {
+                  setLiveLogs([]);
+                  setStreamGap(false);
+                }
               }}
             >
               <span className={`live-dot inline-block size-1.75 rounded-full ${connected ? "bg-emerald-500 shadow-[0_0_8px_#10b981] motion-safe:animate-pulse connected" : "bg-muted"}`} />
@@ -155,7 +158,7 @@ export function LogsPage() {
           </Empty>
         ) : query.isPending ? (
           <Loading />
-        ) : query.isError ? (
+        ) : query.isError && !query.data ? (
           <ErrorState error={query.error} retry={() => void query.refetch()} />
         ) : logs.length === 0 ? (
           <Empty>No logs match these filters in the selected time range. Widen the range or clear filters.</Empty>

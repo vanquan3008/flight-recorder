@@ -93,3 +93,31 @@ it("keeps HTTP metadata and raw payload available in details", () => {
   fireEvent.click(details.getByText("Request headers (1)"));
   expect(details.getByText("application/json")).toBeTruthy();
 });
+
+it("updates expansion when forceOpen changes even after a manual row toggle", () => {
+  const { container, rerender } = open();
+  fireEvent.click(screen.getByRole("button", { name: "Expand log details" }));
+  expect(container.querySelector(".log-detail-row")).not.toBeNull();
+
+  rerender(
+    <MemoryRouter>
+      <table>
+        <tbody>
+          <LogRow log={log} forceOpen={true} />
+        </tbody>
+      </table>
+    </MemoryRouter>,
+  );
+  expect(container.querySelector(".log-detail-row")).not.toBeNull();
+
+  rerender(
+    <MemoryRouter>
+      <table>
+        <tbody>
+          <LogRow log={log} forceOpen={false} />
+        </tbody>
+      </table>
+    </MemoryRouter>,
+  );
+  expect(container.querySelector(".log-detail-row")).toBeNull();
+});

@@ -20,4 +20,9 @@ func TestParseAnalysisFilterDefaultsAndBounds(t *testing.T) {
 	if _, err := parseFilter(request); err == nil {
 		t.Fatal("expected a range over 30 days to be rejected")
 	}
+
+	servicesRequest := httptest.NewRequest("GET", "/api/v1/services?from=2026-01-01T00:00:00Z&to=2026-02-02T00:00:00Z", nil)
+	if _, err := parseFilter(servicesRequest); err == nil {
+		t.Fatal("expected services range over 30 days to be rejected")
+	}
 }

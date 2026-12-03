@@ -23,22 +23,20 @@ SELECT id, primary_service, COALESCE(trace_id, '')::text AS trace_id, COALESCE(r
 FROM incidents
 WHERE project_id = @project_id AND environment_id = @environment_id AND id = @id;
 
+-- The incident's occurrences, newest first. Event details live in ClickHouse. For an event whose
+-- telemetry expired or never reached ClickHouse, each row carries the fields that the fingerprint
+-- makes identical for every occurrence: the service, error type and HTTP status. The message is
+-- left out, because the incident keeps only its latest one.
 -- name: ListIncidentOccurrences :many
-SELECT occurrence.id, occurrence.event_id, occurrence.occurred_at, event.service_name,
-       COALESCE(event.trace_id, '')::text AS trace_id, event.event_type,
-       COALESCE(event.operation, '')::text AS operation, COALESCE(event.error_type, '')::text AS error_type,
-       COALESCE(event.error_message, '')::text AS error_message, event.http_status
+SELECT occurrence.id, occurrence.event_id, occurrence.occurred_at,
+       scoped_incident.primary_service AS service_name,
+       COALESCE(scoped_incident.error_type, '')::text AS error_type,
+       scoped_incident.http_status
 FROM incident_occurrences AS occurrence
 JOIN incidents AS scoped_incident
   ON scoped_incident.project_id = occurrence.project_id
  AND scoped_incident.id = occurrence.incident_id
  AND scoped_incident.environment_id = @environment_id
-JOIN events AS event
-  ON event.project_id = occurrence.project_id
- AND event.id = occurrence.event_id
- -- An occurrence keeps its event's timestamp, which selects one daily partition.
- AND event.occurred_at = occurrence.occurred_at
- AND event.environment_id = @environment_id
 WHERE occurrence.project_id = @project_id
   AND occurrence.incident_id = @incident_id
   AND (sqlc.narg(before)::timestamptz IS NULL
@@ -47,26 +45,23 @@ WHERE occurrence.project_id = @project_id
 ORDER BY occurrence.occurred_at DESC, occurrence.id DESC
 LIMIT sqlc.arg(row_limit)::integer;
 
+-- The incident's events, oldest first, with the same fallback fields as ListIncidentOccurrences.
 -- name: ListIncidentEvents :many
-SELECT event.id, event.occurred_at, event.service_name, COALESCE(event.trace_id, '')::text AS trace_id,
-       event.event_type, COALESCE(event.operation, '')::text AS operation,
-       COALESCE(event.error_type, '')::text AS error_type, COALESCE(event.error_message, '')::text AS error_message,
-       event.http_status
-FROM incident_events AS link
+SELECT occurrence.event_id AS id, occurrence.occurred_at,
+       scoped_incident.primary_service AS service_name,
+       COALESCE(scoped_incident.error_type, '')::text AS error_type,
+       scoped_incident.http_status
+FROM incident_occurrences AS occurrence
 JOIN incidents AS scoped_incident
-  ON scoped_incident.project_id = link.project_id
- AND scoped_incident.id = link.incident_id
+  ON scoped_incident.project_id = occurrence.project_id
+ AND scoped_incident.id = occurrence.incident_id
  AND scoped_incident.environment_id = @environment_id
-JOIN events AS event
-  ON event.project_id = link.project_id
- AND event.id = link.event_id
- AND event.environment_id = @environment_id
-WHERE link.project_id = @project_id
-  AND link.incident_id = @incident_id
+WHERE occurrence.project_id = @project_id
+  AND occurrence.incident_id = @incident_id
   AND (sqlc.narg(after)::timestamptz IS NULL
-       OR event.occurred_at > sqlc.narg(after)
-       OR (event.occurred_at = sqlc.narg(after) AND event.id > sqlc.narg(cursor_id)::uuid))
-ORDER BY event.occurred_at ASC, event.id ASC
+       OR occurrence.occurred_at > sqlc.narg(after)
+       OR (occurrence.occurred_at = sqlc.narg(after) AND occurrence.event_id > sqlc.narg(cursor_id)::uuid))
+ORDER BY occurrence.occurred_at ASC, occurrence.event_id ASC
 LIMIT sqlc.arg(row_limit)::integer;
 
 -- name: ListIncidentStatusChanges :many
@@ -113,12 +108,14 @@ WHERE incidents.project_id = @project_id
   ), '-infinity'::timestamptz)
 RETURNING incidents.id;
 
--- Serializes writers of the given fingerprints until the transaction ends. Locks are taken in the
--- order given, which callers sort, so two batches cannot deadlock on each other.
+-- Serializes writers of the given fingerprints until the transaction ends. The lock is on each
+-- key's hash, so locks are taken once per hash in hash order: two batches always lock in the same
+-- order and cannot deadlock, even when different keys share a hash. PostgreSQL evaluates the
+-- volatile lock call after the sort, so ORDER BY decides the locking order.
 -- name: LockIncidentFingerprints :exec
-SELECT pg_advisory_xact_lock(hashtext(lock_key))
-FROM unnest(@lock_keys::text[]) WITH ORDINALITY AS fingerprint(lock_key, position)
-ORDER BY position;
+SELECT pg_advisory_xact_lock(hashed.lock_hash)
+FROM (SELECT DISTINCT hashtext(lock_key) AS lock_hash FROM unnest(@lock_keys::text[]) AS lock_key) AS hashed
+ORDER BY hashed.lock_hash;
 
 -- name: ListRecordedOccurrenceEventIDs :many
 SELECT event_id FROM incident_occurrences
@@ -150,29 +147,25 @@ INSERT INTO incidents (
     @first_seen_at, @last_seen_at, @occurrence_count
 );
 
--- Optional details keep their current value unless the batch carries a newer one.
+-- Late batches still extend the time range and count, but cannot replace newer details.
+-- The caller omits optional values from events older than the stored last_seen_at.
 -- name: AddIncidentOccurrences :exec
 UPDATE incidents
 SET first_seen_at = LEAST(first_seen_at, @first_seen_at::timestamptz),
     last_seen_at = GREATEST(last_seen_at, @last_seen_at::timestamptz),
     occurrence_count = occurrence_count + @occurrence_count::bigint,
-    trace_id = COALESCE(sqlc.narg(trace_id), trace_id),
-    request_id = COALESCE(sqlc.narg(request_id), request_id),
-    error_type = COALESCE(sqlc.narg(error_type), error_type),
-    error_message = COALESCE(sqlc.narg(error_message), error_message),
-    http_status = COALESCE(sqlc.narg(http_status), http_status),
-    severity = @severity,
+    trace_id = CASE WHEN @last_seen_at::timestamptz >= last_seen_at THEN COALESCE(sqlc.narg(trace_id), trace_id) ELSE trace_id END,
+    request_id = CASE WHEN @last_seen_at::timestamptz >= last_seen_at THEN COALESCE(sqlc.narg(request_id), request_id) ELSE request_id END,
+    error_type = CASE WHEN @last_seen_at::timestamptz >= last_seen_at THEN COALESCE(sqlc.narg(error_type), error_type) ELSE error_type END,
+    error_message = CASE WHEN @last_seen_at::timestamptz >= last_seen_at THEN COALESCE(sqlc.narg(error_message), error_message) ELSE error_message END,
+    http_status = CASE WHEN @last_seen_at::timestamptz >= last_seen_at THEN COALESCE(sqlc.narg(http_status), http_status) ELSE http_status END,
+    severity = CASE WHEN @last_seen_at::timestamptz >= last_seen_at THEN @severity ELSE severity END,
     updated_at = now()
 WHERE project_id = @project_id AND id = @id;
 
 -- name: InsertIncidentOccurrence :exec
 INSERT INTO incident_occurrences (id, project_id, incident_id, event_id, occurred_at)
 VALUES (@id, @project_id, @incident_id, @event_id, @occurred_at);
-
--- name: LinkIncidentEvent :exec
-INSERT INTO incident_events (project_id, incident_id, event_id)
-VALUES (@project_id, @incident_id, @event_id)
-ON CONFLICT DO NOTHING;
 
 -- name: InsertEventEvidence :exec
 INSERT INTO incident_evidence (

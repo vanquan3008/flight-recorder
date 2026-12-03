@@ -104,10 +104,12 @@ jobs:
         run: |
           go -C backend build -o /tmp/tracepilot ./cmd/tracepilot
           cd /tmp
-          /tmp/tracepilot migrate status
+          /tmp/tracepilot migrate postgres status
           /tmp/tracepilot migrate clickhouse status
-          /tmp/tracepilot migrate all
-          /tmp/tracepilot migrate all
+          /tmp/tracepilot migrate postgres up
+          /tmp/tracepilot migrate clickhouse up
+          /tmp/tracepilot migrate postgres up
+          /tmp/tracepilot migrate clickhouse up
       - name: Create the super administrator
         run: printf '%s\n' "$TRACEPILOT_E2E_PASSWORD" | /tmp/tracepilot create-admin --email "$TRACEPILOT_E2E_EMAIL" --name "E2E Admin" --password-stdin
       - name: Test

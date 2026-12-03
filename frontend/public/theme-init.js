@@ -9,4 +9,6 @@
     // Storage or matchMedia unavailable: keep the dark default.
   }
   document.documentElement.setAttribute("data-theme", theme);
+  var meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", theme === "light" ? "#f5f6f8" : "#0a0c10");
 })();

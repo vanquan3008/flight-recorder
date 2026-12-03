@@ -12,8 +12,6 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 )
 
-// testClickHouse reaches the disposable ClickHouse named by the native host:port in
-// TRACEPILOT_CLICKHOUSE_TEST_ADDRESS.
 func testClickHouse(database string) config.ClickHouseConfig {
 	return config.ClickHouseConfig{Addresses: []string{os.Getenv("TRACEPILOT_CLICKHOUSE_TEST_ADDRESS")},
 		Database: database, Username: "default", DialTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
@@ -21,7 +19,6 @@ func testClickHouse(database string) config.ClickHouseConfig {
 		Compression: config.ClickHouseCompressionLZ4}
 }
 
-// dropClickHouseDatabase removes a disposable test database.
 func dropClickHouseDatabase(t testing.TB, configuration config.ClickHouseConfig) {
 	t.Helper()
 	connection, err := client.New(configuration, nil)
@@ -37,7 +34,6 @@ func dropClickHouseDatabase(t testing.TB, configuration config.ClickHouseConfig)
 	}
 }
 
-// unavailableClickHouse listens like a ClickHouse that drops every connection, and counts the attempts.
 func unavailableClickHouse(t *testing.T) (config.ClickHouseConfig, *atomic.Int32) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

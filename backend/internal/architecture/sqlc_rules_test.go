@@ -4,17 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"testing"
 )
 
 func TestSQLCMutationRuleAllowsUpserts(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate architecture test")
-	}
-	configuration, err := os.ReadFile(filepath.Join(filepath.Dir(currentFile), "..", "..", "sqlc.yaml"))
+	configuration, err := os.ReadFile(filepath.Join(backendRoot(t), "sqlc.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { ChevronDown, LoaderCircle } from "lucide-react";
+import { type ReactNode, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, LoaderCircle } from "lucide-react";
 import { Empty } from "./components";
 import { useIsMobile } from "./media";
 
@@ -15,34 +15,80 @@ const mobileCell = {
 };
 const cellKind = (index: number, header?: string) => index === 0 ? "title" : header ? "labelled" : "plain";
 
-export function DataTable({ headers, rows, rowKeys, empty }: { headers: string[]; rows: TableRow[]; rowKeys?: string[]; empty?: ReactNode }) {
+export function DataTable({
+  headers,
+  rows,
+  rowKeys,
+  sortValues,
+  empty,
+}: {
+  headers: string[];
+  rows: TableRow[];
+  rowKeys?: string[];
+  sortValues?: (string | number)[][];
+  empty?: ReactNode;
+}) {
   const mobile = useIsMobile();
+  const [sortCol, setSortCol] = useState<number | null>(null);
+  const [sortAsc, setSortAsc] = useState(false);
+
+  const orderedIndices = useMemo(() => {
+    const indices = rows.map((_, i) => i);
+    if (sortCol === null || !sortValues || sortValues.length !== rows.length) return indices;
+    const factor = sortAsc ? 1 : -1;
+    return [...indices].sort((a, b) => {
+      const av = sortValues[a]?.[sortCol] ?? "";
+      const bv = sortValues[b]?.[sortCol] ?? "";
+      if (typeof av === "number" && typeof bv === "number") return factor * (av - bv);
+      return factor * String(av).localeCompare(String(bv));
+    });
+  }, [rows, sortValues, sortCol, sortAsc]);
+
   if (!rows.length) return <Empty>{empty || "No data yet."}</Empty>;
+
+  const toggleSort = (col: number) => {
+    if (!sortValues) return;
+    if (sortCol === col) setSortAsc((prev) => !prev);
+    else { setSortCol(col); setSortAsc(false); }
+  };
+
   return (
-    <div className="table-wrap flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:-outline-offset-2" tabIndex={0} role="region" aria-label="Data table, scrollable">
+    <div className="table-wrap flex-1 min-h-0 w-full overflow-auto overscroll-contain focus-visible:-outline-offset-2" tabIndex={0} role="region" aria-label="Data table, scrollable">
       <table className="w-full min-w-0 border-collapse text-[12.5px] max-md:block">
         <thead className="max-md:hidden">
           <tr className="border-b border-black/5 dark:border-white/10">
-            {headers.map((header) => (
-              <th key={header} className="sticky top-0 z-10 border-b border-glass-divider bg-glass-strong px-4 py-2 text-left text-[10px] font-bold uppercase tracking-wider text-muted">
-                {header}
-              </th>
-            ))}
+            {headers.map((header, colIndex) => {
+              const canSort = Boolean(sortValues && header);
+              const active = sortCol === colIndex;
+              return (
+                <th key={`${header}-${colIndex}`} className="sticky top-0 z-10 border-b border-glass-divider bg-glass-strong px-4 py-2 text-left text-[10px] font-bold uppercase tracking-wider text-muted">
+                  {canSort ? (
+                    <button type="button" onClick={() => toggleSort(colIndex)} className="inline-flex items-center gap-1 text-left uppercase tracking-wider hover:text-text cursor-pointer">
+                      <span>{header}</span>
+                      {active && (sortAsc ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+                    </button>
+                  ) : header}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody className="max-md:grid max-md:gap-2 max-md:p-2.5">
-          {rows.map((row, rowIndex) => (
-            <tr key={rowKeys?.[rowIndex] ?? rowIndex} className={`transition-colors hover:bg-glass-hover last:[&>td]:border-b-0 ${mobileRow}`}>
-              {row.map((cell, cellIndex) => (
-                <td key={cellIndex} className={`border-b border-glass-divider px-4 py-2 align-middle font-medium text-text ${mobileCell[cellKind(cellIndex, headers[cellIndex])]}`}>
-                  {mobile && cellKind(cellIndex, headers[cellIndex]) === "labelled" ? <>
-                    <span className="text-left text-[10.5px] font-semibold tracking-wide text-faint uppercase">{headers[cellIndex]}</span>
-                    <span className="min-w-0 break-words">{cell}</span>
-                  </> : cell}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {orderedIndices.map((rowIndex) => {
+            const row = rows[rowIndex];
+            return (
+              <tr key={rowKeys?.[rowIndex] ?? rowIndex} className={`transition-colors hover:bg-glass-hover last:[&>td]:border-b-0 ${mobileRow}`}>
+                {row.map((cell, cellIndex) => (
+                  <td key={cellIndex} className={`border-b border-glass-divider px-4 py-2 align-middle font-medium text-text ${mobileCell[cellKind(cellIndex, headers[cellIndex])]}`}>
+                    {mobile && cellKind(cellIndex, headers[cellIndex]) === "labelled" ? <>
+                      <span className="text-left text-[10.5px] font-semibold tracking-wide text-faint uppercase">{headers[cellIndex]}</span>
+                      <span className="min-w-0 break-words">{cell}</span>
+                    </> : cell}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

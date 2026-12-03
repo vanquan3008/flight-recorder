@@ -26,6 +26,19 @@ SELECT id, name, url, events, enabled, created_at, updated_at
 FROM webhooks
 WHERE project_id = @project_id AND id = @id;
 
+-- Secret material is read only when preparing an explicit probe delivery.
+-- name: GetWebhookRecord :one
+SELECT id, project_id, url, secret
+FROM webhooks
+WHERE project_id = @project_id AND id = @id;
+
+-- Locks a webhook for a change and returns the state its audit entry compares against.
+-- name: LockWebhook :one
+SELECT id, name, url, events, enabled
+FROM webhooks
+WHERE project_id = @project_id AND id = @id
+FOR UPDATE;
+
 -- Delivery history cascades with the webhook because it holds outbound payloads.
 -- name: DeleteWebhook :execrows
 DELETE FROM webhooks WHERE project_id = @project_id AND id = @id;
@@ -40,6 +53,7 @@ SELECT id, webhook_id, event_type, status, attempt, max_attempts, http_status,
 FROM webhook_deliveries
 WHERE project_id = @project_id
   AND (sqlc.narg(webhook_id)::uuid IS NULL OR webhook_id = sqlc.narg(webhook_id))
+  AND (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status))
   AND (sqlc.narg(before)::timestamptz IS NULL
        OR created_at < sqlc.narg(before)
        OR (created_at = sqlc.narg(before) AND id < sqlc.narg(cursor_id)::uuid))

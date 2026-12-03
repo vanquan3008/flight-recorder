@@ -454,6 +454,7 @@
     },
     {
       "name": "3. OTLP ingest (HTTP/JSON, port 4318)",
+      "description": "Normalized records pass shared domain validation before queueing and again before ClickHouse encoding. Invalid siblings produce partial success. Trace/span IDs must be nonzero hexadecimal identifiers; log severity numbers range from 0 to 24. SERVER/CLIENT kinds become HTTP event types only when the span itself has HTTP attributes; db.system.name and legacy db.system classify database operations. Numeric metrics require finite values and type-specific metadata; histogram bounds must increase, end at positive infinity, and account for the recorded count when buckets are present. Aggregate-only histograms remain supported.",
       "item": [
         {
           "name": "Traces: normal request with a database child span",
@@ -1993,6 +1994,49 @@
           ]
         },
         {
+          "name": "The super administrator reads the platform audit log",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/platform/audit-events?limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "platform",
+                "audit-events"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "description": "Changes that belong to no project, such as account administration. Only the super administrator reads them; each project's changes stay in its own audit log."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('records the account just created, with its origin', function () { const entry = pm.response.json().data.find(function (e) { return e.action === 'user.created' && e.target_id === pm.collectionVariables.get('memberUserId'); }); pm.expect(entry, 'user.created entry').to.be.an('object'); pm.expect(entry.request_id).to.be.a('string').and.not.empty; pm.expect(entry.project_id).to.be.undefined; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "The second person signs in with the temporary password",
           "request": {
             "method": "POST",
@@ -2434,7 +2478,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
-                  "pm.test('records who changed access', function () { const actions = pm.response.json().data.map(function (e) { return e.action; }); pm.expect(actions).to.include.members(['member.added', 'project.created', 'ingest_token.created']); });"
+                  "pm.test('records who changed access', function () { const actions = pm.response.json().data.map(function (e) { return e.action; }); pm.expect(actions).to.include.members(['member.added', 'project.created', 'ingest_token.created']); });",
+                  "pm.test('records where each API change came from', function () { pm.response.json().data.forEach(function (e) { pm.expect(e.request_id).to.be.a('string').and.not.empty; pm.expect(e.client_ip).to.be.a('string').and.not.empty; }); });"
                 ]
               }
             }

@@ -15,7 +15,7 @@ type Props = {
 };
 
 const field = "h-11 w-full min-w-0 rounded-xl border border-glass-field-edge bg-glass-field px-3 text-[14px] text-text focus:border-accent focus:ring-2 focus:ring-accent/15 focus:outline-none";
-const tones: Record<string, string> = { ERROR: "text-rose-500", FATAL: "text-rose-500", WARN: "text-amber-500", INFO: "text-sky-500" };
+const tones: Record<string, string> = { ERROR: "text-danger-fg", FATAL: "text-danger-fg", WARN: "text-warn-fg", INFO: "text-accent" };
 const desktopField = "h-9 min-w-0 rounded-lg border border-glass-field-edge bg-glass-field px-3 text-xs text-text focus:border-accent focus:ring-2 focus:ring-accent/15";
 
 /** Severity chips plus the text filters. Phones keep search inline and move the identifiers into a sheet. */

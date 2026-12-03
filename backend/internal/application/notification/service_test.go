@@ -18,7 +18,7 @@ import (
 
 type deliveryStoreStub struct{}
 
-func (deliveryStoreStub) RecordDeliveryAttempt(context.Context, string, string, string, int, string, bool) error {
+func (deliveryStoreStub) RecordDeliveryOutcome(context.Context, notificationdomain.DeliveryOutcome) error {
 	return nil
 }
 
@@ -38,9 +38,9 @@ func (observer observerStub) ObserveWebhookAttempt(outcome string) {
 	observer.outcomes <- outcome
 }
 
-func (store *recordingStoreStub) RecordDeliveryAttempt(_ context.Context, _ string, _ string, _ string, status int, _ string, success bool) error {
-	store.status.Store(int32(status))
-	store.success.Store(success)
+func (store *recordingStoreStub) RecordDeliveryOutcome(_ context.Context, outcome notificationdomain.DeliveryOutcome) error {
+	store.status.Store(int32(outcome.HTTPStatus))
+	store.success.Store(outcome.Succeeded)
 	close(store.called)
 	return nil
 }
@@ -64,8 +64,8 @@ func (store *retryStoreStub) ClaimDueDeliveries(context.Context, int) ([]notific
 	return []notificationdomain.DeliveryAttempt{{Delivery: notificationdomain.Delivery{ID: "delivery-1", WebhookID: "webhook-1"}, ProjectID: "project-1", URL: store.serverURL, Secret: store.secret, Payload: []byte(`{"event":"incident.opened"}`)}}, nil
 }
 
-func (store *retryStoreStub) RecordDeliveryAttempt(_ context.Context, _ string, _ string, _ string, _ int, _ string, success bool) error {
-	if success {
+func (store *retryStoreStub) RecordDeliveryOutcome(_ context.Context, outcome notificationdomain.DeliveryOutcome) error {
+	if outcome.Succeeded {
 		store.attempts.Add(1)
 		close(store.processed)
 	}
@@ -153,5 +153,54 @@ func TestRetryWorkerClaimsAndDispatches(t *testing.T) {
 	cancel()
 	if err := <-workerDone; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// capturingStore hands out one claimed delivery and captures the outcome recorded for it.
+type capturingStore struct {
+	attempt  notificationdomain.DeliveryAttempt
+	outcomes chan notificationdomain.DeliveryOutcome
+}
+
+func (store *capturingStore) ClaimDueDeliveries(context.Context, int) ([]notificationdomain.DeliveryAttempt, error) {
+	return []notificationdomain.DeliveryAttempt{store.attempt}, nil
+}
+
+func (store *capturingStore) RecordDeliveryOutcome(_ context.Context, outcome notificationdomain.DeliveryOutcome) error {
+	store.outcomes <- outcome
+	return nil
+}
+
+func TestClaimedDeliveryOutcomeCarriesItsAttempt(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, _ *http.Request) {
+		responseWriter.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	store := &capturingStore{
+		attempt: notificationdomain.DeliveryAttempt{
+			Delivery:  notificationdomain.Delivery{ID: "delivery-1", WebhookID: "webhook-1", Attempt: 2, MaxAttempts: 3},
+			ProjectID: "project-1", URL: server.URL, Secret: "attempt-secret-that-is-long", Payload: []byte(`{"event":"incident.opened"}`),
+		},
+		outcomes: make(chan notificationdomain.DeliveryOutcome, 1),
+	}
+	service := NewService(store, slog.Default(), Config{Workers: 1})
+	service.client = server.Client()
+	started := time.Now().UTC()
+	service.processDue(context.Background())
+
+	var outcome notificationdomain.DeliveryOutcome
+	select {
+	case outcome = <-store.outcomes:
+	case <-time.After(time.Second):
+		t.Fatal("the failed delivery was not recorded")
+	}
+	// The store fences the lease on this number; a missing one would drop every outcome.
+	if outcome.Attempt != 2 || outcome.Succeeded || outcome.Permanent {
+		t.Fatalf("outcome = %+v, want a retryable failure of attempt 2", outcome)
+	}
+	// Attempt 2 follows one earlier failure, so it waits the second step of the backoff.
+	want := baseRetryDelay(1)
+	if wait := outcome.NextAttemptAt.Sub(started); wait < want || wait > want+want/10+5*time.Second {
+		t.Fatalf("retry wait = %v, want %v plus at most 10%% jitter", wait, want)
 	}
 }

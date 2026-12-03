@@ -6,9 +6,9 @@ TracePilot should qualify its current Go modular monolith and React console for 
 
 - Query-time retention covers trace matches and summaries, parent and child spans in analytics, and the raw portion of a minute that crosses the Performance cutoff. Trace detail pages stop at a byte budget and keep cursor ordering.
 - The ClickHouse adapter streams metric detection one series at a time and uses native protocol structs across metrics, logs, retention, and buffered queries. Trace detail and log pages stream bounded results. Log lists use exact page IDs and preserve a continuation when the byte budget ends a page early.
-- A local five-minute smoke run on three projects accepted about 497 spans/s, 497 logs/s and 100 metric points/s alongside five reads/s. All 1,050 ingest requests and 1,500 API reads succeeded; overall read p95 was 96 ms with 24-hour read windows. A separate one-minute skew test and graceful shutdown check passed. These short runs establish a starting workload, not retained-volume capacity. [Measured environment and results](RELEASE_VALIDATION.md), [Load generator setup](../README.md#measured-capacity)
+- A local five-minute smoke run on three projects accepted about 497 spans/s, 497 logs/s and 100 metric points/s alongside five reads/s. All 1,050 ingest requests and 1,500 API reads succeeded; overall read p95 was 96 ms with 24-hour read windows. Separate one-minute skew (90% hot project), 10,000-log batch, two-replica consistency (~30 s cache revocation), and graceful `SIGTERM` drain checks passed. These short runs establish a starting workload, not retained-volume capacity. [Load generator setup](../README.md#measured-capacity)
 
-Core release fixes now include per-project admission budgets, scope-isolated event retries, full live log payloads, explicit stream gaps, five-second shared-store reconciliation, and a PostgreSQL lease for detection/rollup passes. See [release verification](RELEASE_VALIDATION.md) for executed checks and remaining qualification.
+Core release controls include per-project admission/queue budgets, scope-isolated event retries, independent 64 KiB log-body limits, full live log payloads with explicit gaps and five-second shared-store reconciliation, and a PostgreSQL advisory lease for detection/rollup passes.
 
 ## 1. Establish the pilot workload
 
@@ -32,18 +32,25 @@ The Compose deployment uses static addresses and host ports today. Exercise the 
 
 ## 3. Reduce the measured bottlenecks
 
-- [ ] Profile trace duration filtering, topology evidence, and Performance top endpoints with realistic history. Reduce scans and intermediate groups first. Evaluate a trace summary or projection if the duration filter still misses its latency budget.
-- [ ] Measure the implemented scope-isolated retries during a ClickHouse success followed by a PostgreSQL incident-write failure. Define the required durability and delivery semantics before introducing a persistent queue.
-- [ ] Qualify the console's sequenced Overview queries under expected console concurrency and verify overload responses do not amplify retry traffic.
-- [ ] Compare vertical scaling and two replicas on the same data at equal total CPU and memory. Use sustainable throughput, p95/p99, and database saturation to choose the topology. Split ingest, API, or background workers when the measurements show a need for independent scaling or failure isolation.
+- [ ] Profile trace duration filtering, topology evidence, and Performance top endpoints with realistic history. Evaluate bounding explicit list `from` windows (aligned with the 30-day analytics cap) and adding a trace summary or projection if duration filters still miss latency budgets.
+- [ ] Enforce per-project metric series cardinality caps and mirror the event pipeline's transient retry and `rejectRemaining` shutdown handling in the metrics pipeline.
+- [ ] Measure scope-isolated retries during a ClickHouse success followed by a PostgreSQL incident-write failure, and qualify the console's sequenced Overview queries under expected concurrency.
+- [ ] Compare vertical scaling and two replicas at equal CPU and memory before splitting ingest, API, or worker processes.
 
 Exit this phase when two repeated tests meet the pilot thresholds with the intended retained volume, and the results explain the cost and capacity of the chosen deployment. [Trace queries](../backend/internal/storage/clickhouse/traces/traces.go), [Topology queries](../backend/internal/storage/clickhouse/analytics/topology.go), [Overview queries](../frontend/src/features/overview/use-overview-data.ts)
 
-## 4. Deliver enterprise controls
+## 4. Expand AI tracing and operator workflows
 
-- [ ] Add OIDC sign-in and group-to-project role mapping. Cover offboarding and emergency administrator access. Add organization-level ownership when the deployment needs to manage multiple independent organizations.
-- [ ] Define token rotation and audit export workflows. Test project and environment isolation with regular users, operators, and ingest tokens across each supported signal.
-- [ ] Set recovery point and recovery time objectives with the pilot owner. Automate paired database backups, rehearse restore, and document failure triage, rollback, and credential rotation.
-- [ ] Continue the onboarding and incident workflow backlog with expiring account recovery, scoped incident rules, evaluation previews, and notification routing.
+- [ ] Roll out direct correlated spans and logs (`aidemo` contract) to one real AI service with `WARN`-level failure context, multi-service W3C `traceparent` propagation, and retrieval/tool/fallback/streaming spans.
+- [ ] Define role/environment gating, retention, and masking rules before enabling opt-in AI prompt/output capture on span attributes; keep production defaults metadata-only, and attach trace-linked answer-quality feedback on known bad cases.
+- [ ] Render the first waterfall page progressively while remaining pages load if large-trace load times hinder investigations.
+- [ ] Add runnable onboarding examples and operator runbooks for exporter failures, token rotation, retained-data lookups, and project recovery.
+
+## 5. Deliver enterprise controls
+
+- [ ] Add OIDC sign-in and group-to-project role mapping, offboarding, emergency admin access, and multi-organization ownership when required.
+- [ ] Define token rotation and audit export workflows, and verify project/environment isolation across roles and signals.
+- [ ] Set RPO and RTO targets with the pilot owner; automate paired PostgreSQL and ClickHouse backups and rehearse restore, triage, rollback, and credential rotation.
+- [ ] Continue the onboarding and incident workflow backlog with expiring single-use account recovery, scoped incident rules, evaluation previews, and notification routing.
 
 Release after the pilot passes its load, isolation, rollout, and recovery tests. Preserve the two-database ownership boundaries in [Application structure](STRUCTURE.md) and update the [flow diagrams](diagrams.html) when an application flow changes.

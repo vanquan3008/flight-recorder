@@ -17,6 +17,8 @@ export function CreateProjectForm({ onCreated }: { onCreated?: (project: Project
   const { credential, session } = useAuth();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
+  const [slugTouched, setSlugTouched] = useState(false);
+  const effectiveSlug = slugTouched ? slug : slugFrom(name);
   const create = useMutation({
     mutationFn: (body: { name: string; slug: string; environment: string }) => api<{ project: Project }>("/api/v1/projects", credential, { method: "POST", body: JSON.stringify(body) }),
     onSuccess: async ({ project }) => {
@@ -24,13 +26,14 @@ export function CreateProjectForm({ onCreated }: { onCreated?: (project: Project
       session?.switchProject(project.id);
       setName("");
       setSlug("");
+      setSlugTouched(false);
       onCreated?.(project);
     },
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
-    create.mutate({ name: name.trim(), slug: slug || slugFrom(name), environment: String(values.get("environment") || "").trim() });
+    create.mutate({ name: name.trim(), slug: effectiveSlug.trim(), environment: String(values.get("environment") || "").trim() });
   };
   return (
     // Columns follow the form's own width: the first-project gate is a narrow panel even on a wide screen.
@@ -51,7 +54,7 @@ export function CreateProjectForm({ onCreated }: { onCreated?: (project: Project
         </label>
         <label>
           Slug
-          <input value={slug || slugFrom(name)} onChange={(event) => setSlug(event.target.value)} required maxLength={63} pattern="[a-z0-9][a-z0-9\-]*" placeholder="checkout" />
+          <input value={effectiveSlug} onChange={(event) => { setSlugTouched(true); setSlug(event.target.value); }} required maxLength={63} pattern="[a-z0-9][a-z0-9\-]*" placeholder="checkout" />
         </label>
         <label>
           First environment

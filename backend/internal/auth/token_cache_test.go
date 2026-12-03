@@ -264,3 +264,31 @@ func TestCachedTokenSourceWithByteCache(t *testing.T) {
 		t.Fatalf("expected key to be deleted from byteCache")
 	}
 }
+
+func TestCachedTokenSourcePreservesOriginalTTLAcrossSharedCache(t *testing.T) {
+	mock := &mockTokenSource{tokens: map[string]IngestToken{"tok-1": {ID: "tok-1", ProjectID: "proj-1"}}}
+	byteCache := &mockByteCache{data: make(map[string][]byte)}
+	now := time.Unix(1_700_000_000, 0)
+
+	primary := NewCachedTokenSource(mock, 30*time.Second, 8).WithByteCache(byteCache)
+	primary.now = func() time.Time { return now }
+	if _, err := primary.GetIngestToken(context.Background(), "tok-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	replica := NewCachedTokenSource(mock, 30*time.Second, 8).WithByteCache(byteCache)
+	now = now.Add(20 * time.Second)
+	replica.now = func() time.Time { return now }
+	if _, err := replica.GetIngestToken(context.Background(), "tok-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(15 * time.Second) // 35s after initial load (> 30s TTL)
+	replica.now = func() time.Time { return now }
+	if _, err := replica.GetIngestToken(context.Background(), "tok-1"); err != nil {
+		t.Fatal(err)
+	}
+	if calls := mock.calls.Load(); calls != 2 {
+		t.Fatalf("expected replica to reload after original 30s TTL elapsed, got %d DB calls", calls)
+	}
+}

@@ -29,9 +29,22 @@ func IssueAccessTokenWithOptions(secret []byte, userID string, now time.Time, tt
 	return token, expires, signError
 }
 
-// IssueIngestToken signs a telemetry sender's credential for one project.
+// IssueIngestToken signs a telemetry sender's credential for one project using default issuer/audience.
 func IssueIngestToken(secret []byte, projectID, tokenID string, now, expires time.Time) (string, error) {
-	return SignJWT(secret, Claims{Kind: TokenIngest, Subject: projectID, ID: tokenID, IssuedAt: now, ExpiresAt: expires})
+	return IssueIngestTokenWithOptions(secret, projectID, tokenID, now, expires, "", "")
+}
+
+// IssueIngestTokenWithOptions signs a telemetry sender's credential with custom issuer and audience.
+func IssueIngestTokenWithOptions(secret []byte, projectID, tokenID string, now, expires time.Time, issuer, audience string) (string, error) {
+	return SignJWT(secret, Claims{
+		Kind:      TokenIngest,
+		Subject:   projectID,
+		ID:        tokenID,
+		IssuedAt:  now,
+		ExpiresAt: expires,
+		Issuer:    issuer,
+		Audience:  audience,
+	})
 }
 
 // IngestTokenSource looks up the row behind an ingest token.
@@ -42,8 +55,14 @@ type IngestTokenSource interface {
 // AuthenticateIngestToken accepts a telemetry sender's JWT: the signature and expiry must hold and the
 // token must not have been revoked. The project it may write to is the one it was issued for.
 func AuthenticateIngestToken(ctx context.Context, secret []byte, source IngestTokenSource, raw string, now time.Time) (Principal, error) {
-	claims, verifyError := VerifyJWT(secret, raw, TokenIngest, now)
-	if verifyError != nil {
+	return AuthenticateIngestTokenWithOptions(ctx, [][]byte{secret}, source, raw, "", "", now)
+}
+
+// AuthenticateIngestTokenWithOptions verifies an ingest JWT against one or more candidate secrets
+// (supporting key rotation) and the configured issuer and audience.
+func AuthenticateIngestTokenWithOptions(ctx context.Context, secrets [][]byte, source IngestTokenSource, raw, issuer, audience string, now time.Time) (Principal, error) {
+	claims, verifyError := VerifyJWTWithIssuerAudienceKeys(secrets, raw, TokenIngest, issuer, audience, now)
+	if verifyError != nil || claims.ID == "" {
 		return Principal{}, ErrUnauthorized
 	}
 	token, lookupError := source.GetIngestToken(ctx, claims.ID)

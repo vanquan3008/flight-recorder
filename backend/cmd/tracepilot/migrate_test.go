@@ -24,14 +24,13 @@ func TestMigrationRejectsInvalidArgumentsBeforeLoadingConfiguration(t *testing.T
 		command  string
 		database string
 	}{
-		{"", ""}, {"all extra", ""}, {"status extra", ""}, {"down", ""},
+		{"", ""}, {"all", ""}, {"all extra", ""}, {"status extra", ""}, {"down", ""},
 		{"down 0", ""}, {"down -1", ""}, {"drop", ""}, {"postgres", ""},
-		{"postgres down", ""}, {"postgres status extra", ""}, {"postgres all extra", ""},
+		{"postgres down", ""}, {"postgres status extra", ""}, {"postgres all", ""}, {"postgres all extra", ""},
 		{"clickhouse", ""}, {"clickhouse status extra", ""}, {"clickhouse all", ""},
 		{"clickhouse down 1", ""}, {"clickhouse version", ""}, {"postgres backfill", ""},
 		{"down 1 extra", ""}, {"--unknown", ""},
 		{"status", "postgres"}, {"postgres down 2", "postgres"}, {"clickhouse status", "clickhouse"},
-		{"all", "all"}, {"postgres all", "all"},
 	} {
 		output.Reset()
 		if code := runMigrations(strings.Fields(test.command)); code != 2 {

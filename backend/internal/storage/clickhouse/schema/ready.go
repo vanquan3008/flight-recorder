@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
+	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/failures"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/logs"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/metrics"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/traces"
@@ -35,6 +36,7 @@ func (store *Schema) readySchema(ctx context.Context) error {
 	for _, check := range []string{
 		"SELECT " + logs.Columns + " FROM tracepilot_log_records LIMIT 0",
 		"SELECT " + traces.SpanColumns + " FROM tracepilot_spans LIMIT 0",
+		"SELECT " + failures.Columns + " FROM tracepilot_failure_events LIMIT 0",
 		"SELECT project_id, environment_id, trace_id, started_at, ended_at FROM tracepilot_trace_index LIMIT 0",
 		"SELECT " + metrics.Columns + " FROM tracepilot_metric_points LIMIT 0",
 	} {

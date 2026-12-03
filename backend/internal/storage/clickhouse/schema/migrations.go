@@ -39,8 +39,10 @@ WHERE database = {database:String} AND name = 'tracepilot_schema_migrations'`,
 	if err != nil || len(tables) == 0 {
 		return state, err
 	}
-	journal, err := client.QueryRows[journalRow](ctx, store.client, `SELECT version, CAST(countIf(dirty = false) = 0 AS Bool) AS dirty
-FROM tracepilot_schema_migrations GROUP BY version ORDER BY version DESC LIMIT 1`, nil)
+	journal, err := client.QueryRows[journalRow](ctx, store.client, `
+	SELECT version, CAST(countIf(dirty = false) = 0 AS Bool) AS dirty
+	FROM tracepilot_schema_migrations
+	GROUP BY version ORDER BY version DESC LIMIT 1`, nil)
 	if err != nil {
 		return state, fmt.Errorf("read ClickHouse migration status: %w", err)
 	}

@@ -82,13 +82,10 @@ func connect(
 	}, nil
 }
 
-// Config returns the configuration used to initialize the client.
 func (client *Client) Config() config.ClickHouseConfig {
 	return client.configuration
 }
 
-// Close releases the connection pool.
-// Callers must stop database operations before closing the client.
 func (client *Client) Close() error {
 	if err := client.connection.Close(); err != nil {
 		return errors.New("close ClickHouse connection pool")
@@ -97,7 +94,6 @@ func (client *Client) Close() error {
 	return nil
 }
 
-// Ping verifies connectivity and authentication.
 func (client *Client) Ping(ctx context.Context) error {
 	requestContext, cancel := client.bounded(ctx)
 	defer cancel()
@@ -113,7 +109,6 @@ func (client *Client) Ping(ctx context.Context) error {
 	return nil
 }
 
-// PoolStats returns the current connection pool statistics.
 func (client *Client) PoolStats() (
 	acquired int,
 	idle int,
@@ -126,8 +121,7 @@ func (client *Client) PoolStats() (
 		statistics.MaxOpenConns
 }
 
-// OnServer executes administrative operations using a temporary
-// connection pool connected to the default database.
+// OnServer executes administrative operations against the default server database.
 func (client *Client) OnServer(
 	ctx context.Context,
 	work func(context.Context, *Client) error,

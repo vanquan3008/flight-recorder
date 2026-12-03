@@ -138,11 +138,22 @@ func (q *Queries) GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (s
 }
 
 const getProjectByReference = `-- name: GetProjectByReference :one
-SELECT id, slug, name, created_at, updated_at, telemetry_retention_days FROM projects WHERE id::text = $1 OR slug = $1
+SELECT id, slug, name, created_at, updated_at, telemetry_retention_days FROM projects
+WHERE id = $1::uuid OR slug = $2
+ORDER BY id = $1::uuid DESC NULLS LAST
+LIMIT 1
 `
 
-func (q *Queries) GetProjectByReference(ctx context.Context, reference string) (Project, error) {
-	row := q.db.QueryRow(ctx, getProjectByReference, reference)
+type GetProjectByReferenceParams struct {
+	ID   *string
+	Slug string
+}
+
+// A reference is a project ID or slug; the caller passes id only when the reference is a UUID.
+// Comparing the uuid column with a uuid, not its text, keeps the primary key usable. A slug may
+// spell another project's UUID, so an ID match wins and nobody can shadow a project by its ID.
+func (q *Queries) GetProjectByReference(ctx context.Context, arg GetProjectByReferenceParams) (Project, error) {
+	row := q.db.QueryRow(ctx, getProjectByReference, arg.ID, arg.Slug)
 	var i Project
 	err := row.Scan(
 		&i.ID,
@@ -248,36 +259,6 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.LastLoginAt,
 	)
 	return i, err
-}
-
-const insertAuditEvent = `-- name: InsertAuditEvent :exec
-
-INSERT INTO audit_events (id, project_id, actor_user_id, action, target_type, target_id, detail)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-`
-
-type InsertAuditEventParams struct {
-	ID          string
-	ProjectID   *string
-	ActorUserID *string
-	Action      string
-	TargetType  string
-	TargetID    string
-	Detail      []byte
-}
-
-// Audit trail of control-plane changes
-func (q *Queries) InsertAuditEvent(ctx context.Context, arg InsertAuditEventParams) error {
-	_, err := q.db.Exec(ctx, insertAuditEvent,
-		arg.ID,
-		arg.ProjectID,
-		arg.ActorUserID,
-		arg.Action,
-		arg.TargetType,
-		arg.TargetID,
-		arg.Detail,
-	)
-	return err
 }
 
 const insertEnvironment = `-- name: InsertEnvironment :one
@@ -473,58 +454,6 @@ func (q *Queries) ListAllProjects(ctx context.Context) ([]Project, error) {
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TelemetryRetentionDays,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listAuditEvents = `-- name: ListAuditEvents :many
-SELECT id, project_id, actor_user_id, action, target_type, target_id, detail, created_at
-FROM audit_events
-WHERE project_id = $1
-  AND ($2::timestamptz IS NULL
-       OR created_at < $2
-       OR (created_at = $2 AND id < $3::uuid))
-ORDER BY created_at DESC, id DESC
-LIMIT $4::integer
-`
-
-type ListAuditEventsParams struct {
-	ProjectID *string
-	Before    *time.Time
-	CursorID  *string
-	RowLimit  int32
-}
-
-func (q *Queries) ListAuditEvents(ctx context.Context, arg ListAuditEventsParams) ([]AuditEvent, error) {
-	rows, err := q.db.Query(ctx, listAuditEvents,
-		arg.ProjectID,
-		arg.Before,
-		arg.CursorID,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AuditEvent{}
-	for rows.Next() {
-		var i AuditEvent
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.ActorUserID,
-			&i.Action,
-			&i.TargetType,
-			&i.TargetID,
-			&i.Detail,
-			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

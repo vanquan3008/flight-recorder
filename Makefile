@@ -2,7 +2,7 @@ SQLC_IMAGE := sqlc/sqlc:1.31.1
 GOIMPORTS_VERSION := v0.48.0
 GOIMPORTS := go -C backend run golang.org/x/tools/cmd/goimports@$(GOIMPORTS_VERSION) -local github.com/vanquan3008/tracepilot
 
-.PHONY: build test test-race bench-pipeline bench-postgres vet staticcheck vulncheck fmt fmt-check size-check sqlc-generate sqlc-vet sqlc-check web-install web-check web-test web-build web-dev web-ci ci run dev start migrate migrate-postgres migrate-clickhouse migrate-all migrate-status migrate-version clean
+.PHONY: build test test-race bench-pipeline bench-postgres vet staticcheck vulncheck fmt fmt-check size-check sqlc-generate sqlc-vet sqlc-check web-install web-check web-test web-build web-dev web-ci ci run dev start migrate migrate-postgres migrate-clickhouse migrate-status migrate-version clean
 
 FRONTEND_NPM := npm --prefix frontend
 
@@ -48,7 +48,7 @@ bench-pipeline:
 	go -C backend test -run '^$$' -bench '^BenchmarkSubmitBatch$$' -benchmem ./internal/ingest/pipeline
 
 bench-postgres:
-	TRACEPILOT_INTEGRATION_TEST=1 go -C backend test -run '^$$' -bench '^BenchmarkStoreEventsIntegration$$' -benchtime=5s ./internal/storage/postgres
+	TRACEPILOT_INTEGRATION_TEST=1 go -C backend test -run '^$$' -bench '^BenchmarkRecordFailuresIntegration$$' -benchtime=5s ./internal/storage/postgres/signals
 
 vet:
 	go -C backend vet ./...
@@ -83,7 +83,7 @@ run:
 
 dev: start
 
-start: migrate-all
+start: migrate-postgres migrate-clickhouse
 	$(MAKE) run
 
 migrate: migrate-postgres
@@ -93,9 +93,6 @@ migrate-postgres:
 
 migrate-clickhouse:
 	go -C backend run ./cmd/tracepilot migrate clickhouse up
-
-migrate-all:
-	go -C backend run ./cmd/tracepilot migrate all
 
 migrate-status:
 	go -C backend run ./cmd/tracepilot migrate postgres status

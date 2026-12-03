@@ -3,6 +3,7 @@ export { PageHeader, Panel, Badge, TimeCell, Empty, Loading, ErrorState, CopyBut
 export { FormField, FormAlert } from "./form-controls";
 export { PagedTable, PaginationBar, type PagedQuery, type TablePagination } from "./paged-table";
 export { useTimeWindow, TimeWindowFilter } from "./time-window";
+export { AutoRefreshControl } from "./auto-refresh";
 export { DetailLink, BackLink } from "./links";
 export { DataTable, LoadMore } from "./table";
 export { BottomSheet } from "./bottom-sheet";

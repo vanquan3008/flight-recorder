@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vanquan3008/tracepilot/internal/auth"
 	"github.com/vanquan3008/tracepilot/internal/config"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
@@ -25,7 +26,7 @@ func TestWebhookManagementAPIIntegration(t *testing.T) {
 	}
 	databaseURL := os.Getenv("TRACEPILOT_DATABASE_URL")
 	key := hex.EncodeToString([]byte(strings.Repeat("a", 32)))
-	database, openError := postgres.OpenWithWebhookEncryptionKey(context.Background(), config.DatabaseConfig{URL: databaseURL, MaxConnections: 4, MaxConnectionLifetime: time.Minute, MaxConnectionIdleTime: time.Minute, HealthCheckPeriod: time.Minute}, key)
+	database, openError := postgres.OpenWithOptions(context.Background(), config.DatabaseConfig{URL: databaseURL, MaxConnections: 4, MaxConnectionLifetime: time.Minute, MaxConnectionIdleTime: time.Minute, HealthCheckPeriod: time.Minute}, postgres.Options{WebhookEncryptionKey: key})
 	if openError != nil {
 		t.Fatal(openError)
 	}
@@ -39,7 +40,7 @@ func TestWebhookManagementAPIIntegration(t *testing.T) {
 	var webhookID string
 	t.Cleanup(func() {
 		if webhookID != "" {
-			_, _ = database.DeleteWebhook(context.Background(), projectID, webhookID)
+			_, _ = database.DeleteWebhook(context.Background(), projectID, webhookID, auth.Actor{})
 		}
 	})
 	bootstrap := newIntegrationAdmin(t, database)

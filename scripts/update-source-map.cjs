@@ -103,7 +103,8 @@ function renderFile(file, notes, statistics) {
   const previous = notes.get(escape(file));
   const id = previous?.id ?? `src-${file.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
   const kind = kindOf(file);
-  const test = /(?:_test\.go$|\.(?:test|spec)\.[jt]sx?$)/.test(file) || file.startsWith('frontend/e2e/');
+  const test = /(?:_test\.go$|\.(?:test|spec)\.[jt]sx?$)/.test(file) || file.startsWith('frontend/e2e/') ||
+    /^backend\/internal\/storage\/(?:postgres|clickhouse)\/integration\/(?:pgtest|chtest)\//.test(file);
   const generated = file.startsWith('backend/internal/storage/postgres/sqlc/');
   const symbols = statistics.symbols;
   const sourceLink = `../${file.split('/').map(encodeURIComponent).join('/')}`;

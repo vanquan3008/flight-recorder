@@ -26,6 +26,10 @@ func collectMetricPoints[T any](raw []*T, limit int, normalize func(*T) (telemet
 			continue
 		}
 		point.ID = metricPointID(point)
+		if err := point.Validate(); err != nil {
+			rejected++
+			continue
+		}
 		points = append(points, point)
 	}
 	return points, rejected
@@ -68,7 +72,7 @@ func (n *Normalizer) metricPoint(base telemetry.MetricDataPoint, resource *resou
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
 func histogramValues(point *telemetry.MetricDataPoint, count uint64, sum, minimum, maximum *float64) error {
-	if count > math.MaxInt64 || (sum != nil && !finite(*sum)) || (minimum != nil && !finite(*minimum)) || (maximum != nil && !finite(*maximum)) || (minimum != nil && maximum != nil && *minimum > *maximum) {
+	if count > math.MaxInt64 {
 		return errors.New("histogram aggregates are invalid")
 	}
 	signedCount := int64(count)

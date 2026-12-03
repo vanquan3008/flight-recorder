@@ -8,30 +8,64 @@ import (
 	sqlcstore "github.com/vanquan3008/tracepilot/internal/storage/postgres/sqlc"
 )
 
-// DeleteIncidentsBefore removes up to batchSize resolved or ignored incidents
-// with no activity since before, together with their evidence and history.
-func (store *PartitionStore) DeleteIncidentsBefore(ctx context.Context, before time.Time, batchSize int) (int64, error) {
-	deleted, deleteError := store.queries.DeleteExpiredIncidents(ctx, sqlcstore.DeleteExpiredIncidentsParams{Before: before, BatchSize: int32(batchSize)})
-	if deleteError != nil {
-		return 0, fmt.Errorf("delete expired incidents: %w", deleteError)
+func (store *MaintenanceStore) DeleteIncidentsBefore(ctx context.Context, before time.Time, batchSize int) (int64, error) {
+	limit, err := batchLimit(batchSize)
+	if err != nil {
+		return 0, err
+	}
+	return deleteInSteps(ctx, batchSize,
+		deleteStep{name: "incident occurrences", run: func(ctx context.Context) (int64, error) {
+			return store.queries.DeleteExpiredIncidentOccurrences(ctx, sqlcstore.DeleteExpiredIncidentOccurrencesParams{Before: before, BatchSize: limit})
+		}},
+		deleteStep{name: "incident evidence", run: func(ctx context.Context) (int64, error) {
+			return store.queries.DeleteExpiredIncidentEvidence(ctx, sqlcstore.DeleteExpiredIncidentEvidenceParams{Before: before, BatchSize: limit})
+		}},
+		// With their large histories gone, the cascade from here is status changes and replays.
+		deleteStep{name: "incidents", run: func(ctx context.Context) (int64, error) {
+			return store.queries.DeleteExpiredIncidents(ctx, sqlcstore.DeleteExpiredIncidentsParams{Before: before, BatchSize: limit})
+		}},
+	)
+}
+
+// deleteStep removes at most one batch of one kind of row.
+type deleteStep struct {
+	name string
+	run  func(context.Context) (int64, error)
+}
+
+func deleteInSteps(ctx context.Context, batchSize int, steps ...deleteStep) (int64, error) {
+	var deleted int64
+	for _, step := range steps {
+		removed, err := step.run(ctx)
+		deleted += removed
+		if err != nil {
+			return deleted, fmt.Errorf("delete expired %s: %w", step.name, err)
+		}
+		if removed >= int64(batchSize) {
+			return deleted, nil
+		}
 	}
 	return deleted, nil
 }
 
-// DeleteAuditBefore removes up to batchSize control-plane audit events (accounts, projects,
-// members, ingest tokens) older than before.
-func (store *PartitionStore) DeleteAuditBefore(ctx context.Context, before time.Time, batchSize int) (int64, error) {
-	deleted, deleteError := store.queries.DeleteExpiredAuditEvents(ctx, sqlcstore.DeleteExpiredAuditEventsParams{Before: before, BatchSize: int32(batchSize)})
+func (store *MaintenanceStore) DeleteAuditBefore(ctx context.Context, before time.Time, batchSize int) (int64, error) {
+	limit, err := batchLimit(batchSize)
+	if err != nil {
+		return 0, err
+	}
+	deleted, deleteError := store.queries.DeleteExpiredAuditEvents(ctx, sqlcstore.DeleteExpiredAuditEventsParams{Before: before, BatchSize: limit})
 	if deleteError != nil {
 		return 0, fmt.Errorf("delete expired audit events: %w", deleteError)
 	}
 	return deleted, nil
 }
 
-// DeleteDeliveriesBefore removes up to batchSize finished webhook deliveries
-// last updated before before. Pending and sending deliveries are kept.
-func (store *PartitionStore) DeleteDeliveriesBefore(ctx context.Context, before time.Time, batchSize int) (int64, error) {
-	deleted, deleteError := store.queries.DeleteExpiredWebhookDeliveries(ctx, sqlcstore.DeleteExpiredWebhookDeliveriesParams{Before: before, BatchSize: int32(batchSize)})
+func (store *MaintenanceStore) DeleteDeliveriesBefore(ctx context.Context, before time.Time, batchSize int) (int64, error) {
+	limit, err := batchLimit(batchSize)
+	if err != nil {
+		return 0, err
+	}
+	deleted, deleteError := store.queries.DeleteExpiredWebhookDeliveries(ctx, sqlcstore.DeleteExpiredWebhookDeliveriesParams{Before: before, BatchSize: limit})
 	if deleteError != nil {
 		return 0, fmt.Errorf("delete expired webhook deliveries: %w", deleteError)
 	}

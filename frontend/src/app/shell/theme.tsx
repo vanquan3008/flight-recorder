@@ -27,7 +27,7 @@ function useTheme() {
     const apply = () => {
       const theme = resolveTheme(choice);
       document.documentElement.setAttribute("data-theme", theme);
-      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#f4f6f9" : "#0d1420");
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#f5f6f8" : "#0a0c10");
     };
     apply();
     if (choice !== "system" || typeof window.matchMedia !== "function") return;

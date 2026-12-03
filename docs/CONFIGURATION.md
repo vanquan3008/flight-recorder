@@ -56,7 +56,7 @@ not the value, so secrets do not end up in logs.
 | --- | --- | --- |
 | `app` | `TRACEPILOT_APP_` | Production mode, shutdown deadline, and listener TLS |
 | `http` | `TRACEPILOT_HTTP_` | API listener, CORS, trusted proxies, rate limits, query limits, and timeouts |
-| `database` | `TRACEPILOT_DATABASE_` | PostgreSQL URL, pool, session timeouts, migrations, and partitions |
+| `database` | `TRACEPILOT_DATABASE_` | PostgreSQL URL, pool, session timeouts, and migrations |
 | `clickhouse` | `TRACEPILOT_CLICKHOUSE_` | ClickHouse native addresses, TLS, credentials, pool, timeouts, compression, and log partitioning |
 | `auth` | `TRACEPILOT_AUTH_` | JWT secrets, token lifetimes, and cookies |
 | `cache` | `TRACEPILOT_CACHE_` | Cache driver, Redis connection, TTLs, and capacities |

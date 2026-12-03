@@ -110,9 +110,6 @@ func (n *Normalizer) numberPoints(base telemetry.MetricDataPoint, raw []*metrics
 		default:
 			return point, errors.New("metric value is required")
 		}
-		if !finite(value) || (base.IsMonotonic != nil && *base.IsMonotonic && value < 0) {
-			return point, errors.New("metric value is invalid")
-		}
 		point.Value = &value
 		return point, nil
 	})

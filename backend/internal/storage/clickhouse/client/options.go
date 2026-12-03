@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 
@@ -30,7 +31,7 @@ func driverOptions(configuration config.ClickHouseConfig, database string) (*cli
 		MaxOpenConns:    configuration.MaxConnections,
 		MaxIdleConns:    idle,
 		ConnMaxLifetime: configuration.ConnectionMaxLifetime,
-		Settings:        clickhouse.Settings{"max_execution_time": max(1, int(configuration.RequestTimeout.Seconds()))},
+		Settings:        clickhouse.Settings{"max_execution_time": executionSeconds(configuration.RequestTimeout)},
 	}
 	switch configuration.Compression {
 	case config.ClickHouseCompressionLZ4:
@@ -46,6 +47,28 @@ func driverOptions(configuration config.ClickHouseConfig, database string) (*cli
 		options.TLS = tlsConfiguration
 	}
 	return options, nil
+}
+
+// schemaSettings are the settings of one schema migration statement.
+//
+// Every connection carries max_execution_time from the request timeout, and the
+// server, not the client, enforces it. A migration such as 000012, which copies a
+// whole table with INSERT … SELECT, would be stopped there long before the
+// migration timeout the client waits for, leaving the journal dirty. The statement
+// therefore raises the limit to the migration timeout; query settings follow the
+// connection's and override them. A TTL change only applies to new data:
+// materializing it would rewrite historical parts.
+func schemaSettings(configuration config.ClickHouseConfig) Settings {
+	return Settings{
+		"max_execution_time":           executionSeconds(configuration.MigrationTimeout),
+		"materialize_ttl_after_modify": 0,
+	}
+}
+
+// executionSeconds converts a timeout to the whole seconds of max_execution_time,
+// at least one, since zero would mean no limit.
+func executionSeconds(timeout time.Duration) int {
+	return max(1, int(timeout.Seconds()))
 }
 
 // tlsSettings always verifies the server certificate.

@@ -18,7 +18,6 @@ import (
 
 const staleReplayCleanupTimeout = 5 * time.Second
 
-// buildMetricsPipeline constructs the metrics telemetry ingestion pipeline.
 func buildMetricsPipeline(
 	cfg config.Config,
 	storeMetrics func(context.Context, config.IngestionConfig, []telemetry.MetricDataPoint) error,
@@ -30,6 +29,7 @@ func buildMetricsPipeline(
 			QueueSize:     cfg.Queue.QueueSize,
 			QueueMaxBytes: cfg.Queue.QueueMaxBytes,
 			BatchSize:     cfg.Queue.BatchSize,
+			BatchTimeout:  cfg.Queue.BatchTimeout,
 			Workers:       cfg.Queue.Workers,
 			Metrics:       selfMetrics,
 		},
@@ -37,7 +37,6 @@ func buildMetricsPipeline(
 	)
 }
 
-// buildIngestionPipeline constructs the event telemetry ingestion pipeline.
 func buildIngestionPipeline(
 	cfg config.Config,
 	writer eventWriter,
@@ -59,7 +58,7 @@ func buildIngestionPipeline(
 	)
 }
 
-// buildReplaySubsystem initializes the replay service and cleans up any stale executions.
+// buildReplaySubsystem returns nil, and no error, when replay is disabled.
 func buildReplaySubsystem(
 	ctx context.Context,
 	cfg config.Config,
@@ -69,22 +68,19 @@ func buildReplaySubsystem(
 	if !cfg.Replay.Enabled {
 		return nil, nil
 	}
-
 	policy, err := replay.NewPolicy(cfg.Replay.AllowedHosts, cfg.Replay.AllowPrivate)
 	if err != nil {
-		logger.ErrorContext(ctx, "replay policy initialization failed", "error", err)
-		return nil, fmt.Errorf("init replay policy: %w", err)
+		return nil, fmt.Errorf("replay policy: %w", err)
 	}
-
 	executor, err := replay.NewExecutor(policy, cfg.Replay.Timeout, cfg.Replay.MaxResponseBytes, cfg.Replay.MaxConcurrent)
 	if err != nil {
-		logger.ErrorContext(ctx, "replay executor initialization failed", "error", err)
-		return nil, fmt.Errorf("init replay executor: %w", err)
+		return nil, fmt.Errorf("replay executor: %w", err)
 	}
 
+	// Executions a crashed process left running can never finish; a failed cleanup is retried
+	// at the next start and does not block this one.
 	cleanupCtx, cancel := context.WithTimeout(ctx, staleReplayCleanupTimeout)
 	defer cancel()
-
 	if failedCount, err := database.FailStaleReplayExecutions(cleanupCtx, cfg.Replay.Timeout); err != nil {
 		logger.WarnContext(ctx, "stale replay execution cleanup failed", "error", err)
 	} else if failedCount > 0 {
@@ -103,13 +99,11 @@ func buildOTLPReceiver(
 	tokenSource auth.IngestTokenSource,
 	catalog *scopeCatalog,
 ) *ingestotlp.Receiver {
-	secret := []byte(cfg.Auth.EffectiveIngestJWTSecret())
-	nowFn := time.Now
-
+	secrets := cfg.Auth.IngestVerificationSecrets()
+	issuer, audience := cfg.Auth.EffectiveIssuer(), cfg.Auth.EffectiveAudience()
 	authenticateOTLP := func(ctx context.Context, raw string) (auth.Principal, error) {
-		return auth.AuthenticateIngestToken(ctx, secret, tokenSource, raw, nowFn())
+		return auth.AuthenticateIngestTokenWithOptions(ctx, secrets, tokenSource, raw, issuer, audience, time.Now())
 	}
-
 	return ingestotlp.NewReceiver(cfg.Ingestion, pipe, metricsPipe, selfMetrics, authenticateOTLP).
 		WithScopes(catalog.Resolve).
 		WithTrustedProxies(cfg.HTTP.TrustedProxyPrefixes())
@@ -131,44 +125,18 @@ type databaseProbe interface {
 	Ready(context.Context) error
 }
 
-// buildReadinessCheck verifies that all core components and the database are ready.
+// buildReadinessCheck reports ready only when every component accepts work and both
+// databases answer with a current schema.
 func buildReadinessCheck(database databaseProbe, components ...namedReadyComponent) func(context.Context) error {
 	return func(ctx context.Context) error {
-		for _, comp := range components {
-			if comp.reporter == nil {
-				return fmt.Errorf("component %q is nil", comp.name)
+		for _, part := range components {
+			if part.reporter == nil || !part.reporter.Ready() {
+				return fmt.Errorf("component %q is not ready", part.name)
 			}
-			if !comp.reporter.Ready() {
-				return fmt.Errorf("component %q is not ready", comp.name)
-			}
-		}
-
-		if database == nil {
-			return fmt.Errorf("database probe is nil")
 		}
 		if err := database.Ready(ctx); err != nil {
 			return fmt.Errorf("database probe failed: %w", err)
 		}
-
 		return nil
-	}
-}
-
-// logStartup outputs the application startup banner and configuration warnings.
-func logStartup(logger *slog.Logger, cfg config.Config, version string) {
-	if logger == nil {
-		return
-	}
-
-	logger.Info("Starting TracePilot",
-		"version", version,
-		"http_address", cfg.HTTP.Address,
-		"otlp_grpc_address", cfg.Ingestion.GRPCAddress,
-		"otlp_http_address", cfg.Ingestion.HTTPAddress,
-		"replay_enabled", cfg.Replay.Enabled,
-	)
-
-	if cfg.App.TLS.CertificateFile == "" {
-		logger.Warn("OTLP listeners are plaintext; use TLS or terminate TLS before TracePilot")
 	}
 }

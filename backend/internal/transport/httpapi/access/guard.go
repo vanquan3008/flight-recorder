@@ -34,9 +34,10 @@ type Store interface {
 
 // Config holds the admission settings. The configuration loader validates and defaults them.
 type Config struct {
-	TokenSecret   []byte
-	TokenIssuer   string
-	TokenAudience string
+	TokenSecret          []byte
+	PreviousTokenSecrets [][]byte
+	TokenIssuer          string
+	TokenAudience        string
 	// The configured project keeps its configured environment without a lookup.
 	DefaultProjectID     string
 	DefaultEnvironmentID string
@@ -58,7 +59,7 @@ type Guard struct {
 	metrics *metrics.Registry
 	errors  api.Errors
 
-	tokenSecret          []byte
+	tokenSecrets         [][]byte
 	tokenIssuer          string
 	tokenAudience        string
 	defaultProjectID     string
@@ -83,12 +84,17 @@ type gate struct {
 }
 
 func New(configuration Config, store Store, logger *slog.Logger, registry *metrics.Registry) *Guard {
+	secrets := make([][]byte, 0, 1+len(configuration.PreviousTokenSecrets))
+	if len(configuration.TokenSecret) > 0 {
+		secrets = append(secrets, configuration.TokenSecret)
+	}
+	secrets = append(secrets, configuration.PreviousTokenSecrets...)
 	return &Guard{
 		store:   store,
 		metrics: registry,
 		errors:  api.Errors{Logger: logger},
 
-		tokenSecret:          configuration.TokenSecret,
+		tokenSecrets:         secrets,
 		tokenIssuer:          configuration.TokenIssuer,
 		tokenAudience:        configuration.TokenAudience,
 		defaultProjectID:     configuration.DefaultProjectID,
@@ -123,20 +129,20 @@ func (guard *Guard) Admit(route api.Route) http.HandlerFunc {
 	}
 }
 
-// scoped authenticates a request against its route's scope. An authenticated request then takes one
-// of a bounded number of slots and runs under a deadline, so API load can neither take every database
-// connection from ingestion nor hold one indefinitely.
 func (guard *Guard) scoped(scope string, pool gate, handle api.Handler) http.HandlerFunc {
 	return func(responseWriter http.ResponseWriter, request *http.Request) {
-		// The deadline starts before authentication: the user and environment lookups also wait for a
-		// pooled connection, and without it a request could wait there past every proxy timeout.
+		// 1. Bound total request lifetime before database-backed authentication
 		queryContext, cancel := context.WithTimeout(request.Context(), guard.requestTimeout)
 		defer cancel()
 		request = request.WithContext(queryContext)
+
+		// 2. Authenticate caller and resolve environment
 		principal, _, ok := guard.authenticate(responseWriter, request, scope)
 		if !ok || !guard.selectEnvironment(responseWriter, request, &principal) {
 			return
 		}
+
+		// 3. Acquire per-project and pool concurrency slots
 		projectContext, cancelProject := context.WithTimeout(request.Context(), gateWait)
 		releaseProject, projectError := pool.projects.Acquire(projectContext, principal.ProjectID, 1)
 		cancelProject()
@@ -151,20 +157,19 @@ func (guard *Guard) scoped(scope string, pool gate, handle api.Handler) http.Han
 			return
 		}
 		defer release()
+
+		// 4. Execute route handler
 		handle(responseWriter, request, principal)
 	}
 }
 
-// streaming authenticates a long-lived connection without holding a slot or the request deadline.
-// The connection ends when the access token expires or the caller loses access.
 func (guard *Guard) streaming(scope string, handle api.Handler) http.HandlerFunc {
 	return func(responseWriter http.ResponseWriter, request *http.Request) {
+		// 1. Authenticate caller and enforce strict non-expired token for streams
 		principal, claims, ok := guard.authenticate(responseWriter, request, scope)
 		if !ok {
 			return
 		}
-		// Token verification tolerates clock skew. A stream outlives any single request, so it starts
-		// only while the token is strictly unexpired.
 		if !time.Now().Before(claims.ExpiresAt) {
 			render.WriteAPIError(responseWriter, http.StatusUnauthorized, "TOKEN_EXPIRED", "authentication required")
 			return
@@ -172,14 +177,14 @@ func (guard *Guard) streaming(scope string, handle api.Handler) http.HandlerFunc
 		if !guard.selectEnvironment(responseWriter, request, &principal) {
 			return
 		}
+
+		// 2. Run stream until access expires or client disconnects
 		streamContext, cancel := guard.watchStream(request.Context(), principal, claims)
 		defer cancel()
 		handle(responseWriter, request.WithContext(streamContext), principal)
 	}
 }
 
-// public serves a route that needs no credentials under its own slot pool, so sign-ins cannot
-// exhaust the pool and are never starved by telemetry queries.
 func (guard *Guard) public(handle api.Handler) http.HandlerFunc {
 	return func(responseWriter http.ResponseWriter, request *http.Request) {
 		release, admitted := guard.admit(request.Context(), guard.signIns)
@@ -194,7 +199,6 @@ func (guard *Guard) public(handle api.Handler) http.HandlerFunc {
 	}
 }
 
-// admit takes a slot from pool, waiting briefly for one. The returned func frees the slot.
 func (guard *Guard) admit(ctx context.Context, pool gate) (func(), bool) {
 	start := time.Now()
 	timer := time.NewTimer(gateWait)
@@ -221,8 +225,12 @@ func writeOverloaded(responseWriter http.ResponseWriter) {
 	render.WriteAPIError(responseWriter, http.StatusServiceUnavailable, "OVERLOADED", "too many requests are running; retry shortly")
 }
 
-// ForgetProject drops a renamed project from the cache.
-func (guard *Guard) ForgetProject(projectID string) { guard.projects.forget(projectID) }
+// ForgetProject drops a renamed project (and any cached slug/reference keys) from the cache.
+func (guard *Guard) ForgetProject(projectID string) {
+	guard.projects.forgetWhere(func(project auth.Project) bool {
+		return project.ID == projectID
+	})
+}
 
 // ForgetRole drops a member whose role changed from the cache.
 func (guard *Guard) ForgetRole(projectID, userID string) {

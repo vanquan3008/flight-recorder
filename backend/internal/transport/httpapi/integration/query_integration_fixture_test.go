@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/config"
+	"github.com/vanquan3008/tracepilot/internal/domain/incident"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/query"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres"
@@ -16,12 +17,25 @@ import (
 // emptyTelemetry lets the metadata API tests run with just PostgreSQL.
 type emptyTelemetry struct{}
 
+// linkedTimeline serves incident timelines from PostgreSQL links alone, as if ClickHouse had
+// expired every event.
+type linkedTimeline struct{ database *postgres.Database }
+
 func postgresBackends(database *postgres.Database) httpapi.Backends {
 	return httpapi.Backends{
 		Access: database, Session: database, Users: database, Projects: database, ProjectRetention: database,
 		Members: database, IngestTokens: database, Incidents: database, Webhooks: database,
-		Traces: emptyTelemetry{}, Logs: emptyTelemetry{}, Services: emptyTelemetry{},
+		IncidentTimeline: linkedTimeline{database},
+		Traces:           emptyTelemetry{}, Logs: emptyTelemetry{}, Services: emptyTelemetry{},
 	}
+}
+
+func (timeline linkedTimeline) ListIncidentOccurrences(ctx context.Context, project, environment, incidentID string, limit int, before time.Time, beforeID string) ([]incident.Occurrence, error) {
+	return timeline.database.ListIncidentOccurrenceLinks(ctx, project, environment, incidentID, limit, before, beforeID)
+}
+
+func (timeline linkedTimeline) ListIncidentEvents(ctx context.Context, project, environment, incidentID string, limit int, after time.Time, afterID string) ([]incident.Event, error) {
+	return timeline.database.ListIncidentEventLinks(ctx, project, environment, incidentID, limit, after, afterID)
 }
 
 func (emptyTelemetry) ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, bool, error) {

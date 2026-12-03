@@ -31,3 +31,13 @@ it("keeps expanded content attached to its log when new live rows arrive", () =>
   expect(within(rows[1]).getByRole("button", { name: /Show all/ })).toBeTruthy();
   expect(within(rows[2]).getByRole("button", { name: "Show less" })).toBeTruthy();
 });
+
+it("sorts rows descending then ascending when sortValues are supplied", () => {
+  render(<DataTable headers={["Service", "Latency"]} sortValues={[["alpha", 20], ["beta", 100]]} rows={[["alpha", "20ms"], ["beta", "100ms"]]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Latency" }));
+  let rows = screen.getAllByRole("row");
+  expect(rows[1].textContent).toContain("beta");
+  fireEvent.click(screen.getByRole("button", { name: "Latency" }));
+  rows = screen.getAllByRole("row");
+  expect(rows[1].textContent).toContain("alpha");
+});

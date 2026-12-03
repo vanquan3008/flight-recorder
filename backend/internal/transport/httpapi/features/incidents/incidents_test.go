@@ -46,10 +46,10 @@ func TestReplayRouteExistsOnlyWithARunner(t *testing.T) {
 		}
 		return false
 	}
-	if hasReplay(New(nil, nil, nil, 0, nil)) {
+	if hasReplay(New(nil, nil, nil, nil, 0, nil)) {
 		t.Fatal("replay route mounted without a runner")
 	}
-	if !hasReplay(New(nil, nil, runner{}, 0, nil)) {
+	if !hasReplay(New(nil, nil, nil, runner{}, 0, nil)) {
 		t.Fatal("replay route missing with a runner")
 	}
 }
@@ -58,8 +58,23 @@ func TestIncidentAnalysisWithoutABackendIsNotImplemented(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/incidents/01900000-0000-7000-8000-000000000001/analysis", nil)
 	request.SetPathValue("incidentID", "01900000-0000-7000-8000-000000000001")
 	recorder := httptest.NewRecorder()
-	New(nil, nil, nil, 0, nil).getAnalysis(recorder, request, principal)
+	New(nil, nil, nil, nil, 0, nil).getAnalysis(recorder, request, principal)
 	if recorder.Code != http.StatusNotImplemented {
 		t.Fatalf("status = %d", recorder.Code)
+	}
+}
+
+func TestIncidentTimelinesWithoutABackendAreNotImplemented(t *testing.T) {
+	handler := New(nil, nil, nil, nil, 0, nil)
+	for name, list := range map[string]func(http.ResponseWriter, *http.Request, auth.Principal){
+		"occurrences": handler.listOccurrences, "events": handler.listEvents,
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/incidents/01900000-0000-7000-8000-000000000001/"+name, nil)
+		request.SetPathValue("incidentID", "01900000-0000-7000-8000-000000000001")
+		recorder := httptest.NewRecorder()
+		list(recorder, request, principal)
+		if recorder.Code != http.StatusNotImplemented {
+			t.Fatalf("%s: status = %d, want 501 instead of a nil backend call", name, recorder.Code)
+		}
 	}
 }

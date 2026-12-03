@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
-	"github.com/vanquan3008/tracepilot/internal/storage/postgres/pgvalue"
+	"github.com/vanquan3008/tracepilot/internal/storage/postgres/audit"
 	sqlcstore "github.com/vanquan3008/tracepilot/internal/storage/postgres/sqlc"
 )
 
@@ -23,10 +22,6 @@ const (
 	// A refresh session ends after sessionIdleTTL without a refresh, and never lasts past sessionMaxTTL.
 	sessionIdleTTL = 7 * 24 * time.Hour
 	sessionMaxTTL  = 30 * 24 * time.Hour
-
-	// Advisory lock keys serialize checks that span several rows.
-	membershipLockKey int64 = 7_203_411_005
-	adminLockKey      int64 = 7_203_411_006
 
 	singlePlatformAdminIndex = "users_single_platform_admin"
 )
@@ -73,22 +68,12 @@ func environmentFrom(row sqlcstore.Environment) auth.Environment {
 	return auth.Environment{ID: row.ID, ProjectID: row.ProjectID, Name: row.Name, CreatedAt: row.CreatedAt}
 }
 
-// audit records a control-plane change in the caller's transaction, so the change and its record commit together.
-func audit(ctx context.Context, queries *sqlcstore.Queries, projectID string, actor auth.Actor, action, targetType, targetID string, detail map[string]any) error {
-	if detail == nil {
-		detail = map[string]any{}
-	}
-	encoded, marshalError := json.Marshal(detail)
-	if marshalError != nil {
-		return fmt.Errorf("encode audit detail: %w", marshalError)
-	}
-	if insertError := queries.InsertAuditEvent(ctx, sqlcstore.InsertAuditEventParams{
-		ID: newID(), ProjectID: pgvalue.OrNil(projectID), ActorUserID: pgvalue.OrNil(actor.UserID),
-		Action: action, TargetType: targetType, TargetID: targetID, Detail: encoded,
-	}); insertError != nil {
-		return fmt.Errorf("record audit event: %w", insertError)
-	}
-	return nil
+// recordAudit appends a control-plane change in the caller's transaction, so the change and its
+// entry commit together.
+func recordAudit(ctx context.Context, queries *sqlcstore.Queries, projectID string, actor auth.Actor, action, targetType, targetID string, detail map[string]any) error {
+	return audit.Record(ctx, queries, audit.Entry{
+		ProjectID: projectID, Actor: actor, Action: action, TargetType: targetType, TargetID: targetID, Detail: detail,
+	})
 }
 
 // inTransaction runs work under one transaction with queries bound to it.
@@ -96,26 +81,4 @@ func (store *IdentityStore) inTransaction(ctx context.Context, work func(*sqlcst
 	return pgx.BeginFunc(ctx, store.pool, func(transaction pgx.Tx) error {
 		return work(store.queries.WithTx(transaction))
 	})
-}
-
-// ListAuditEvents returns a project's control-plane history, newest first.
-func (store *IdentityStore) ListAuditEvents(ctx context.Context, projectID string, filter auth.AuditFilter) ([]auth.AuditEvent, error) {
-	rows, queryError := store.queries.ListAuditEvents(ctx, sqlcstore.ListAuditEventsParams{
-		ProjectID: &projectID, Before: pgvalue.TimeOrNil(filter.Before), CursorID: pgvalue.OrNil(filter.CursorID), RowLimit: int32(filter.Limit + 1),
-	})
-	if queryError != nil {
-		return nil, fmt.Errorf("list audit events: %w", queryError)
-	}
-	events := make([]auth.AuditEvent, 0, len(rows))
-	for _, row := range rows {
-		event := auth.AuditEvent{
-			ID: row.ID, Action: row.Action, TargetType: row.TargetType, TargetID: row.TargetID, CreatedAt: row.CreatedAt,
-			ProjectID: pgvalue.StringOrEmpty(row.ProjectID), ActorUserID: pgvalue.StringOrEmpty(row.ActorUserID),
-		}
-		if unmarshalError := json.Unmarshal(row.Detail, &event.Detail); unmarshalError != nil {
-			return nil, fmt.Errorf("decode audit detail: %w", unmarshalError)
-		}
-		events = append(events, event)
-	}
-	return events, nil
 }

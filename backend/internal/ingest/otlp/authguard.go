@@ -7,12 +7,7 @@ import (
 	"time"
 )
 
-// badKeyTTL is how long a rejected key is remembered. It is short so a key that
-// is created right after a failed attempt is usable almost at once.
 const badKeyTTL = 5 * time.Second
-
-// maxGuardEntries bounds each table so a flood of distinct clients or keys
-// cannot grow memory.
 const maxGuardEntries = 4096
 
 // ErrThrottled is returned while a client is over its failed-authentication budget.
@@ -28,18 +23,7 @@ type clientFailures struct {
 	count       int
 }
 
-// authGuard keeps rejected credentials from becoming database load. Every OTLP
-// request is authenticated with a database lookup, so without it a client
-// sending junk keys occupies the pool that ingestion shares. It does two
-// things:
-//   - remembers recently rejected keys (by digest, never the key itself), so a
-//     retried bad key costs no lookup;
-//   - counts failures per client and, past the limit, answers without a lookup
-//     until the window ends. Only failures count, so a client with a valid key
-//     is unaffected until it also fails.
-//
-// Accepted keys are never cached: a revoked key must stop working at once.
-// A nil guard allows everything.
+// authGuard caches rejected token digests (never accepted keys) and rate-limits failing clients.
 type authGuard struct {
 	mu      sync.Mutex
 	now     func() time.Time

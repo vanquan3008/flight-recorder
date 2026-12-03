@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ErrorBoundary } from "../shared/ui";
 import { Welcome } from "./access/welcome";
 
@@ -7,8 +7,10 @@ const FlowPage = lazy(() => import("../features/flow/page").then((m) => ({ defau
 const IncidentPage = lazy(() => import("../features/operations/page").then((m) => ({ default: m.IncidentPage })));
 const OperationsPage = lazy(() => import("../features/operations/page").then((m) => ({ default: m.OperationsPage })));
 const LogsPage = lazy(() => import("../features/logs/page").then((m) => ({ default: m.LogsPage })));
+const MetricsPage = lazy(() => import("../features/metrics/page").then((m) => ({ default: m.MetricsPage })));
 const OverviewPage = lazy(() => import("../features/overview/page").then((m) => ({ default: m.OverviewPage })));
 const PerformancePage = lazy(() => import("../features/performance/page").then((m) => ({ default: m.PerformancePage })));
+const ServicesPage = lazy(() => import("../features/services/page").then((m) => ({ default: m.ServicesPage })));
 const SettingsPage = lazy(() => import("../features/settings/page").then((m) => ({ default: m.SettingsPage })));
 const TopologyPage = lazy(() => import("../features/topology/page").then((m) => ({ default: m.TopologyPage })));
 const TraceDetailPage = lazy(() => import("../features/traces/page").then((m) => ({ default: m.TraceDetailPage })));
@@ -23,9 +25,10 @@ function RouteLoading() {
 }
 
 export function AppRoutes({ isAuthenticated }: { isAuthenticated: boolean }) {
+  const { pathname } = useLocation();
   if (!isAuthenticated) {
     return (
-      <ErrorBoundary>
+      <ErrorBoundary key={pathname}>
         <Suspense fallback={<RouteLoading />}>
           <Routes>
             <Route path="/flow" element={<FlowPage />} />
@@ -36,10 +39,12 @@ export function AppRoutes({ isAuthenticated }: { isAuthenticated: boolean }) {
     );
   }
   return (
-    <ErrorBoundary>
+    <ErrorBoundary key={pathname}>
       <Suspense fallback={<RouteLoading />}>
         <Routes>
           <Route path="/overview" element={<OverviewPage />} />
+          <Route path="/services" element={<ServicesPage />} />
+          <Route path="/metrics" element={<MetricsPage />} />
           <Route path="/flow" element={<FlowPage />} />
           <Route path="/performance" element={<PerformancePage />} />
           <Route path="/traces" element={<TracesPage />} />

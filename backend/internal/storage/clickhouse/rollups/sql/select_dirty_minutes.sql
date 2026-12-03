@@ -18,6 +18,6 @@ LEFT JOIN (
     ON marks.project_id = done.project_id
    AND marks.environment_id = done.environment_id
    AND marks.minute = done.minute
-WHERE marks.marked > done.computed
+WHERE marks.marked > coalesce(done.computed, toDateTime64(0, 9, 'UTC'))
 ORDER BY minute
 LIMIT {limit:UInt32}

@@ -46,7 +46,7 @@ export function MembersSection() {
   const manager = canManageRole(actorRole);
   const failure = add.error || change.error || remove.error;
   return <Panel title="Members" meta={members.data ? `${members.data.data.length} in ${session.project?.project.name}` : undefined}>
-    <CreateForm title="Add a member" hint="The person needs an account first. Anyone can register; share the sign-up page with them first." onSubmit={submit}
+    <CreateForm title="Add a member" hint="The person needs an account first. Ask a platform administrator to create one in Accounts." onSubmit={submit}
       submit={{ pending: add.isPending, label: "Add member", pendingLabel: "Adding…" }}>
       <label>Account email<input type="email" name="email" required maxLength={254} placeholder="teammate@company.com" /></label>
       <label>Role<select name="role" defaultValue="user">{roles.map((role) => <option key={role} value={role}>{roleLabels[role]} — {roleHints[role]}</option>)}</select></label>

@@ -5,10 +5,33 @@ import (
 	"strings"
 )
 
-// These span rules derive the endpoint, request failure, and dependency that
-// ClickHouse stores with each span. They read only the span's own attributes.
+// These rules classify spans and derive their endpoint, request failure, and
+// dependency. Protocol classification reads only the span's own attributes.
 
 const spanKindClient = 3
+
+// SpanType classifies the operation independently of the transport span kind:
+// SERVER and CLIENT can also describe non-HTTP operations.
+func SpanType(attributes map[string]any, kind int32) EventType {
+	switch {
+	case firstAttributeText(attributes, "exception.type", "exception.message") != "":
+		return EventException
+	case firstAttributeText(attributes, "db.system.name", "db.system") != "":
+		return EventDatabase
+	case firstAttributeText(attributes, "rpc.system", "rpc.system.name", "rpc.method") != "":
+		return EventRPC
+	case firstAttributeText(attributes, "messaging.system") != "":
+		return EventMessage
+	case firstAttributeText(attributes, "http.request.method", "http.method", "http.route", "http.response.status_code", "http.status_code") != "":
+		switch kind {
+		case 2:
+			return EventHTTPServer
+		case spanKindClient:
+			return EventHTTPClient
+		}
+	}
+	return EventCustom
+}
 
 func SpanEndpoint(attributes map[string]any, name string) string {
 	if route := attributeText(attributes, "http.route"); route != "" {
@@ -39,8 +62,8 @@ func SpanRequestFailed(status string, attributes map[string]any) bool {
 }
 
 func SpanDependency(attributes map[string]any, kind int32) (dependencyType, dependencyName string) {
-	database := hasAttribute(attributes, "db.system") || hasAttribute(attributes, "db.system.name")
-	messaging := hasAttribute(attributes, "messaging.system")
+	database := firstAttributeText(attributes, "db.system.name", "db.system") != ""
+	messaging := firstAttributeText(attributes, "messaging.system") != ""
 	switch {
 	case database:
 		return "database", firstAttributeText(attributes, "db.namespace", "db.name", "server.address", "db.system.name", "db.system")
@@ -51,11 +74,6 @@ func SpanDependency(attributes map[string]any, kind int32) (dependencyType, depe
 	default:
 		return "", ""
 	}
-}
-
-func hasAttribute(attributes map[string]any, key string) bool {
-	_, found := attributes[key]
-	return found
 }
 
 // attributeText reads a value as text: strings as is, others as JSON.

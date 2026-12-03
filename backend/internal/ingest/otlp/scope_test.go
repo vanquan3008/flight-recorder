@@ -21,6 +21,11 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 )
 
+const (
+	projectAlpha = "01900000-0000-7000-8000-000000000011"
+	projectBeta  = "01900000-0000-7000-8000-000000000012"
+)
+
 type captureSubmitter struct{ events []telemetry.Event }
 
 func (submitter *captureSubmitter) Submit(_ context.Context, events []telemetry.Event) (int, int, error) {
@@ -36,12 +41,12 @@ func scopedServer(t *testing.T) (*Server, *captureSubmitter) {
 	configuration := normalizetest.Config()
 	configuration.MaxRequestBytes = 1 << 20
 	keys := map[string]auth.Principal{
-		"key-alpha":   {ProjectID: "project-alpha", Scopes: []string{"ingest"}},
-		"key-beta":    {ProjectID: "project-beta", Scopes: []string{"ingest"}},
-		"key-reader":  {ProjectID: "project-alpha", Scopes: []string{"read"}},
+		"key-alpha":   {ProjectID: projectAlpha, Scopes: []string{"ingest"}},
+		"key-beta":    {ProjectID: projectBeta, Scopes: []string{"ingest"}},
+		"key-reader":  {ProjectID: projectAlpha, Scopes: []string{"read"}},
 		"key-default": {ProjectID: configuration.ProjectID, Scopes: []string{"ingest"}},
 	}
-	environments := map[string][]string{"project-alpha": {"production", "staging"}, "project-beta": {"production"}}
+	environments := map[string][]string{projectAlpha: {"production", "staging"}, projectBeta: {"production"}}
 	receiver := NewReceiver(configuration, submitter, nil, metrics.New("test", "test", "test"), func(_ context.Context, key string) (auth.Principal, error) {
 		if principal, ok := keys[key]; ok {
 			return principal, nil
@@ -55,7 +60,7 @@ func scopedServer(t *testing.T) (*Server, *captureSubmitter) {
 		for _, name := range available {
 			if name == environment {
 				scope := configuration
-				scope.ProjectID, scope.EnvironmentName, scope.EnvironmentID = projectID, name, projectID+"/"+name
+				scope.ProjectID, scope.EnvironmentName, scope.EnvironmentID = projectID, name, telemetry.DeterministicID(time.Unix(1, 0), projectID, name)
 				return scope, nil
 			}
 		}
@@ -94,7 +99,7 @@ func TestKeysStoreTelemetryInTheirOwnProject(t *testing.T) {
 			t.Fatalf("%s: status %d body %s", key, recorder.Code, recorder.Body)
 		}
 	}
-	if len(submitter.events) != 2 || submitter.events[0].ProjectID != "project-alpha" || submitter.events[1].ProjectID != "project-beta" {
+	if len(submitter.events) != 2 || submitter.events[0].ProjectID != projectAlpha || submitter.events[1].ProjectID != projectBeta {
 		t.Fatalf("each key's telemetry must carry its own project: %+v", submitter.events)
 	}
 	if submitter.events[0].Environment != "production" {

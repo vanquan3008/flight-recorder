@@ -15,7 +15,7 @@ func TestMigrationConfigurationRequiresOnlySelectedDatabase(t *testing.T) {
 				t.Fatalf("%s migration requires the other database: %v", database, err)
 			}
 			if _, err := LoadMigrations("all"); err == nil {
-				t.Fatal("combined migration accepted a missing database URL")
+				t.Fatal("unsupported combined migration database was accepted")
 			}
 		})
 	}
@@ -42,19 +42,7 @@ func TestMigrationIgnoresUnrelatedConfiguration(t *testing.T) {
 			if _, err := LoadMigrations(database); err != nil {
 				t.Fatalf("%s migration parsed unrelated configuration: %v", database, err)
 			}
-			if _, err := LoadMigrations("all"); err == nil {
-				t.Fatal("combined migration ignored invalid database configuration")
-			}
 		})
-	}
-}
-
-func TestCombinedMigrationIgnoresApplicationConfiguration(t *testing.T) {
-	setTestEnvironment(t)
-	t.Setenv("TRACEPILOT_AUTH_ACCESS_TOKEN_TTL", "invalid")
-	t.Setenv("TRACEPILOT_HTTP_MAX_HEADER_BYTES", "invalid")
-	if _, err := LoadMigrations("all"); err != nil {
-		t.Fatalf("combined migration required application configuration: %v", err)
 	}
 }
 

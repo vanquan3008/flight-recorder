@@ -1,51 +1,52 @@
 package architecture
 
 import (
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
 
-const storageModule = "github.com/vanquan3008/tracepilot/internal/storage/postgres"
+const storageModule = moduleRoot + "/internal/storage/postgres"
 
 // storageFeatureImports lists which sibling packages each storage package may
 // use. Every store runs generated sqlc queries; only work that must share
 // another store's transaction crosses stores: ingest opens incidents, and
-// incidents queue webhook deliveries.
+// incidents queue webhook deliveries. Write paths may share pgbatch to send
+// generated statements together without moving SQL out of query files.
 var storageFeatureImports = map[string][]string{
 	"pgvalue":     {},
 	"pgbatch":     {},
-	"outbox":      {"pgvalue", "sqlc"},
+	"pglock":      {},
+	"audit":       {"pgvalue", "sqlc"},
+	"client":      {},
+	"detection":   {"pglock", "sqlc"},
+	"schema":      {"migrations", "sqlc"},
+	"integration": {".", "client", "migrations"},
+	"outbox":      {"pgvalue", "pgbatch", "sqlc"},
 	"incidents":   {"pgvalue", "pgbatch", "outbox", "sqlc"},
 	"signals":     {"pgvalue", "pgbatch", "incidents", "sqlc"},
-	"analytics":   {"pgvalue", "incidents", "outbox", "sqlc"},
-	"identity":    {"pgvalue", "sqlc"},
-	"webhooks":    {"pgvalue", "sqlc"},
+	"analytics":   {"pgvalue", "pgbatch", "incidents", "sqlc"},
+	"identity":    {"audit", "pglock", "pgvalue", "sqlc"},
+	"webhooks":    {"audit", "pgvalue", "sqlc"},
 	"replays":     {"pgvalue", "sqlc"},
-	"maintenance": {"sqlc"},
-	"migrations":  {},
+	"maintenance": {"pglock", "sqlc"},
+	"migrations":  {"pglock"},
 }
 
 func TestStorageFeatureDependencies(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate architecture test")
-	}
-	storageRoot := filepath.Join(filepath.Dir(filepath.Dir(currentFile)), "storage", "postgres")
+	storageRoot := filepath.Join(internalRoot(t), "storage", "postgres")
 	entries, readError := os.ReadDir(storageRoot)
 	if readError != nil {
 		t.Fatal(readError)
 	}
+	seen := make(map[string]bool, len(storageFeatureImports))
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == "sqlc" {
 			continue
 		}
+		seen[entry.Name()] = true
 		allowed, known := storageFeatureImports[entry.Name()]
 		if !known {
 			t.Errorf("storage package %s has no entry in storageFeatureImports", entry.Name())
@@ -57,36 +58,46 @@ func TestStorageFeatureDependencies(t *testing.T) {
 			}
 		}
 	}
+	for name := range storageFeatureImports {
+		if !seen[name] {
+			t.Errorf("storageFeatureImports has stale entry %s that no longer exists", name)
+		}
+	}
 }
 
-// storageImports returns the storage/postgres packages a directory imports,
+func TestStorageIntegrationHelpersStayOutOfRuntime(t *testing.T) {
+	root := internalRoot(t)
+	engines := []string{"postgres", "clickhouse"}
+	walkGoFiles(t, filepath.Dir(root), false, nil, func(path string) {
+		for _, engine := range engines {
+			fixtures := filepath.Join(root, "storage", engine, "integration") + string(filepath.Separator)
+			if strings.HasPrefix(path, fixtures) {
+				return
+			}
+		}
+		for _, imported := range parseFileImports(t, path) {
+			for _, engine := range engines {
+				if forbiddenImport(imported, "/internal/storage/"+engine+"/integration") {
+					t.Errorf("%s imports integration-only helper %s", path, imported)
+				}
+			}
+		}
+	})
+}
+
+// storageImports returns the storage/postgres packages a directory tree imports,
 // relative to storage/postgres; the composition root itself is reported as ".".
 func storageImports(t *testing.T, directory string) []string {
 	t.Helper()
-	files, globError := filepath.Glob(filepath.Join(directory, "*.go"))
-	if globError != nil {
-		t.Fatal(globError)
-	}
 	var imported []string
-	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
-		parsed, parseError := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-		if parseError != nil {
-			t.Fatal(parseError)
-		}
-		for _, spec := range parsed.Imports {
-			importPath, unquoteError := strconv.Unquote(spec.Path.Value)
-			if unquoteError != nil {
-				t.Fatal(unquoteError)
-			}
+	walkGoFiles(t, directory, false, nil, func(path string) {
+		for _, importPath := range parseFileImports(t, path) {
 			if importPath == storageModule {
 				imported = append(imported, ".")
 			} else if relative, inside := strings.CutPrefix(importPath, storageModule+"/"); inside {
 				imported = append(imported, relative)
 			}
 		}
-	}
+	})
 	return imported
 }

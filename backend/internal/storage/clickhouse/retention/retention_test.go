@@ -29,3 +29,11 @@ func TestPartitionEndCoversEveryGranularity(t *testing.T) {
 		}
 	}
 }
+
+func TestRetentionDeletesRunInTheBackground(t *testing.T) {
+	// A synchronous delete waits for its mutation, which on a large table outlasts the request
+	// timeout and leaves the rest of the sweep for the next run.
+	if setting, ok := backgroundDelete["lightweight_deletes_sync"]; !ok || setting != 0 {
+		t.Fatalf("lightweight_deletes_sync = %v (set %t), want 0", setting, ok)
+	}
+}

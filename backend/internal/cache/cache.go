@@ -76,15 +76,21 @@ func sanitizeRedisError(err error) string {
 		return ""
 	}
 	msg := err.Error()
-	if idx := strings.Index(msg, "redis://"); idx != -1 {
-		endIdx := strings.IndexAny(msg[idx:], " \t\r\n\"'")
-		var urlPart string
-		if endIdx == -1 {
-			urlPart = msg[idx:]
-		} else {
-			urlPart = msg[idx : idx+endIdx]
+	for _, scheme := range []string{"rediss://", "redis://"} {
+		for {
+			idx := strings.Index(msg, scheme)
+			if idx == -1 {
+				break
+			}
+			endIdx := strings.IndexAny(msg[idx:], " \t\r\n\"'")
+			var urlPart string
+			if endIdx == -1 {
+				urlPart = msg[idx:]
+			} else {
+				urlPart = msg[idx : idx+endIdx]
+			}
+			msg = strings.ReplaceAll(msg, urlPart, "[redacted]")
 		}
-		msg = strings.ReplaceAll(msg, urlPart, "[redacted]")
 	}
 	return msg
 }

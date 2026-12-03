@@ -1,5 +1,3 @@
-// Package analysis contains the read models for topology, metrics, incidents,
-// and evidence-backed root-cause hypotheses.
 package analysis
 
 import "time"

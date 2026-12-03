@@ -87,7 +87,9 @@ flowchart LR
 
 The root package assembles `access` and the features. `routes.go` defines `Backends` with a field
 for each consumer interface. `cmd/tracepilot` supplies the PostgreSQL adapter for metadata, the
-query service for telemetry and incident analysis, and the retention policy service for settings.
+query service for telemetry, incident timelines and incident analysis, and the retention policy
+service for settings. Incident timelines come from the query service because each page joins
+PostgreSQL occurrence links with the failure details stored in ClickHouse.
 
 Webhook, analysis insight, request performance, and incident analysis backends are optional. Their
 routes answer 501 when the corresponding dependency is nil.

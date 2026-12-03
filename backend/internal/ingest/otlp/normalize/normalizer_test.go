@@ -31,7 +31,8 @@ func TestNormalizeTraceRedactsBeforeReturningEvent(t *testing.T) {
 			normalizetest.StringKeyValue("service.name", "span-must-not-override-resource"),
 		},
 		Events: []*tracepb.Span_Event{{
-			Name: "exception",
+			TimeUnixNano: uint64(startedAt.UnixNano()),
+			Name:         "exception",
 			Attributes: []*commonpb.KeyValue{
 				normalizetest.StringKeyValue("exception.type", "SyntheticError"),
 				normalizetest.StringKeyValue("exception.message", "boom"),

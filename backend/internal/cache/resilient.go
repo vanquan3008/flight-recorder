@@ -8,15 +8,11 @@ import (
 	"time"
 )
 
-// CircuitBreakerState represents the operational state of the Redis circuit breaker.
 type CircuitBreakerState int32
 
 const (
-	// StateClosed: Redis is healthy and receiving all cache traffic.
-	StateClosed CircuitBreakerState = 0
-	// StateOpen: Redis is unavailable; all traffic immediately fails over to in-memory fallback.
-	StateOpen CircuitBreakerState = 1
-	// StateHalfOpen: Cooldown has elapsed; testing Redis with a probe request to verify recovery.
+	StateClosed   CircuitBreakerState = 0
+	StateOpen     CircuitBreakerState = 1
 	StateHalfOpen CircuitBreakerState = 2
 )
 
@@ -38,9 +34,7 @@ const (
 	defaultCooldown    = 10 * time.Second
 )
 
-// ResilientCache wraps a primary Redis cache with an in-memory fallback protected by a circuit breaker.
-// It guarantees zero downtime by degrading gracefully to the local in-memory cache whenever Redis fails,
-// and automatically resumes distributed caching once Redis recovers.
+// ResilientCache wraps a Redis primary with an in-memory fallback protected by a circuit breaker.
 type ResilientCache struct {
 	redis  *RedisCache
 	memory *MemoryCache
@@ -49,6 +43,7 @@ type ResilientCache struct {
 	mu                  sync.Mutex
 	state               atomic.Int32
 	consecutiveFailures atomic.Int32
+	halfOpenProbing     atomic.Bool
 	lastStateChange     time.Time
 	maxFailures         int32
 	cooldown            time.Duration
@@ -101,17 +96,13 @@ func (r *ResilientCache) State() CircuitBreakerState {
 	return CircuitBreakerState(r.state.Load())
 }
 
-// Get retrieves the value, preferring Redis when healthy and falling back to memory.
+// Get retrieves the value, preferring Redis when healthy and falling back to memory only when Redis fails or is open.
 func (r *ResilientCache) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	if r.shouldAttemptRedis() {
 		val, found, err := r.redis.Get(ctx, key)
 		if err == nil {
 			r.onSuccess()
-			if found {
-				return val, true, nil
-			}
-			// Cache miss in Redis: check memory fallback in case of recent local writes
-			return r.memory.Get(ctx, key)
+			return val, found, nil
 		}
 
 		r.onFailure(ctx, "read", key, err)
@@ -173,8 +164,11 @@ func (r *ResilientCache) shouldAttemptRedis() bool {
 	}
 
 	currentState := CircuitBreakerState(r.state.Load())
-	if currentState == StateClosed || currentState == StateHalfOpen {
+	if currentState == StateClosed {
 		return true
+	}
+	if currentState == StateHalfOpen {
+		return r.halfOpenProbing.CompareAndSwap(false, true)
 	}
 
 	// State is Open: check if cooldown has elapsed to transition to HalfOpen
@@ -185,6 +179,7 @@ func (r *ResilientCache) shouldAttemptRedis() bool {
 	// Double check state after lock acquisition
 	if CircuitBreakerState(r.state.Load()) == StateOpen {
 		if now.Sub(r.lastStateChange) >= r.cooldown {
+			r.halfOpenProbing.Store(true)
 			r.state.Store(int32(StateHalfOpen))
 			r.lastStateChange = now
 			r.logger.Info("redis circuit breaker entered HALF-OPEN state; probing connection")
@@ -198,6 +193,7 @@ func (r *ResilientCache) shouldAttemptRedis() bool {
 // onSuccess records a successful Redis call, recovering the circuit if it was open or half-open.
 func (r *ResilientCache) onSuccess() {
 	r.consecutiveFailures.Store(0)
+	r.halfOpenProbing.Store(false)
 
 	if CircuitBreakerState(r.state.Load()) != StateClosed {
 		r.mu.Lock()
@@ -222,6 +218,7 @@ func (r *ResilientCache) onFailure(ctx context.Context, op, key string, err erro
 
 	if currentState == StateHalfOpen {
 		// Probe failed in HalfOpen: trip immediately back to Open
+		r.halfOpenProbing.Store(false)
 		r.state.Store(int32(StateOpen))
 		r.lastStateChange = r.currentTime()
 		r.logger.WarnContext(ctx, "redis probe failed in half-open state; circuit breaker re-OPENED",

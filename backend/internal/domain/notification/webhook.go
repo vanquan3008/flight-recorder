@@ -1,6 +1,4 @@
-// Package notification defines the webhook configuration and delivery models.
-// Delivery intents are persisted by the storage transaction outbox; the
-// notification worker only claims and sends those intents.
+// Package notification defines webhook models and encrypted outbox secret helpers.
 package notification
 
 import (
@@ -43,8 +41,7 @@ type Webhook struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// WebhookRecord is the delivery-time view of a webhook. Secret is intentionally
-// kept out of Webhook because management responses must never expose it.
+// WebhookRecord is the delivery-time view carrying the secret (kept out of Webhook API responses).
 type WebhookRecord struct {
 	ID        string
 	ProjectID string
@@ -52,15 +49,39 @@ type WebhookRecord struct {
 	Secret    string
 }
 
-// IssuedWebhook contains the one-time secret returned after creation. The
-// secret is deliberately absent from Webhook and is never returned by reads.
+// IssuedWebhook contains the one-time secret returned only upon creation.
 type IssuedWebhook struct {
 	Webhook
 	Secret string `json:"secret"`
 }
 
-// DeliveryAttempt is the claimed, delivery-ready representation used by the
-// durable retry worker. It contains the decrypted secret only in memory.
+// DeliveryOutcome records the terminal or retryable result of a delivery attempt.
+type DeliveryOutcome struct {
+	DeliveryID string
+	WebhookID  string
+	ProjectID  string
+	// Attempt is the attempt number the delivery was claimed with. The store
+	// ignores an outcome whose lease expired and was claimed again, which shows
+	// as a higher attempt number on the delivery.
+	Attempt       int
+	HTTPStatus    int
+	LastError     string
+	Succeeded     bool
+	Permanent     bool
+	NextAttemptAt time.Time
+}
+
+// WebhookTestResult reports the immediate probe result of POST /webhooks/{id}/test.
+type WebhookTestResult struct {
+	WebhookID  string `json:"webhook_id"`
+	DeliveryID string `json:"delivery_id"`
+	Succeeded  bool   `json:"succeeded"`
+	HTTPStatus *int   `json:"http_status,omitempty"`
+	DurationMS int64  `json:"duration_ms"`
+	Error      string `json:"error,omitempty"`
+}
+
+// DeliveryAttempt holds a claimed delivery with its decrypted secret in memory.
 type DeliveryAttempt struct {
 	Delivery
 	ProjectID string
@@ -69,14 +90,12 @@ type DeliveryAttempt struct {
 	Payload   []byte
 }
 
-// WebhookFilter is used to list/paginate webhooks.
 type WebhookFilter struct {
 	Before   time.Time
 	CursorID string
 	Limit    int
 }
 
-// Delivery represents one outbound HTTP call attempt for a webhook.
 type Delivery struct {
 	ID            string    `json:"id"`
 	WebhookID     string    `json:"webhook_id"`
@@ -90,12 +109,23 @@ type Delivery struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-// DeliveryFilter is used to list deliveries.
 type DeliveryFilter struct {
 	WebhookID string
+	Status    string
 	Before    time.Time
 	CursorID  string
 	Limit     int
+}
+
+// NormalizeDeliveryStatus validates and normalizes optional delivery status filters.
+func NormalizeDeliveryStatus(value string) (string, bool) {
+	status := strings.ToLower(strings.TrimSpace(value))
+	switch status {
+	case "pending", "sending", "succeeded", "failed":
+		return status, true
+	default:
+		return "", false
+	}
 }
 
 // CreateWebhookParams is the input for creating a new webhook.
@@ -113,16 +143,52 @@ type UpdateWebhookParams struct {
 	Enabled *bool
 }
 
+// Normalize trims names/URLs and deduplicates event names while preserving order.
+func (p CreateWebhookParams) Normalize() CreateWebhookParams {
+	p.Name = strings.TrimSpace(p.Name)
+	p.URL = strings.TrimSpace(p.URL)
+	p.Events = normalizeEvents(p.Events)
+	return p
+}
+
+// Normalize trims names/URLs and deduplicates event names while preserving order.
+func (p UpdateWebhookParams) Normalize() UpdateWebhookParams {
+	p.Name = strings.TrimSpace(p.Name)
+	p.URL = strings.TrimSpace(p.URL)
+	p.Events = normalizeEvents(p.Events)
+	return p
+}
+
+func normalizeEvents(events []string) []string {
+	if len(events) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(events))
+	normalized := make([]string, 0, len(events))
+	for _, raw := range events {
+		event := strings.TrimSpace(raw)
+		if event == "" {
+			continue
+		}
+		if _, exists := seen[event]; exists {
+			continue
+		}
+		seen[event] = struct{}{}
+		normalized = append(normalized, event)
+	}
+	return normalized
+}
+
 func (p UpdateWebhookParams) Validate() error {
 	return (CreateWebhookParams{Name: p.Name, URL: p.URL, Events: p.Events}).Validate()
 }
 
 func (p CreateWebhookParams) Validate() error {
-	p.Name = strings.TrimSpace(p.Name)
+	p = p.Normalize()
 	if p.Name == "" || len(p.Name) > 128 {
 		return fmt.Errorf("%w: webhook name must be 1-128 characters", ErrInvalidWebhook)
 	}
-	parsed, parseError := url.ParseRequestURI(strings.TrimSpace(p.URL))
+	parsed, parseError := url.ParseRequestURI(p.URL)
 	if parseError != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" || strings.Contains(p.URL, "#") {
 		return fmt.Errorf("%w: webhook URL must be an HTTPS URL without credentials or fragments", ErrInvalidWebhook)
 	}

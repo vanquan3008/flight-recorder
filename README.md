@@ -14,12 +14,12 @@ TracePilot is a self-hosted observability platform for OpenTelemetry traces, log
 
 - Explore traces, correlate spans with logs, and follow incoming events in Live Tail.
 - View service topology and performance trends, investigate incidents, and review root-cause evidence.
-- Manage projects, environments, member roles, ingest tokens, and audit history.
+- Manage projects, environments, member roles, ingest tokens, and audit history: each project has its own trail, and the super administrator reads the platform trail of account changes.
 - Send signed webhooks and replay HTTP requests when those features are enabled.
 
 ## Architecture
 
-One Go process runs the OTLP receiver, the REST API, and the background workers. ClickHouse stores every log, span, and metric point. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, and replays. The exporter receives its acknowledgment only after ClickHouse stores the batch and the PostgreSQL transaction for its failures commits. Redis is optional and backs only the shared ingest-token cache.
+One Go process runs the OTLP receiver, the REST API, and the background workers. ClickHouse stores every log, span, and metric point. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. The exporter receives its acknowledgment only after ClickHouse stores the batch and the PostgreSQL transaction for its failures commits. Redis is optional and backs only the shared ingest-token cache.
 
 ![TracePilot architecture: producers send OTLP through the receiver, normalizer, and pipelines; logs.Persist writes telemetry to ClickHouse and failures to PostgreSQL; the console reads through the scope router and REST handlers, and Live Tail flows through live.Hub to SSE](docs/images/architecture-overview.svg)
 
@@ -74,13 +74,15 @@ $random.Dispose()
 ### 2. Migrate and start the backend
 
 ```powershell
-go -C backend run ./cmd/tracepilot migrate all
-if ($LASTEXITCODE -ne 0) { throw 'Database migration failed.' }
+go -C backend run ./cmd/tracepilot migrate postgres up
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL migration failed.' }
+go -C backend run ./cmd/tracepilot migrate clickhouse up
+if ($LASTEXITCODE -ne 0) { throw 'ClickHouse migration failed.' }
 
 go -C backend run ./cmd/tracepilot serve
 ```
 
-`migrate all` applies the PostgreSQL and ClickHouse schemas and checks both stores. With Make installed, `make start` or `make dev` runs the same two steps. Existing installations should review [schema migrations](#schema-migrations) before upgrading.
+`migrate postgres up` and `migrate clickhouse up` apply the PostgreSQL and ClickHouse schemas independently. With Make installed, `make start` or `make dev` runs both steps before starting the server. Existing installations should review [schema migrations](#schema-migrations) before upgrading.
 
 ### 3. Launch the console
 
@@ -133,7 +135,8 @@ test -e backend/.env || cp backend/.env.example backend/.env
 Edit the settings from step 1, then run:
 
 ```bash
-go -C backend run ./cmd/tracepilot migrate all &&
+go -C backend run ./cmd/tracepilot migrate postgres up &&
+  go -C backend run ./cmd/tracepilot migrate clickhouse up &&
   go -C backend run ./cmd/tracepilot serve
 ```
 
@@ -186,7 +189,7 @@ If readiness returns `503`, check both database connections and the migration st
 
 ### Try the refund policy AI tracing demo
 
-The pilot reads a refund policy from PostgreSQL and returns a trace ID with its answer. It sends spans and correlated logs directly to TracePilot. The Go log sender uses the standard library. [Current pilot diagram](docs/FLOW.md#refund-policy-demo) · [Service adoption checklist](docs/TRACEPILOT_TRACES_AND_LOGS_PLAN.md)
+The pilot reads a refund policy from PostgreSQL and returns a trace ID with its answer. It sends spans and correlated logs directly to TracePilot. The Go log sender uses the standard library. [Current pilot diagram](docs/FLOW.md#refund-policy-demo)
 
 Start TracePilot, select a project and environment, and create an ingest token as described above. Start a disposable PostgreSQL database for the demo.
 
@@ -328,7 +331,7 @@ docker compose -f deploy/compose.yaml ps -a
 
 Verify that `migrate` exited with code 0 and that both application containers are healthy. If startup fails, inspect `docker compose -f deploy/compose.yaml logs migrate tracepilot`.
 
-For a fresh database, create the super administrator interactively. The command records an audit event and succeeds only once. Every other account is created by the super administrator in the console.
+For a fresh database, create the super administrator interactively. The command records an audit event, visible in **Settings → Platform audit**, and succeeds only once. Every other account is created by the super administrator in the console.
 
 ```bash
 read -r -s -p 'Administrator password: ' ADMIN_PASSWORD
@@ -440,11 +443,18 @@ npm --prefix frontend run build
 
 The frontend build outputs to `frontend/dist`. For browser checks, see the Playwright workflow in [CI](.github/workflows/ci.yml).
 
-Database integration tests run against disposable stores. Set `TRACEPILOT_INTEGRATION_TEST=1` and `TRACEPILOT_DATABASE_URL` to use a migrated PostgreSQL test database. Migration integration tests create and drop their own databases, so their PostgreSQL test role needs `CREATE DATABASE`. Enable ClickHouse integration with `TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1` and `TRACEPILOT_CLICKHOUSE_TEST_ADDRESS` (a native `host:port`). Storage benchmarks run against the same server with `go -C backend test -run '^$' -bench . ./internal/storage/clickhouse/integration/`.
+Database integration tests run against disposable stores. Set `TRACEPILOT_INTEGRATION_TEST=1` and
+`TRACEPILOT_DATABASE_URL` to a disposable PostgreSQL test database. Feature and migration suites create
+and drop their own databases, so the PostgreSQL test role needs `CREATE DATABASE`. Enable ClickHouse
+integration with `TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1` and `TRACEPILOT_CLICKHOUSE_TEST_ADDRESS`
+(a native `host:port`). Integration tests and benchmarks live beside each storage feature; shared
+fixtures remain under `integration/pgtest` and `integration/chtest`. Run ClickHouse benchmarks with
+`go -C backend test -run '^$' -bench . ./internal/storage/clickhouse/...`, or use `make bench-postgres`
+for PostgreSQL incident occurrence writes.
 
 ### Project structure
 
-The Go backend receives telemetry and serves the API. The React console lets you explore traces, logs, metrics, and incidents. ClickHouse stores logs, traces, and metrics and serves their queries, rollups, and anomaly signals. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, and replays. [Application structure](docs/STRUCTURE.md)
+The Go backend receives telemetry and serves the API. The React console lets you explore traces, logs, metrics, and incidents. ClickHouse stores logs, traces, and metrics and serves their queries, rollups, and anomaly signals. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. [Application structure](docs/STRUCTURE.md)
 
 ### Schema migrations
 
@@ -453,7 +463,7 @@ The Go backend receives telemetry and serves the API. The React console lets you
 | PostgreSQL | `postgres up`, `postgres down STEPS`, `postgres status`, `postgres version` | [PostgreSQL migrations](backend/db/postgres/migrations/) | `schema_migrations` |
 | ClickHouse | `clickhouse up`, `clickhouse status` | [ClickHouse migrations](backend/db/clickhouse/migrations/) | `tracepilot_schema_migrations` |
 
-`migrate all` runs PostgreSQL, then ClickHouse, then verifies both schemas. It stops at the first failure. Each database retains its own applied versions. Rerun after resolving a connectivity error, or inspect and repair a dirty migration before retrying. Individual commands validate only their own database configuration. The legacy spelling `migrate postgres all` also selects both databases. `make migrate` is a PostgreSQL alias, and `make migrate-all` applies both schemas.
+Run `migrate postgres up` and `migrate clickhouse up` independently. Each database retains its own applied versions and validates only its own database configuration. Rerun a command after resolving a connectivity error, or inspect and repair a dirty migration before retrying. `make migrate` / `make migrate-postgres` runs PostgreSQL migrations, and `make migrate-clickhouse` runs ClickHouse migrations.
 
 Inspect the current and target versions, pending versions, and dirty state with these read-only commands.
 
@@ -471,9 +481,17 @@ The PostgreSQL baseline has no down migration. Inspect rollback SQL for later ve
 
 ClickHouse `000010` to `000013` rebuild `tracepilot_metric_points` with an hourly sort key and copy its rows. A test copy of 20 million points took two minutes. The copy runs under `TRACEPILOT_CLICKHOUSE_MIGRATION_TIMEOUT`; raise it for a larger table. Metric pages show only new points until the copy finishes, and the table briefly needs twice its disk space. If the copy fails, the journal is marked dirty: rerun step `000012` by hand (repeated rows merge), then record versions 12 and 13 as clean.
 
+Upgrading to PostgreSQL `000008`/`000009` and ClickHouse `000014` moves incident event details out of PostgreSQL. Apply them in this order:
+
+1. Run `migrate clickhouse up` to create `tracepilot_failure_events`. Running backends are unaffected.
+2. Stop every backend replica. Replicas from earlier releases still write envelopes to the `events` table that `000008` drops, and new replicas report not ready until PostgreSQL reaches `000009`. Exporters retry while the backend is down.
+3. Run `migrate postgres up`, then start the new backend.
+
+Existing envelopes are not copied, so occurrences recorded before the upgrade show only their incident's service, error type, and HTTP status in the timeline. Remove `TRACEPILOT_DATABASE_PARTITION_WINDOW_DAYS` and `TRACEPILOT_DATABASE_PARTITION_CHECK_INTERVAL` from `backend/.env`; they are no longer read. The `tracepilot_retention_backlog_events` and `tracepilot_retention_deleted_events_total` metrics are gone, because PostgreSQL no longer holds expiring events; alert on `tracepilot_retention_errors_total` instead.
+
 PostgreSQL `000005` allows at most one super administrator. Before upgrading a database that has several, keep one and remove `platform_admin` from the others, or the migration fails.
 
-Stop older backend replicas before enabling project retention. Run `migrate all` to add the PostgreSQL policy column. The ClickHouse runtime account needs `INSERT` and `SELECT` on every TracePilot table, and `ALTER DELETE` and `ALTER DROP PARTITION` on `tracepilot_log_records`, `tracepilot_spans`, `tracepilot_trace_index`, `tracepilot_metric_points`, `tracepilot_span_minutes`, `tracepilot_span_minute_marks`, and `tracepilot_span_minute_done` for retention. Existing projects inherit `TRACEPILOT_STORAGE_RETENTION_MAX_AGE` until their owner sets an override.
+Stop older backend replicas before enabling project retention. Run `migrate postgres up` (and `migrate clickhouse up` if needed) to add the PostgreSQL policy column. The ClickHouse runtime account needs `INSERT` and `SELECT` on every TracePilot table, and `ALTER DELETE` and `ALTER DROP PARTITION` on `tracepilot_log_records`, `tracepilot_spans`, `tracepilot_failure_events`, `tracepilot_trace_index`, `tracepilot_metric_points`, `tracepilot_span_minutes`, `tracepilot_span_minute_marks`, and `tracepilot_span_minute_done` for retention, and it must be able to read `system.parts` and `system.mutations`. Existing projects inherit `TRACEPILOT_STORAGE_RETENTION_MAX_AGE` until their owner sets an override.
 
 For SQL changes, add a new versioned migration, update the named queries, regenerate SQLC with `make sqlc-check`, adapt the storage layer, and test on a disposable database. Keep already-applied migration files intact. Update database constraints when changing incident statuses, severity levels, or supported webhook events.
 
@@ -528,13 +546,11 @@ To run a mixed workload, add `-projects 3 -metric-points-per-second 100`. The of
 
 </details>
 
-Release verification and known operational limits are tracked in [Release validation](docs/RELEASE_VALIDATION.md).
+Known operational limits are documented in [Application flow](docs/FLOW.md#12-known-limits).
 
 ### Development roadmap
 
-The [development roadmap](docs/ROADMAP.md) defines the sustained workload test, two-replica pilot, capacity work, and enterprise controls.
-
-See the [AI traces and logs plan](docs/TRACEPILOT_TRACES_AND_LOGS_PLAN.md) for the Go standard-library log sender and the [product roadmap](docs/PRODUCT_ROADMAP.md) for source boundaries, priorities, and release checks.
+The [development roadmap](docs/ROADMAP.md) defines the sustained workload test, two-replica pilot, capacity and AI tracing follow-ups, and enterprise controls.
 
 ## Reference
 

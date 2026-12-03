@@ -1,5 +1,5 @@
-// Package signals records the envelopes of failing spans and logs and the
-// incident occurrences they open. Telemetry itself is stored in ClickHouse.
+// Package signals records the incident occurrences that failing spans and logs open. The spans
+// and logs themselves are stored in ClickHouse.
 package signals
 
 import (

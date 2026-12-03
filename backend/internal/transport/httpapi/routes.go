@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vanquan3008/tracepilot/internal/application/notification"
 	"github.com/vanquan3008/tracepilot/internal/auth"
 	"github.com/vanquan3008/tracepilot/internal/config"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/access"
@@ -39,6 +40,7 @@ type Backends struct {
 	Insights         analysis.InsightsBackend
 	Performance      analysis.PerformanceBackend
 	Incidents        incidents.Backend
+	IncidentTimeline incidents.TimelineBackend
 	IncidentAnalysis incidents.AnalysisBackend
 	Webhooks         webhooks.Backend
 }
@@ -48,14 +50,20 @@ type Backends struct {
 func (server *Server) featureRoutes(configuration config.Config, dependencies Dependencies) []api.Route {
 	backends, logger := dependencies.Backends, dependencies.Logger
 	webhookStore := backends.Webhooks
-	if !configuration.Notifications.Enabled {
+	var webhookTester webhooks.Tester
+	if configuration.Notifications.Enabled {
+		webhookTester = dependencies.WebhookTester
+		if webhookTester == nil {
+			webhookTester = notification.NewService(nil, logger, notification.Config{Timeout: configuration.Notifications.RequestTimeout})
+		}
+	} else {
 		webhookStore = nil
 	}
 	features := []interface{ Routes() []api.Route }{
 		traces.New(backends.Traces, logger),
 		logs.New(backends.Logs, logger),
 		analysis.New(backends.Services, backends.Insights, backends.Performance, logger),
-		incidents.New(backends.Incidents, backends.IncidentAnalysis, dependencies.Replay, configuration.Replay.MaxRequestBytes, logger),
+		incidents.New(backends.Incidents, backends.IncidentTimeline, backends.IncidentAnalysis, dependencies.Replay, configuration.Replay.MaxRequestBytes, logger),
 		session.New(session.Config{
 			TokenSecret:     []byte(configuration.Auth.JWTSecret),
 			TokenIssuer:     configuration.Auth.EffectiveIssuer(),
@@ -68,11 +76,12 @@ func (server *Server) featureRoutes(configuration config.Config, dependencies De
 			TLS:             server.tlsCertificate != "",
 			TrustedProxies:  server.trustedProxies,
 		}, backends.Session, server.rateLimiter, logger),
-		projects.New(backends.Projects, backends.ProjectRetention, server.guard, configuration.Storage.Retention.MaxAge, logger),
+		projects.New(backends.Projects, backends.ProjectRetention, combinedProjectCache{guard: server.guard, scopes: dependencies.ScopeInvalidator}, configuration.Storage.Retention.MaxAge, logger),
 		members.New(backends.Members, server.guard, logger),
-		ingesttokens.New(backends.IngestTokens, []byte(configuration.Auth.EffectiveIngestJWTSecret()), dependencies.TokenInvalidator, logger),
+		ingesttokens.New(backends.IngestTokens, []byte(configuration.Auth.EffectiveIngestJWTSecret()), dependencies.TokenInvalidator, logger).
+			WithIssuerAudience(configuration.Auth.EffectiveIssuer(), configuration.Auth.EffectiveAudience()),
 		users.New(backends.Users, logger),
-		webhooks.New(webhookStore, logger),
+		webhooks.New(webhookStore, webhookTester, logger),
 		stream.New(dependencies.StreamHub),
 	}
 	var routes []api.Route
@@ -80,6 +89,29 @@ func (server *Server) featureRoutes(configuration config.Config, dependencies De
 		routes = append(routes, feature.Routes()...)
 	}
 	return routes
+}
+
+type combinedProjectCache struct {
+	guard  projects.Cache
+	scopes projects.Cache
+}
+
+func (cache combinedProjectCache) ForgetProject(projectID string) {
+	if cache.guard != nil {
+		cache.guard.ForgetProject(projectID)
+	}
+	if cache.scopes != nil {
+		cache.scopes.ForgetProject(projectID)
+	}
+}
+
+func (cache combinedProjectCache) ForgetEnvironments(projectID string) {
+	if cache.guard != nil {
+		cache.guard.ForgetEnvironments(projectID)
+	}
+	if cache.scopes != nil {
+		cache.scopes.ForgetEnvironments(projectID)
+	}
 }
 
 // RegisterAPIRoutes mounts the API routes through their admission, without the shared middleware, so

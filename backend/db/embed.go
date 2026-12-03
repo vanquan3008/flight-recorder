@@ -19,7 +19,7 @@ const (
 //go:embed postgres/migrations/*.sql clickhouse/migrations/*.sql
 var MigrationFiles embed.FS
 
-// Migration describes an embedded database migration.
+// Migration represents a single database migration.
 type Migration struct {
 	Version  uint
 	FilePath string

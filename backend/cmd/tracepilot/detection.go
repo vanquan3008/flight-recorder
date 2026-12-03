@@ -43,7 +43,11 @@ func detectionServiceFor(telemetry detectionTelemetry, metadata incidentPersiste
 		bind(telemetry.DetectServiceEvidence), bind(telemetry.DetectDependencyEvidence), bind(telemetry.DetectMetricEvidence))
 }
 
-const maxConcurrentDetection = 4
+const (
+	maxConcurrentDetection = 4
+	// scopeDetectionTimeout bounds one environment's detection pass.
+	scopeDetectionTimeout = 30 * time.Second
+)
 
 // rollupTimeout bounds the minute rollup refresh that runs before each detection pass.
 const rollupTimeout = 20 * time.Second
@@ -104,7 +108,7 @@ func buildObservabilityDetectionFunc(scopes *scopeCatalog, telemetry detectionTe
 					if ctx.Err() != nil {
 						return
 					}
-					scopeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+					scopeCtx, cancel := context.WithTimeout(ctx, scopeDetectionTimeout)
 					count, evaluateError := detectionServiceFor(telemetry, metadata, scope).Run(scopeCtx, now)
 					cancel()
 					mu.Lock()

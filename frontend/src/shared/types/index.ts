@@ -1,8 +1,4 @@
-// ── Pagination ─────────────────────────────────────────────────────────────────
-
 export interface Page<T> { data: T[]; next_cursor?: string }
-
-// ── Performance ────────────────────────────────────────────────────────────────
 
 export type PerformanceStats = {
   requests: number;
@@ -27,8 +23,6 @@ export type RequestPerformance = {
   services: PerformanceGroup[];
   endpoints: PerformanceGroup[];
 };
-
-// ── Traces ─────────────────────────────────────────────────────────────────────
 
 export type TraceSummary = {
   trace_id: string;
@@ -74,8 +68,6 @@ export type Span = {
 /** One page of a trace; next_cursor is present while more spans follow. */
 export type TraceDetail = { trace_id: string; spans: Span[]; next_cursor?: string };
 
-// ── Logs ───────────────────────────────────────────────────────────────────────
-
 export type LogRecord = {
   event_id: string;
   occurred_at: string;
@@ -91,8 +83,6 @@ export type LogRecord = {
   attributes?: unknown;
   dropped_attributes_count?: number;
 };
-
-// ── Incidents ──────────────────────────────────────────────────────────────────
 
 export type Incident = {
   id: string;
@@ -163,8 +153,6 @@ export type IncidentAnalysis = {
   }[];
 };
 
-// ── Topology ───────────────────────────────────────────────────────────────────
-
 export type TopologyNode = { id: string; type: string; name: string };
 export type TopologyEdge = {
   source_node_id: string;
@@ -178,8 +166,6 @@ export type TopologyEdge = {
 };
 export type Topology = { from: string; to: string; nodes: TopologyNode[]; edges: TopologyEdge[] };
 
-// ── Telemetry quality ──────────────────────────────────────────────────────────
-
 export type TelemetryQuality = {
   from: string;
   to: string;
@@ -188,4 +174,88 @@ export type TelemetryQuality = {
   logs: number;
   uncorrelated_logs: number;
   metric_points: number;
+};
+
+export type ServiceSummary = {
+  name: string;
+  trace_count: number;
+  request_count: number;
+  error_count: number;
+  error_rate: number;
+  average_latency_nanos: number;
+};
+
+export type ServiceDependency = {
+  service_name: string;
+  call_count: number;
+};
+
+export type ServiceDependenciesResponse = {
+  service: string;
+  dependencies: ServiceDependency[];
+};
+
+export type MetricExemplar = {
+  occurred_at: string;
+  value: number;
+  trace_id?: string;
+  span_id?: string;
+  attributes?: Record<string, unknown>;
+};
+
+export type MetricPoint = {
+  id: string;
+  name: string;
+  unit: string;
+  type: string;
+  service: string;
+  occurred_at: string;
+  value?: number;
+  count?: number;
+  sum?: number;
+  attributes: Record<string, unknown>;
+  exemplars: MetricExemplar[];
+};
+
+export type ReplayComparison = {
+  reason?: string;
+  content_type?: string;
+  response_bytes?: number;
+  body_truncated?: boolean;
+};
+
+export type ReplayExecution = {
+  id: string;
+  incident_id: string;
+  target: string;
+  status: string;
+  started_at?: string;
+  completed_at?: string;
+  duration_ns?: number;
+  http_status?: number;
+  comparison?: ReplayComparison;
+  created_by: string;
+  created_at: string;
+};
+
+export type ReplayResult = {
+  target: string;
+  status: string;
+  reason?: string;
+  http_status?: number;
+  duration: number;
+  content_type?: string;
+  response_bytes: number;
+  body_truncated: boolean;
+};
+
+export type LiveIncidentEvent = {
+  event_id: string;
+  service_name: string;
+  title: string;
+  severity: string;
+  error_type?: string;
+  error_message?: string;
+  occurred_at: string;
+  trace_id?: string;
 };

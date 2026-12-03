@@ -89,7 +89,7 @@ export function Welcome() {
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 aria-pressed={showPassword}
-                className="text-muted transition-colors hover:text-text focus:outline-none"
+                className="rounded text-muted transition-colors hover:text-text"
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >
                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}

@@ -1,78 +1,45 @@
 package architecture
 
 import (
-	"go/parser"
-	"go/token"
-	"io/fs"
 	"path/filepath"
-	"runtime"
-	"strconv"
-	"strings"
 	"testing"
 )
 
 func TestAdapterDependencies(t *testing.T) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate architecture test")
-	}
-	internalRoot := filepath.Dir(filepath.Dir(currentFile))
+	root := internalRoot(t)
 	for _, adapter := range []string{"config", "storage", "transport", "ingest"} {
-		assertNoImport(t, filepath.Join(internalRoot, "domain"), "/internal/"+adapter)
-		assertNoImport(t, filepath.Join(internalRoot, "application"), "/internal/"+adapter)
+		assertNoImport(t, filepath.Join(root, "domain"), "/internal/"+adapter)
+		assertNoImport(t, filepath.Join(root, "application"), "/internal/"+adapter)
 	}
 	for _, service := range []string{"application", "auth", "observability", "query"} {
-		assertNoImport(t, filepath.Join(internalRoot, "domain"), "/internal/"+service)
+		assertNoImport(t, filepath.Join(root, "domain"), "/internal/"+service)
 	}
-	assertNoImport(t, filepath.Join(internalRoot, "transport"), "/internal/storage")
-	assertNoImport(t, filepath.Join(internalRoot, "ingest"), "/internal/storage")
-	assertNoImport(t, filepath.Join(internalRoot, "storage"), "/internal/application")
-	assertNoImport(t, filepath.Join(internalRoot, "storage", "postgres"), "/internal/storage/clickhouse")
-	assertNoImport(t, filepath.Join(internalRoot, "storage", "clickhouse"), "/internal/storage/postgres")
-}
+	for _, foundation := range []string{"auth", "admission", "cache", "config", "observability"} {
+		for _, upper := range []string{"storage", "transport", "ingest", "application"} {
+			assertNoImport(t, filepath.Join(root, foundation), "/internal/"+upper)
+		}
+	}
+	for _, core := range []string{"auth", "admission", "config"} {
+		assertNoImport(t, filepath.Join(root, core), "/internal/cache")
+	}
+	for _, nonConfig := range []string{"auth", "admission", "observability"} {
+		assertNoImport(t, filepath.Join(root, "config"), "/internal/"+nonConfig)
+	}
 
-func assertNoImport(t *testing.T, root, forbiddenSuffix string) {
-	t.Helper()
-	walkError := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkError error) error {
-		if walkError != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
-			return walkError
-		}
-		parsed, parseError := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-		if parseError != nil {
-			return parseError
-		}
-		for _, imported := range parsed.Imports {
-			importPath, unquoteError := strconv.Unquote(imported.Path.Value)
-			if unquoteError != nil {
-				return unquoteError
-			}
-			if forbiddenImport(importPath, forbiddenSuffix) {
-				t.Errorf("%s imports forbidden adapter %s", path, importPath)
-			}
-		}
-		return nil
-	})
-	if walkError != nil {
-		t.Fatal(walkError)
-	}
-}
-
-func forbiddenImport(importPath, suffix string) bool {
-	if strings.HasPrefix(suffix, "/internal/") {
-		root := "github.com/vanquan3008/tracepilot" + suffix
-		return importPath == root || strings.HasPrefix(importPath, root+"/")
-	}
-	root := strings.TrimPrefix(suffix, "/")
-	return importPath == root || strings.HasPrefix(importPath, root+"/")
+	assertNoImport(t, filepath.Join(root, "transport"), "/internal/storage")
+	assertNoImport(t, filepath.Join(root, "ingest"), "/internal/storage")
+	assertNoImport(t, filepath.Join(root, "storage"), "/internal/application")
+	assertNoImport(t, filepath.Join(root, "storage", "postgres"), "/internal/storage/clickhouse")
+	assertNoImport(t, filepath.Join(root, "storage", "clickhouse"), "/internal/storage/postgres")
 }
 
 func TestForbiddenImportIncludesSubpackages(t *testing.T) {
-	for _, path := range []string{"github.com/vanquan3008/tracepilot/internal/storage", "github.com/vanquan3008/tracepilot/internal/storage/postgres"} {
+	for _, path := range []string{moduleRoot + "/internal/storage", moduleRoot + "/internal/storage/postgres"} {
 		if !forbiddenImport(path, "/internal/storage") {
 			t.Errorf("guard missed %s", path)
 		}
 	}
-	if forbiddenImport("github.com/vanquan3008/tracepilot/internal/storageextra", "/internal/storage") {
+	if forbiddenImport(moduleRoot+"/internal/storageextra", "/internal/storage") {
 		t.Fatal("guard matched a sibling package")
 	}
 }
