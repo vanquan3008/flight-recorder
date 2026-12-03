@@ -2,13 +2,12 @@ package webhooks
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/vanquan3008/tracepilot/internal/auth"
 	notificationdomain "github.com/vanquan3008/tracepilot/internal/domain/notification"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/pgvalue"
 	sqlcstore "github.com/vanquan3008/tracepilot/internal/storage/postgres/sqlc"
@@ -94,11 +93,11 @@ func (store *WebhookStore) ListWebhookDeliveries(ctx context.Context, projectID 
 }
 
 func newWebhookSecret() (string, error) {
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
+	token, err := auth.RandomToken(32)
+	if err != nil {
 		return "", fmt.Errorf("generate webhook secret: %w", err)
 	}
-	return "whsec_" + base64.RawURLEncoding.EncodeToString(bytes), nil
+	return "whsec_" + token, nil
 }
 
 func webhook(row sqlcstore.GetWebhookRow) notificationdomain.Webhook {

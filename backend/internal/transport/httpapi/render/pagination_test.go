@@ -76,14 +76,14 @@ func TestPathIdentifierValidation(t *testing.T) {
 	if !render.ValidTraceID("0123456789abcdef0123456789abcdef") {
 		t.Fatal("expected valid trace ID")
 	}
-	if render.ValidTraceID("0123456789abcdef") {
-		t.Fatal("accepted short trace ID")
+	if render.ValidTraceID("0123456789abcdef") || render.ValidTraceID("00000000000000000000000000000000") {
+		t.Fatal("accepted invalid trace ID")
 	}
 	if !render.ValidSpanID("0123456789abcdef") {
 		t.Fatal("expected valid span ID")
 	}
-	if render.ValidSpanID("0123456789abcdef0") {
-		t.Fatal("accepted oversized span ID")
+	if render.ValidSpanID("0123456789abcdef0") || render.ValidSpanID("0000000000000000") {
+		t.Fatal("accepted invalid span ID")
 	}
 }
 

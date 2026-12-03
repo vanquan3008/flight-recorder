@@ -108,8 +108,8 @@ func grpcToken(ctx context.Context) string {
 	if !exists {
 		return ""
 	}
-	if values := metadataValues.Get("authorization"); len(values) > 0 && strings.HasPrefix(values[0], "Bearer ") {
-		return strings.TrimSpace(strings.TrimPrefix(values[0], "Bearer "))
+	if values := metadataValues.Get("authorization"); len(values) > 0 {
+		return bearerToken(values[0])
 	}
 	return ""
 }

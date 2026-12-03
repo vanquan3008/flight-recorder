@@ -2,7 +2,6 @@ package render
 
 import (
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -153,14 +152,6 @@ func ParseDurationNanos(value string) (*int64, error) {
 	return &nanos, nil
 }
 
-func ValidHex(value string, length int) bool {
-	if len(value) != length {
-		return false
-	}
-	_, decodeError := hex.DecodeString(value)
-	return decodeError == nil
-}
-
 func RequireUUID(w http.ResponseWriter, value string) bool {
 	if telemetry.ValidUUID(value) {
 		return true
@@ -169,9 +160,9 @@ func RequireUUID(w http.ResponseWriter, value string) bool {
 	return false
 }
 
-func ValidTraceID(value string) bool { return ValidHex(value, 32) }
+func ValidTraceID(value string) bool { return telemetry.ValidTraceID(value) }
 
-func ValidSpanID(value string) bool { return ValidHex(value, 16) }
+func ValidSpanID(value string) bool { return telemetry.ValidSpanID(value) }
 
 func PathTraceID(w http.ResponseWriter, request *http.Request) (string, bool) {
 	traceID := strings.ToLower(request.PathValue("traceID"))

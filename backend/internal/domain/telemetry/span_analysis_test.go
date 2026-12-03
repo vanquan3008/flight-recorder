@@ -97,3 +97,27 @@ func TestSpanDependencyNamesDatabasesQueuesAndExternalCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestAttributeTextFormatsPrimitivesAndObjects(t *testing.T) {
+	attrs := map[string]any{
+		"str":    "ok",
+		"int":    42,
+		"int32":  int32(-5),
+		"int64":  int64(503),
+		"uint":   uint(7),
+		"uint32": uint32(8),
+		"uint64": uint64(9),
+		"bool":   true,
+		"float":  1000000.0,
+		"nil":    nil,
+	}
+	for key, want := range map[string]string{
+		"str": "ok", "int": "42", "int32": "-5", "int64": "503",
+		"uint": "7", "uint32": "8", "uint64": "9", "bool": "true",
+		"float": "1000000", "nil": "", "missing": "",
+	} {
+		if got := attributeText(attrs, key); got != want {
+			t.Errorf("attributeText(%q) = %q, want %q", key, got, want)
+		}
+	}
+}

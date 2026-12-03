@@ -85,7 +85,9 @@ func (guard *authGuard) failed(client, rawKey string, rememberKey bool) {
 	entry, found := guard.clients[client]
 	if !found || now.Sub(entry.windowStart) >= guard.window {
 		if !found && len(guard.clients) >= maxGuardEntries {
-			guard.makeRoomForClient(now)
+			evictEntries(guard.clients, maxGuardEntries, func(entry clientFailures) bool {
+				return now.Sub(entry.windowStart) >= guard.window
+			})
 		}
 		entry = clientFailures{windowStart: now}
 	}
@@ -93,38 +95,25 @@ func (guard *authGuard) failed(client, rawKey string, rememberKey bool) {
 	guard.clients[client] = entry
 	if rememberKey {
 		if len(guard.badKeys) >= maxGuardEntries {
-			guard.makeRoomForKey(now)
+			evictEntries(guard.badKeys, maxGuardEntries, func(expires time.Time) bool {
+				return !now.Before(expires)
+			})
 		}
 		guard.badKeys[sha256.Sum256([]byte(rawKey))] = now.Add(badKeyTTL)
 	}
 }
 
-// makeRoomForClient drops expired windows, then one arbitrary entry if the
-// table is still full.
-func (guard *authGuard) makeRoomForClient(now time.Time) {
-	for client, entry := range guard.clients {
-		if now.Sub(entry.windowStart) >= guard.window {
-			delete(guard.clients, client)
+// evictEntries drops expired entries, then arbitrary entries until size is below limit.
+func evictEntries[K comparable, V any](entries map[K]V, limit int, expired func(V) bool) {
+	for key, value := range entries {
+		if expired(value) {
+			delete(entries, key)
 		}
 	}
-	for client := range guard.clients {
-		if len(guard.clients) < maxGuardEntries {
+	for key := range entries {
+		if len(entries) < limit {
 			return
 		}
-		delete(guard.clients, client)
-	}
-}
-
-func (guard *authGuard) makeRoomForKey(now time.Time) {
-	for digest, expires := range guard.badKeys {
-		if !now.Before(expires) {
-			delete(guard.badKeys, digest)
-		}
-	}
-	for digest := range guard.badKeys {
-		if len(guard.badKeys) < maxGuardEntries {
-			return
-		}
-		delete(guard.badKeys, digest)
+		delete(entries, key)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/config"
-	"github.com/vanquan3008/tracepilot/internal/domain/telemetry/telemetrytest"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 )
@@ -39,8 +38,8 @@ func DropDatabase(t testing.TB, configuration config.ClickHouseConfig) {
 }
 
 const (
-	Project     = telemetrytest.Project
-	Environment = telemetrytest.Environment
+	Project     = "01900000-0000-7000-8000-000000000001"
+	Environment = "01900000-0000-7000-8000-000000000002"
 )
 
 // Fixture is the joined store plus a raw client for statements the stores do not expose.

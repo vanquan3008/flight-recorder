@@ -22,8 +22,6 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi"
 )
 
-// app is one TracePilot server: the stores it opened, the ingestion pipelines it drains on
-// shutdown, and the components it supervises while it runs.
 type app struct {
 	cfg        config.Config
 	logger     *slog.Logger
@@ -34,14 +32,15 @@ type app struct {
 	components []component
 }
 
-// newApp opens the stores and wires every service. Nothing runs until run is called; close
-// releases what newApp opened, also after a failed run.
 func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*app, error) {
+	// 1. Initialize metrics and verify both databases are migrated and reachable.
 	selfMetrics := metrics.New(version, commit, buildTime)
 	databases, err := openDatabases(ctx, cfg, selfMetrics)
 	if err != nil {
 		return nil, fmt.Errorf("initialize storage: %w", err)
 	}
+
+	// 2. Wire collaborators; release opened connections if any wiring step fails.
 	server := &app{cfg: cfg, logger: logger, databases: databases}
 	if err := server.wire(ctx, selfMetrics); err != nil {
 		server.close()
@@ -53,9 +52,12 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*app, 
 func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) error {
 	cfg, logger := server.cfg, server.logger
 	database, telemetryStore := server.databases.postgres, server.databases.clickhouse
+
+	// 1. Export PostgreSQL and ClickHouse pool saturation gauges.
 	selfMetrics.WatchPool(database.PoolSnapshot)
 	selfMetrics.WatchClickHousePool(telemetryStore.PoolStats)
 
+	// 2. Initialize optional request replay and shared cache before token/scope consumers.
 	replayService, err := buildReplaySubsystem(ctx, cfg, database, logger)
 	if err != nil {
 		return fmt.Errorf("initialize replay: %w", err)
@@ -64,13 +66,14 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 		return fmt.Errorf("initialize cache: %w", err)
 	}
 
-	// Reads: project retention applies to every telemetry query.
+	// 3. Read path: enforce per-project retention cutoffs across every telemetry query.
 	policies := retention.NewPolicyService(database, cfg.Storage.Retention.MaxAge,
 		cfg.Cache.EffectiveScopeTTL(), cfg.Cache.EffectiveScopeLimit(), time.Now)
 	queries := telemetryquery.New(telemetryStore, telemetryStore, telemetryStore, telemetryStore, database, policies)
 
-	// Writes: OTLP → bounded pipelines → ClickHouse, with incident links in PostgreSQL.
-	scopes := newScopeCatalog(cfg.Ingestion, database)
+	// 4. Write path: resolve OTLP scopes, buffer through bounded pipelines, and stream persisted events over SSE.
+	scopes := newScopeCatalog(cfg.Ingestion, database).
+		withCache(cfg.Cache.EffectiveScopeTTL(), cfg.Cache.EffectiveScopeLimit())
 	server.events = buildIngestionPipeline(cfg, eventWriter{telemetry: telemetryStore, incidents: database}, scopes, selfMetrics)
 	server.points = buildMetricsPipeline(cfg, func(ctx context.Context, scope config.IngestionConfig, points []telemetry.MetricDataPoint) error {
 		return telemetryStore.StoreMetrics(ctx, scope.ProjectID, scope.EnvironmentID, points)
@@ -82,6 +85,7 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 	streamHub := live.NewHub(selfMetrics.ObserveLiveDropped)
 	server.events.SetOnPersist(streamHub.BroadcastEvents)
 
+	// 5. Notifications: start the outbox worker only when webhook delivery is enabled.
 	var webhooks *notification.Service
 	if cfg.Notifications.Enabled {
 		webhooks = notification.NewService(database, logger, notification.Config{
@@ -90,6 +94,7 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 		})
 	}
 
+	// 6. Assemble HTTP API backends and readiness dependencies; keep disabled optional services as nil interfaces.
 	dependencies := httpapi.Dependencies{
 		Logger:  logger,
 		Metrics: selfMetrics,
@@ -116,6 +121,7 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 		dependencies.WebhookTester = webhooks
 	}
 
+	// 7. Register critical network listeners and resilient background workers for supervision.
 	detect := buildObservabilityDetectionFunc(scopes, telemetryStore, database, selfMetrics, time.Now)
 	expiry, retentionSettings := retention.NewTelemetryMaintenance(database, telemetryStore), cfg.Storage.Retention
 	server.components = []component{
@@ -148,11 +154,16 @@ func retentionPolicy(settings config.RetentionConfig) retention.Policy {
 // fails, then drains the pipelines within the shutdown timeout. It returns the exit code.
 func (server *app) run(ctx context.Context) int {
 	logger, cfg := server.logger, server.cfg
+
+	// 1. Start ingestion worker pools before opening HTTP and OTLP listeners.
 	server.events.Start()
 	server.points.Start()
 	logStartup(logger, cfg)
 
+	// 2. Supervise servers and background workers until shutdown or a critical failure.
 	serveError := superviseComponents(ctx, logger, server.components)
+
+	// 3. Treat context cancellation after an OS signal as a normal shutdown.
 	if ctx.Err() != nil {
 		logger.Info("shutdown signal received")
 		// Components stop with context.Canceled on a signal; that is not a failure.
@@ -163,6 +174,7 @@ func (server *app) run(ctx context.Context) int {
 		logger.Error("runtime component failed", "error", serveError)
 	}
 
+	// 4. Drain buffered batches only after listeners have stopped accepting new traffic.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.App.ShutdownTimeout)
 	defer cancel()
 	logger.Info("draining processing pipelines", "timeout", cfg.App.ShutdownTimeout)
@@ -179,7 +191,9 @@ func (server *app) close() {
 	if server.cache != nil {
 		_ = server.cache.Close() // A cache that fails to close changes nothing for a stopping process.
 	}
-	server.databases.lifecycle.Close()
+	if server.databases != nil && server.databases.lifecycle != nil {
+		server.databases.lifecycle.Close()
+	}
 }
 
 // logStartup reports what the server listens on and warns about a plaintext deployment.

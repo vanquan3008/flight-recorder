@@ -81,20 +81,3 @@ func invalidEvent(message string) error {
 
 func validTraceID(value string, optional bool) bool { return validHexID(value, 32, optional) }
 func validSpanID(value string, optional bool) bool  { return validHexID(value, 16, optional) }
-
-func validHexID(value string, size int, optional bool) bool {
-	if value == "" {
-		return optional
-	}
-	if len(value) != size {
-		return false
-	}
-	nonzero := false
-	for _, character := range value {
-		if !(character >= '0' && character <= '9' || character >= 'a' && character <= 'f' || character >= 'A' && character <= 'F') {
-			return false
-		}
-		nonzero = nonzero || character != '0'
-	}
-	return nonzero
-}

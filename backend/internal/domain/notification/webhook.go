@@ -143,19 +143,19 @@ type UpdateWebhookParams struct {
 	Enabled *bool
 }
 
+func normalizeWebhookFields(name, rawURL string, events []string) (string, string, []string) {
+	return strings.TrimSpace(name), strings.TrimSpace(rawURL), normalizeEvents(events)
+}
+
 // Normalize trims names/URLs and deduplicates event names while preserving order.
 func (p CreateWebhookParams) Normalize() CreateWebhookParams {
-	p.Name = strings.TrimSpace(p.Name)
-	p.URL = strings.TrimSpace(p.URL)
-	p.Events = normalizeEvents(p.Events)
+	p.Name, p.URL, p.Events = normalizeWebhookFields(p.Name, p.URL, p.Events)
 	return p
 }
 
 // Normalize trims names/URLs and deduplicates event names while preserving order.
 func (p UpdateWebhookParams) Normalize() UpdateWebhookParams {
-	p.Name = strings.TrimSpace(p.Name)
-	p.URL = strings.TrimSpace(p.URL)
-	p.Events = normalizeEvents(p.Events)
+	p.Name, p.URL, p.Events = normalizeWebhookFields(p.Name, p.URL, p.Events)
 	return p
 }
 
@@ -231,17 +231,25 @@ func DecodeEncryptionKey(value string) ([]byte, error) {
 	return nil, errors.New("webhook encryption key must encode exactly 32 bytes (hex or base64)")
 }
 
-func EncryptSecret(key []byte, secret string) (string, error) {
+func newWebhookAEAD(key []byte) (cipher.AEAD, error) {
 	if len(key) != 32 {
-		return "", errors.New("webhook encryption key must be 32 bytes")
+		return nil, errors.New("webhook encryption key must be 32 bytes")
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return "", fmt.Errorf("create webhook cipher: %w", err)
+		return nil, fmt.Errorf("create webhook cipher: %w", err)
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", fmt.Errorf("create webhook AEAD: %w", err)
+		return nil, fmt.Errorf("create webhook AEAD: %w", err)
+	}
+	return gcm, nil
+}
+
+func EncryptSecret(key []byte, secret string) (string, error) {
+	gcm, err := newWebhookAEAD(key)
+	if err != nil {
+		return "", err
 	}
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
@@ -253,23 +261,16 @@ func EncryptSecret(key []byte, secret string) (string, error) {
 }
 
 func DecryptSecret(key []byte, value string) (string, error) {
-	if len(key) != 32 {
-		return "", errors.New("webhook encryption key must be 32 bytes")
-	}
 	if !strings.HasPrefix(value, "v1:") {
 		return "", errors.New("webhook secret has an unsupported format")
+	}
+	gcm, err := newWebhookAEAD(key)
+	if err != nil {
+		return "", err
 	}
 	encoded, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(value, "v1:"))
 	if err != nil {
 		return "", fmt.Errorf("decode webhook secret: %w", err)
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", fmt.Errorf("create webhook cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("create webhook AEAD: %w", err)
 	}
 	if len(encoded) < gcm.NonceSize() {
 		return "", errors.New("webhook secret is truncated")

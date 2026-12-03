@@ -262,3 +262,23 @@ func TestForgetEnvironmentsClearsNegativeCacheEntry(t *testing.T) {
 		t.Fatalf("expected new environment after ForgetProject, got scope=%+v err=%v", scope, err)
 	}
 }
+
+func TestScopeCatalogRespectsCustomCacheTTLAndLimit(t *testing.T) {
+	catalog, source, _ := newTestCatalog()
+	current := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	catalog.now = func() time.Time { return current }
+	catalog.withCache(5*time.Second, 1)
+
+	if _, err := catalog.Resolve(context.Background(), "alpha", "production"); err != nil {
+		t.Fatal(err)
+	}
+	lookups := source.lookups
+	current = current.Add(4 * time.Second)
+	if _, err := catalog.Resolve(context.Background(), "alpha", "production"); err != nil || source.lookups != lookups {
+		t.Fatalf("expected cached lookup before custom TTL expiry, lookups %d -> %d, err=%v", lookups, source.lookups, err)
+	}
+	current = current.Add(2 * time.Second)
+	if _, err := catalog.Resolve(context.Background(), "alpha", "production"); err != nil || source.lookups == lookups {
+		t.Fatalf("expected cache miss after custom TTL expiry, lookups stayed %d, err=%v", source.lookups, err)
+	}
+}
