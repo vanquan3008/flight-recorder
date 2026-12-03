@@ -192,14 +192,14 @@ export function OverviewPage() {
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="rounded-xl border border-glass-divider bg-glass-nested px-2.5 py-1.5">
                     <span className="block text-[10px] font-semibold uppercase text-faint">Orphan spans</span>
-                    <strong className={`font-mono text-sm ${quality.orphan_spans > 0 ? "text-amber-500" : "text-text"}`}>
-                      {quality.orphan_spans.toLocaleString()} / {quality.spans.toLocaleString()}
+                    <strong className={`font-mono text-sm ${(quality.orphan_spans ?? 0) > 0 ? "text-amber-500" : "text-text"}`}>
+                      {(quality.orphan_spans ?? 0).toLocaleString()} / {(quality.spans ?? 0).toLocaleString()}
                     </strong>
                   </div>
                   <div className="rounded-xl border border-glass-divider bg-glass-nested px-2.5 py-1.5">
                     <span className="block text-[10px] font-semibold uppercase text-faint">Uncorrelated logs</span>
-                    <strong className={`font-mono text-sm ${quality.uncorrelated_logs > 0 ? "text-amber-500" : "text-text"}`}>
-                      {quality.uncorrelated_logs.toLocaleString()} / {quality.logs.toLocaleString()}
+                    <strong className={`font-mono text-sm ${(quality.uncorrelated_logs ?? 0) > 0 ? "text-amber-500" : "text-text"}`}>
+                      {(quality.uncorrelated_logs ?? 0).toLocaleString()} / {(quality.logs ?? 0).toLocaleString()}
                     </strong>
                   </div>
                 </div>

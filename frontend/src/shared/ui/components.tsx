@@ -8,7 +8,7 @@ export function PageHeader({ title, children, action }: { title: string; childre
   return (
     <header className="page-header mb-3.5 flex flex-col justify-between gap-2 min-[901px]:flex-row min-[901px]:items-start">
       <div className="min-w-0">
-        <h1 className="mb-0.5 text-[22px] leading-tight font-semibold tracking-tight text-text">{title}</h1>
+        <h1 className="mb-0.5 w-fit max-w-full text-[22px] leading-tight font-semibold tracking-tight text-text">{title}</h1>
         <p className="m-0 max-w-3xl text-[13px] leading-relaxed text-muted">{children}</p>
       </div>
       {action}
