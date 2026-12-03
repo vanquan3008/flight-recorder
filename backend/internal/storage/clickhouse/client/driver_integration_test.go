@@ -189,7 +189,7 @@ func TestNullableColumnsAndNanosecondsRoundTripIntegration(t *testing.T) {
 	gauge := telemetry.MetricDataPoint{ID: telemetry.DeterministicID(at, "gauge"), ProjectID: chtest.Project, EnvironmentID: chtest.Environment,
 		MetricName: "queue.depth", MetricType: telemetry.MetricTypeGauge, ServiceName: "api", OccurredAt: at, Value: &value}
 	histogram := telemetry.MetricDataPoint{ID: telemetry.DeterministicID(at, "histogram"), ProjectID: chtest.Project, EnvironmentID: chtest.Environment,
-		MetricName: "latency", MetricType: telemetry.MetricTypeHistogram, ServiceName: "api", OccurredAt: at, StartedAt: at.Add(-time.Minute),
+		MetricName: "latency", MetricType: telemetry.MetricTypeHistogram, Temporality: "cumulative", ServiceName: "api", OccurredAt: at, StartedAt: at.Add(-time.Minute),
 		HistCount: &count, HistSum: &sum}
 	if err := store.StoreMetrics(ctx, chtest.Project, chtest.Environment, []telemetry.MetricDataPoint{gauge, histogram}); err != nil {
 		t.Fatal(err)
