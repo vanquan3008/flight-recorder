@@ -15,7 +15,7 @@ const tzOnlyFormat = new Intl.DateTimeFormat(undefined, {
   timeZoneName: "short",
 });
 
-const pad = (n: number, len = 2) => String(n).padStart(len, "0");
+export const pad = (n: number, len = 2) => String(n).padStart(len, "0");
 
 /** Formats timestamp to a clean, single-line technical ISO string: YYYY-MM-DD HH:mm:ss.SSS */
 export const formatTimeIso = (value?: string): string => {
@@ -73,6 +73,10 @@ export const formatPercent = (ratio: number): string => `${(ratio * 100).toFixed
 
 /** Formats a count with its noun, such as "1,204 requests" or "1 incident". */
 export const formatCount = (value: number, noun: string): string => `${value.toLocaleString("en")} ${noun}${value === 1 ? "" : "s"}`;
+
+/** Formats a finite number with bounded significant digits, returning fallback for non-finite values. */
+export const formatSignificant = (value: number, digits = 3, fallback = "0"): string =>
+  Number.isFinite(value) ? value.toLocaleString("en", { maximumSignificantDigits: digits }) : fallback;
 
 /** Pretty-prints unknown JSON; if the value is already a JSON string, re-indents it. */
 export const json = (value: unknown): string => {

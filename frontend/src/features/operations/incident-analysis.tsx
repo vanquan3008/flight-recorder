@@ -4,10 +4,10 @@ import { useMemo, useRef, useState } from "react";
 import { useAuth } from "../../shared/session";
 import { api } from "../../shared/api";
 import type { IncidentAnalysis, IncidentEvidence } from "../../shared/types";
-import { CopyButton, DetailLink, Empty, ErrorState, Loading } from "../../shared/ui";
+import { CopyButton, DetailLink, Empty, ErrorState, Loading, formatSignificant } from "../../shared/ui";
 import { secondaryButtonClass } from "../../shared/ui/styles";
 
-const number = (value: number) => Number.isFinite(value) ? value.toLocaleString("en", { maximumSignificantDigits: 7 }) : "—";
+const number = (value: number) => formatSignificant(value, 7, "—");
 const score = (value: number) => Number.isFinite(value) ? value.toFixed(2) : "—";
 const cardClass = "overflow-hidden rounded-2xl border border-line bg-surface-solid shadow-sm";
 

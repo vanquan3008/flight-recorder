@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { formatSignificant } from "../ui";
 
 /** A tiny trend line for a stat card with hover point feedback. */
 export function Sparkline({ values, tone = "var(--accent)" }: { values: number[]; tone?: string }) {
@@ -17,7 +18,7 @@ export function Sparkline({ values, tone = "var(--accent)" }: { values: number[]
   const line = values.map((value, index) => `${index === 0 ? "M" : "L"} ${x(index).toFixed(2)} ${y(value).toFixed(2)}`).join(" ");
   const area = `${line} L ${width} ${height} L 0 ${height} Z`;
   const id = `spark-${rawId.replace(/[^a-z0-9]/gi, "")}`;
-  const fmt = (v: number) => Number.isFinite(v) ? v.toLocaleString("en", { maximumSignificantDigits: 3 }) : "0";
+  const fmt = (v: number) => formatSignificant(v, 3, "0");
   return (
     <svg
       className="sparkline mb-0.5 h-5.5 w-14 shrink-0 overflow-visible"

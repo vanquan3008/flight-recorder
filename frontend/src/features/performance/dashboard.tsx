@@ -6,12 +6,12 @@ import { useAuth } from "../../shared/session";
 import { api, queryString } from "../../shared/api";
 import { Sparkline } from "../../shared/charts";
 import type { PerformanceBucket, PerformanceStats, RequestPerformance, TelemetryQuality } from "../../shared/types";
-import { DataTable, DetailLink, ErrorState, Panel, formatDuration } from "../../shared/ui";
+import { DataTable, DetailLink, ErrorState, Panel, formatDuration, formatSignificant } from "../../shared/ui";
 import { QualityDonut, ServiceErrorBars } from "./insights";
 import { PerformanceSkeleton } from "./skeleton";
 import { PerformanceTrend } from "./trend";
 
-const formatRate = (value: number) => value.toLocaleString("en", { maximumSignificantDigits: 3 });
+const formatRate = (value: number) => formatSignificant(value, 3);
 const percent = (value: number) => `${(value * 100).toFixed(2)}%`;
 const latency = (requests: number, nanos: number) => requests ? (nanos === 0 ? "0ms" : formatDuration(nanos)) : "—";
 const columns = (stats: PerformanceStats) => [
