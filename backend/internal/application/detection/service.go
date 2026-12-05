@@ -35,11 +35,9 @@ func NewService(store IncidentStore, detectors ...Detector) *Service {
 	return &Service{detectors: detectors, store: store}
 }
 
-// Run evaluates every detector for the minute-aligned window ending at now and
-// persists one incident per affected service. Any detector failure aborts the
-// run before anything is written, so a partial view never opens incidents. The
-// returned count is the number of services persisted so far.
+// Run evaluates all detectors for the minute ending at now and persists one incident per service.
 func (service *Service) Run(ctx context.Context, now time.Time) (int, error) {
+	// 1. Run all detectors first so partial failures abort before writing
 	end := now.UTC().Truncate(time.Minute)
 	byService := make(map[string][]analysis.Evidence)
 	for _, detector := range service.detectors {
@@ -51,6 +49,8 @@ func (service *Service) Run(ctx context.Context, now time.Time) (int, error) {
 			byService[detected.Service] = append(byService[detected.Service], detected.Item)
 		}
 	}
+
+	// 2. Persist incidents in deterministic service order
 	services := make([]string, 0, len(byService))
 	for name, evidence := range byService {
 		if len(evidence) > 0 {

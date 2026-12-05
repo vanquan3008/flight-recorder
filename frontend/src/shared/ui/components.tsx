@@ -1,16 +1,14 @@
 import { secondaryButtonClass } from "./styles";
-import { Component, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, Check, Copy, KeyRound, LoaderCircle, RefreshCw, WifiOff } from "lucide-react";
 import { APIError } from "../api";
 import { formatTime, formatTimeIso } from "./formatters";
-
-// ── Layout ─────────────────────────────────────────────────────────────────────
 
 export function PageHeader({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <header className="page-header mb-3.5 flex flex-col justify-between gap-2 min-[901px]:flex-row min-[901px]:items-start">
       <div className="min-w-0">
-        <h1 className="mb-0.5 text-[22px] leading-tight font-semibold tracking-tight text-text">{title}</h1>
+        <h1 className="mb-0.5 w-fit max-w-full text-[22px] leading-tight font-semibold tracking-tight text-text">{title}</h1>
         <p className="m-0 max-w-3xl text-[13px] leading-relaxed text-muted">{children}</p>
       </div>
       {action}
@@ -56,8 +54,6 @@ export function TimeCell({ value, className = "" }: { value?: string; className?
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty m-0 p-8 text-center text-sm text-muted flex items-center justify-center font-medium ">{children}</p>;
 }
-
-// ── Table ──────────────────────────────────────────────────────────────────────
 
 const skeletonWidths = [78, 64, 86, 52, 70];
 
@@ -107,8 +103,6 @@ export function Loading({ page = false }: { page?: boolean }) {
   );
 }
 
-// ── Error notice ───────────────────────────────────────────────────────────────
-
 type ErrorGuidance = {
   title: string;
   message: string;
@@ -146,7 +140,6 @@ function errorGuidance(error: unknown): ErrorGuidance {
         title: "TracePilot isn't responding",
         message: "The service is not reachable right now. Wait a moment and try again. If it keeps happening, contact your administrator.",
         statusText: "502 Bad Gateway",
-        hint: "go -C backend run ./cmd/tracepilot serve",
       };
     }
     if (error.status === 503 || error.status === 504) {
@@ -155,7 +148,6 @@ function errorGuidance(error: unknown): ErrorGuidance {
         title: "TracePilot is busy",
         message: "The service is temporarily overloaded. Wait a few seconds and try again.",
         statusText: `HTTP ${error.status}`,
-        hint: "go -C backend run ./cmd/tracepilot serve",
       };
     }
     return { kind: "error", title: "We couldn't load this view", message, statusText: `HTTP ${error.status}` };
@@ -166,7 +158,6 @@ function errorGuidance(error: unknown): ErrorGuidance {
       title: "No connection to TracePilot",
       message: "Check your network connection and try again. If you're online, the service may be down; contact your administrator.",
       statusText: "Connection refused",
-      hint: "go -C backend run ./cmd/tracepilot serve",
     };
   }
   return { kind: "error", title: "We couldn't load this view", message };
@@ -205,17 +196,17 @@ export function ErrorState({ error, retry, fullPage }: { error: unknown; retry?:
   const actions = (
     <>
       {retry && retryable && <button type="button" className="notice-btn inline-flex h-8.5 items-center justify-center gap-1.5 rounded-full bg-btn px-4 text-xs font-semibold text-btn-text hover:bg-btn-hover" onClick={retry}><RefreshCw size={13} aria-hidden="true" /> Retry</button>}
-      {fullPage && <a href="#/flow" className="notice-btn ghost inline-flex h-8.5 items-center justify-center rounded-full border border-glass-field-edge bg-glass-field px-4 text-xs font-semibold no-underline hover:bg-glass-field-focus">How it works</a>}
+      {fullPage && <a href="/flow" className="notice-btn ghost inline-flex h-8.5 items-center justify-center rounded-full border border-glass-field-edge bg-glass-field px-4 text-xs font-semibold no-underline hover:bg-glass-field-focus">How it works</a>}
     </>
   );
   return <Notice guidance={guidance} variant={fullPage ? "page" : "inline"} actions={actions} />;
 }
 
-// ── Utility controls ───────────────────────────────────────────────────────────
-
 /** Copies text and reports success or failure; clipboard access can be denied. */
 export function CopyButton({ value, label, compact = false }: { value: string; label: string; compact?: boolean }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
@@ -223,7 +214,8 @@ export function CopyButton({ value, label, compact = false }: { value: string; l
     } catch {
       setState("failed");
     }
-    window.setTimeout(() => setState("idle"), 2000);
+    window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setState("idle"), 2000);
   };
   return (
     <span className="copy-control inline-flex items-center gap-1">
@@ -236,8 +228,6 @@ export function CopyButton({ value, label, compact = false }: { value: string; l
     </span>
   );
 }
-
-// ── Error Boundary ────────────────────────────────────────────────────────────
 
 type ErrorBoundaryProps = {
   children: ReactNode;

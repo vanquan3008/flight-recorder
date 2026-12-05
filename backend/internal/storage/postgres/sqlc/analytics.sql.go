@@ -101,42 +101,6 @@ func (q *Queries) InsertDetectedEvidence(ctx context.Context, arg InsertDetected
 	return err
 }
 
-const insertObservabilityEvent = `-- name: InsertObservabilityEvent :exec
-INSERT INTO events (id, project_id, environment_id, service_name, event_type, occurred_at, severity, status,
-                    operation, error_type, error_message, attributes)
-VALUES ($1, $2, $3, $4, 'CUSTOM', $5, 'ERROR', 'ERROR',
-        $6, $7, $8, $9)
-ON CONFLICT (id, occurred_at) DO NOTHING
-`
-
-type InsertObservabilityEventParams struct {
-	ID            string
-	ProjectID     string
-	EnvironmentID string
-	ServiceName   string
-	OccurredAt    time.Time
-	Operation     *string
-	ErrorType     *string
-	ErrorMessage  *string
-	Attributes    []byte
-}
-
-// The detector's summary event; its evidence rows are stored separately.
-func (q *Queries) InsertObservabilityEvent(ctx context.Context, arg InsertObservabilityEventParams) error {
-	_, err := q.db.Exec(ctx, insertObservabilityEvent,
-		arg.ID,
-		arg.ProjectID,
-		arg.EnvironmentID,
-		arg.ServiceName,
-		arg.OccurredAt,
-		arg.Operation,
-		arg.ErrorType,
-		arg.ErrorMessage,
-		arg.Attributes,
-	)
-	return err
-}
-
 const listLatestIncidentEvidence = `-- name: ListLatestIncidentEvidence :many
 WITH selected_window AS (
     SELECT max(window_ended_at) AS ended_at FROM incident_evidence
@@ -155,6 +119,9 @@ FROM (
     WHERE evidence.project_id = $1
       AND evidence.environment_id = $2
       AND evidence.incident_id = $3
+      -- Both branches below already satisfy this range. It is stated on its own so the timeline
+      -- index reads only the last five minutes, not every evidence row of a long incident.
+      AND evidence.window_ended_at >= selected_window.ended_at - interval '5 minutes'
       AND (evidence.window_ended_at = selected_window.ended_at
            OR (evidence.signal_type = 'event'
                AND evidence.window_ended_at >= selected_window.ended_at - interval '5 minutes'))

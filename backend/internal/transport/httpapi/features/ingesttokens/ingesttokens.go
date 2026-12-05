@@ -27,6 +27,8 @@ type Invalidator interface {
 type Handler struct {
 	backend     Backend
 	secret      []byte
+	issuer      string
+	audience    string
 	invalidator Invalidator
 	errors      api.Errors
 }
@@ -34,6 +36,13 @@ type Handler struct {
 // New signs tokens with secret. invalidator may be nil.
 func New(backend Backend, secret []byte, invalidator Invalidator, logger *slog.Logger) *Handler {
 	return &Handler{backend: backend, secret: secret, invalidator: invalidator, errors: api.Errors{Logger: logger}}
+}
+
+// WithIssuerAudience configures custom issuer and audience claims for newly signed ingest tokens.
+func (handler *Handler) WithIssuerAudience(issuer, audience string) *Handler {
+	handler.issuer = issuer
+	handler.audience = audience
+	return handler
 }
 
 func (handler *Handler) Routes() []api.Route {
@@ -67,7 +76,7 @@ func (handler *Handler) create(responseWriter http.ResponseWriter, request *http
 	}
 	issued, createError := handler.backend.CreateIngestToken(request.Context(), principal.ProjectID, principal.Actor(), params,
 		func(tokenID string, expiresAt time.Time) (string, error) {
-			return auth.IssueIngestToken(handler.secret, principal.ProjectID, tokenID, time.Now(), expiresAt)
+			return auth.IssueIngestTokenWithOptions(handler.secret, principal.ProjectID, tokenID, time.Now(), expiresAt, handler.issuer, handler.audience)
 		})
 	if handler.errors.Identity(responseWriter, request, "create ingest token", createError) {
 		return

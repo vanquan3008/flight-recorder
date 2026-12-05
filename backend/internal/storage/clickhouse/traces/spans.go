@@ -73,8 +73,8 @@ func (store *Traces) StoreSpans(ctx context.Context, projectID, environmentID st
 
 // eventSpan keeps the span events and links in the JSON shape the API returns.
 func eventSpan(event telemetry.Event) (storedSpan, error) {
-	if !telemetry.ValidUUID(event.ID) || event.Timestamp.IsZero() || event.TraceID == "" || event.SpanID == "" || event.Duration < 0 {
-		return storedSpan{}, fmt.Errorf("invalid span identity or timestamp: %w", telemetry.ErrInvalidEvent)
+	if err := event.Validate(); err != nil {
+		return storedSpan{}, err
 	}
 	dependencyType, dependencyName := telemetry.SpanDependency(event.RecordAttributes, event.SpanKind)
 	row := storedSpan{

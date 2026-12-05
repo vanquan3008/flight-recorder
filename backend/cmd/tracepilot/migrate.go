@@ -24,15 +24,9 @@ func runMigrations(arguments []string) int {
 	}
 	switch arguments[0] {
 	case "postgres":
-		if len(arguments) == 2 && arguments[1] == "all" {
-			// Preserve the legacy spelling of the two-database command.
-			return runAllMigrations(nil)
-		}
 		return runPostgresMigrations(arguments[1:])
 	case "clickhouse":
 		return runClickHouseMigrations(arguments[1:])
-	case "all":
-		return runAllMigrations(arguments[1:])
 	default:
 		return runPostgresMigrations(arguments)
 	}
@@ -60,6 +54,6 @@ func runMigrationCommand(database, operation string, execute func(context.Contex
 
 func invalidMigrationArguments(err error) int {
 	slog.Error("invalid migration arguments", "error", err,
-		"usage", "tracepilot migrate <all|postgres up|postgres down STEPS|postgres version|postgres status|clickhouse up|clickhouse status> (postgres is the default)")
+		"usage", "tracepilot migrate <postgres up|postgres down STEPS|postgres version|postgres status|clickhouse up|clickhouse status> (postgres is the default)")
 	return 2
 }

@@ -29,9 +29,17 @@ x-backend: &backend
     - /tmp:rw,noexec,nosuid,size=16m
 
 services:
-  migrate:
+  migrate-postgres:
     <<: *backend
-    command: ["migrate", "all"]
+    command: ["migrate", "postgres", "up"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    networks: [app]
+
+  migrate-clickhouse:
+    <<: *backend
+    command: ["migrate", "clickhouse", "up"]
     restart: "no"
     healthcheck:
       disable: true
@@ -42,7 +50,9 @@ services:
     command: ["serve"]
     restart: unless-stopped
     depends_on:
-      migrate:
+      migrate-postgres:
+        condition: service_completed_successfully
+      migrate-clickhouse:
         condition: service_completed_successfully
     stop_grace_period: 60s
     cpus: 2

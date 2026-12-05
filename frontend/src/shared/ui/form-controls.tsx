@@ -66,10 +66,10 @@ export function FormAlert({ message }: { message?: string }) {
   if (!message) return null;
   return (
     <div
-      className="flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300 motion-safe:animate-appear"
+      className="flex items-start gap-2.5 rounded-xl border border-danger/30 bg-danger-bg p-3 text-xs text-danger-fg motion-safe:animate-appear"
       role="alert"
     >
-      <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-400" aria-hidden="true" />
+      <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger-fg" aria-hidden="true" />
       <span className="font-medium leading-relaxed">{message}</span>
     </div>
   );

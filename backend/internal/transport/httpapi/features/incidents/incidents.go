@@ -26,11 +26,15 @@ type Backend interface {
 	incidentapp.StatusStore
 	ListIncidents(context.Context, string, incident.Filter) ([]incident.Incident, error)
 	GetIncident(context.Context, string, string, string) (incident.Incident, error)
-	ListIncidentOccurrences(context.Context, string, string, string, int, time.Time, string) ([]incident.Occurrence, error)
-	ListIncidentEvents(context.Context, string, string, string, int, time.Time, string) ([]incident.Event, error)
 	ListIncidentStatusChanges(context.Context, string, string, string, int, time.Time, string) ([]incident.StatusChange, error)
 	ListReplayExecutions(context.Context, string, string, string, replaydomain.ExecutionFilter) ([]replaydomain.Execution, error)
 	GetReplayExecution(context.Context, string, string, string, string) (replaydomain.Execution, error)
+}
+
+// TimelineBackend reads an incident's occurrences together with the telemetry they point to.
+type TimelineBackend interface {
+	ListIncidentOccurrences(context.Context, string, string, string, int, time.Time, string) ([]incident.Occurrence, error)
+	ListIncidentEvents(context.Context, string, string, string, int, time.Time, string) ([]incident.Event, error)
 }
 
 // AnalysisBackend is optional; without it the incident analysis route answers 501.
@@ -45,6 +49,7 @@ type ReplayRunner interface {
 
 type Handler struct {
 	backend  Backend
+	timeline TimelineBackend
 	analysis AnalysisBackend
 	commands *incidentapp.Service
 	replay   ReplayRunner
@@ -54,9 +59,9 @@ type Handler struct {
 }
 
 // New leaves the replay route out when replayRunner is nil.
-func New(backend Backend, analysisBackend AnalysisBackend, replayRunner ReplayRunner, maxReplayBytes int64, logger *slog.Logger) *Handler {
+func New(backend Backend, timeline TimelineBackend, analysisBackend AnalysisBackend, replayRunner ReplayRunner, maxReplayBytes int64, logger *slog.Logger) *Handler {
 	return &Handler{
-		backend: backend, analysis: analysisBackend, commands: incidentapp.New(backend),
+		backend: backend, timeline: timeline, analysis: analysisBackend, commands: incidentapp.New(backend),
 		replay: replayRunner, maxReplayBytes: maxReplayBytes, errors: api.Errors{Logger: logger},
 	}
 }
@@ -108,9 +113,12 @@ func (handler *Handler) get(responseWriter http.ResponseWriter, request *http.Re
 }
 
 func (handler *Handler) listOccurrences(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
+	if !handler.timelineAvailable(responseWriter) {
+		return
+	}
 	writeChildPage(handler, responseWriter, request, principal, "list incident occurrences",
 		func(ctx context.Context, incidentID string, page api.Page) ([]incident.Occurrence, error) {
-			return handler.backend.ListIncidentOccurrences(ctx, principal.ProjectID, principal.EnvironmentID, incidentID, page.Limit, page.Before, page.CursorID)
+			return handler.timeline.ListIncidentOccurrences(ctx, principal.ProjectID, principal.EnvironmentID, incidentID, page.Limit, page.Before, page.CursorID)
 		},
 		func(occurrence incident.Occurrence) render.PageCursor {
 			return render.PageCursor{At: occurrence.OccurredAt, ID: occurrence.ID}
@@ -118,13 +126,25 @@ func (handler *Handler) listOccurrences(responseWriter http.ResponseWriter, requ
 }
 
 func (handler *Handler) listEvents(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
+	if !handler.timelineAvailable(responseWriter) {
+		return
+	}
 	writeChildPage(handler, responseWriter, request, principal, "list incident events",
 		func(ctx context.Context, incidentID string, page api.Page) ([]incident.Event, error) {
-			return handler.backend.ListIncidentEvents(ctx, principal.ProjectID, principal.EnvironmentID, incidentID, page.Limit, page.Before, page.CursorID)
+			return handler.timeline.ListIncidentEvents(ctx, principal.ProjectID, principal.EnvironmentID, incidentID, page.Limit, page.Before, page.CursorID)
 		},
 		func(event incident.Event) render.PageCursor {
 			return render.PageCursor{At: event.OccurredAt, ID: event.EventID}
 		})
+}
+
+// timelineAvailable answers 501, as the analysis route does, when no timeline backend was wired.
+func (handler *Handler) timelineAvailable(responseWriter http.ResponseWriter) bool {
+	if handler.timeline == nil {
+		render.WriteAPIError(responseWriter, http.StatusNotImplemented, "NOT_IMPLEMENTED", "incident timelines are unavailable")
+		return false
+	}
+	return true
 }
 
 func (handler *Handler) listStatusChanges(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {

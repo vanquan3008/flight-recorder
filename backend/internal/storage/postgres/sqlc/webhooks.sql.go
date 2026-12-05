@@ -64,6 +64,37 @@ func (q *Queries) GetWebhook(ctx context.Context, arg GetWebhookParams) (GetWebh
 	return i, err
 }
 
+const getWebhookRecord = `-- name: GetWebhookRecord :one
+SELECT id, project_id, url, secret
+FROM webhooks
+WHERE project_id = $1 AND id = $2
+`
+
+type GetWebhookRecordParams struct {
+	ProjectID string
+	ID        string
+}
+
+type GetWebhookRecordRow struct {
+	ID        string
+	ProjectID string
+	URL       string
+	Secret    string
+}
+
+// Secret material is read only when preparing an explicit probe delivery.
+func (q *Queries) GetWebhookRecord(ctx context.Context, arg GetWebhookRecordParams) (GetWebhookRecordRow, error) {
+	row := q.db.QueryRow(ctx, getWebhookRecord, arg.ProjectID, arg.ID)
+	var i GetWebhookRecordRow
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.URL,
+		&i.Secret,
+	)
+	return i, err
+}
+
 const insertWebhook = `-- name: InsertWebhook :exec
 INSERT INTO webhooks (id, project_id, name, url, secret, events, enabled, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, true, $7, $7)
@@ -98,16 +129,18 @@ SELECT id, webhook_id, event_type, status, attempt, max_attempts, http_status,
 FROM webhook_deliveries
 WHERE project_id = $1
   AND ($2::uuid IS NULL OR webhook_id = $2)
-  AND ($3::timestamptz IS NULL
-       OR created_at < $3
-       OR (created_at = $3 AND id < $4::uuid))
+  AND ($3::text IS NULL OR status = $3)
+  AND ($4::timestamptz IS NULL
+       OR created_at < $4
+       OR (created_at = $4 AND id < $5::uuid))
 ORDER BY created_at DESC, id DESC
-LIMIT $5::integer
+LIMIT $6::integer
 `
 
 type ListWebhookDeliveriesParams struct {
 	ProjectID string
 	WebhookID *string
+	Status    *string
 	Before    *time.Time
 	CursorID  *string
 	RowLimit  int32
@@ -130,6 +163,7 @@ func (q *Queries) ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeli
 	rows, err := q.db.Query(ctx, listWebhookDeliveries,
 		arg.ProjectID,
 		arg.WebhookID,
+		arg.Status,
 		arg.Before,
 		arg.CursorID,
 		arg.RowLimit,
@@ -223,6 +257,40 @@ func (q *Queries) ListWebhooks(ctx context.Context, arg ListWebhooksParams) ([]L
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockWebhook = `-- name: LockWebhook :one
+SELECT id, name, url, events, enabled
+FROM webhooks
+WHERE project_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type LockWebhookParams struct {
+	ProjectID string
+	ID        string
+}
+
+type LockWebhookRow struct {
+	ID      string
+	Name    string
+	URL     string
+	Events  []string
+	Enabled bool
+}
+
+// Locks a webhook for a change and returns the state its audit entry compares against.
+func (q *Queries) LockWebhook(ctx context.Context, arg LockWebhookParams) (LockWebhookRow, error) {
+	row := q.db.QueryRow(ctx, lockWebhook, arg.ProjectID, arg.ID)
+	var i LockWebhookRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.URL,
+		&i.Events,
+		&i.Enabled,
+	)
+	return i, err
 }
 
 const rotateWebhookSecret = `-- name: RotateWebhookSecret :execrows

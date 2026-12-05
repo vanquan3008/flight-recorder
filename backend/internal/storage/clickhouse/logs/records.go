@@ -3,8 +3,6 @@ package logs
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"math"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
@@ -73,8 +71,8 @@ func RecordOf(event telemetry.Event) (query.LogRecord, error) {
 }
 
 func eventLog(event telemetry.Event) (storedLog, error) {
-	if event.SeverityNumber < 0 || event.SeverityNumber > math.MaxUint8 {
-		return storedLog{}, fmt.Errorf("invalid log severity: %w", telemetry.ErrInvalidEvent)
+	if err := event.Validate(); err != nil {
+		return storedLog{}, err
 	}
 	row := storedLog{
 		ProjectID: event.ProjectID, EnvironmentID: event.EnvironmentID, EventID: event.ID,

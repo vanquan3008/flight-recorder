@@ -34,16 +34,10 @@ func (store *Analytics) ListTopology(ctx context.Context, projectID string, filt
 	window = client.AddTime(window, parameters, "started_at", "to", "<", filter.To)
 	parents := client.AddTime(append([]string{}, where...), parameters, "started_at", "parent_from", ">=", client.MaxTime(parentStart(filter.From), filter.Since))
 	parents = client.AddTime(parents, parameters, "started_at", "to", "<", filter.To)
-	edgeFilter := ""
-	if filter.Service != "" {
-		edgeFilter = `
-WHERE source_name = {service:String}
-   OR (target_type = 'service' AND target_name = {service:String})`
-		parameters["service"] = filter.Service
-	}
+	parameters["service"] = filter.Service
 	statement := fmt.Sprintf(listTopologySQL,
 		strings.Join(window, " AND "), strings.Join(parents, " AND "),
-		strings.Join(window, " AND "), edgeFilter, client.FinalSettings,
+		strings.Join(window, " AND "), client.FinalSettings,
 	)
 	rows, err := client.QueryRows[topologyRow](ctx, store.client, statement, parameters)
 	if err != nil {

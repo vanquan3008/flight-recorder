@@ -39,8 +39,6 @@ func defaultConfig() Config {
 			IdleInTransactionTimeout:  30 * time.Second,
 			MigrationLockTimeout:      10 * time.Second,
 			MigrationStatementTimeout: 5 * time.Minute,
-			PartitionWindowDays:       10,
-			PartitionCheckInterval:    time.Hour,
 		},
 		ClickHouse: defaultClickHouseConfig(),
 		Auth: AuthConfig{

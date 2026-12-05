@@ -1,5 +1,5 @@
 import { settingsFormClass } from "../form-styles";
-import { FormError, SubmitSlot } from "../form-parts";
+import { FormError, InlineConfirm, SubmitSlot } from "../form-parts";
 import { secondaryButtonClass } from "../../../shared/ui/styles";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
@@ -17,6 +17,8 @@ export function CreateProjectForm({ onCreated }: { onCreated?: (project: Project
   const { credential, session } = useAuth();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
+  const [slugTouched, setSlugTouched] = useState(false);
+  const effectiveSlug = slugTouched ? slug : slugFrom(name);
   const create = useMutation({
     mutationFn: (body: { name: string; slug: string; environment: string }) => api<{ project: Project }>("/api/v1/projects", credential, { method: "POST", body: JSON.stringify(body) }),
     onSuccess: async ({ project }) => {
@@ -24,13 +26,14 @@ export function CreateProjectForm({ onCreated }: { onCreated?: (project: Project
       session?.switchProject(project.id);
       setName("");
       setSlug("");
+      setSlugTouched(false);
       onCreated?.(project);
     },
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
-    create.mutate({ name: name.trim(), slug: slug || slugFrom(name), environment: String(values.get("environment") || "").trim() });
+    create.mutate({ name: name.trim(), slug: effectiveSlug.trim(), environment: String(values.get("environment") || "").trim() });
   };
   return (
     // Columns follow the form's own width: the first-project gate is a narrow panel even on a wide screen.
@@ -51,7 +54,7 @@ export function CreateProjectForm({ onCreated }: { onCreated?: (project: Project
         </label>
         <label>
           Slug
-          <input value={slug || slugFrom(name)} onChange={(event) => setSlug(event.target.value)} required maxLength={63} pattern="[a-z0-9][a-z0-9\-]*" placeholder="checkout" />
+          <input value={effectiveSlug} onChange={(event) => { setSlugTouched(true); setSlug(event.target.value); }} required maxLength={63} pattern="[a-z0-9][a-z0-9\-]*" placeholder="checkout" />
         </label>
         <label>
           First environment
@@ -141,9 +144,19 @@ export function ProjectsSection() {
                   Open
                 </button>
               )}
-              {!session.user.platform_admin && (leaving === project.id
-                ? <span className="inline-confirm inline-flex flex-wrap items-center gap-1.5"><button className="button-danger inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold leading-snug transition-colors hover:border-accent/45 border-danger/40 bg-danger-bg text-danger-fg hover:bg-danger/20" disabled={leave.isPending} onClick={() => leave.mutate(project.id)}>Confirm leave</button><button className={`button-secondary ${secondaryButtonClass}`} onClick={() => setLeaving("")}>Cancel</button></span>
-                : <button type="button" className="button-danger inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold leading-snug transition-colors hover:border-accent/45 border-danger/40 bg-danger-bg text-danger-fg hover:bg-danger/20 compact px-2.5 py-1 text-[11.5px] !rounded-lg !text-xs !font-semibold" onClick={() => setLeaving(project.id)} aria-label={`Leave ${project.name}`}>Leave</button>)}
+              {!session.user.platform_admin && (
+                <InlineConfirm
+                  confirming={leaving === project.id}
+                  pending={leave.isPending}
+                  label="Leave"
+                  confirmLabel="Confirm leave"
+                  ariaLabel={`Leave ${project.name}`}
+                  className="compact px-2.5 py-1 text-[11.5px] !rounded-lg !text-xs !font-semibold"
+                  onStart={() => setLeaving(project.id)}
+                  onConfirm={() => leave.mutate(project.id)}
+                  onCancel={() => setLeaving("")}
+                />
+              )}
             </span>,
           ];
         })} />

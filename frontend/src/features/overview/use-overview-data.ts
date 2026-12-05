@@ -47,6 +47,7 @@ export function useOverviewData(from: string, to: string) {
     traces: traces.data?.data ?? [],
     hasNextIncident: Boolean(incidents.data?.next_cursor),
     metricPoints: quality.isError ? "—" : (quality.data?.metric_points ?? 0),
+    quality: quality.isError ? undefined : quality.data,
     performance: performance.data,
     performancePending: performance.isPending,
     isPending,

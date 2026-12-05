@@ -199,9 +199,9 @@ func TestTwoProjectsKeepTheirTelemetryApartIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		defer cleanup.Close()
-		// Partitioned telemetry has no cascading foreign keys, so each table is cleared before the project.
+		// Incidents reference the project without a cascading foreign key, so they are cleared first.
 		for _, id := range []string{one.ID, two.ID, base.ProjectID} {
-			for _, table := range []string{"incidents", "events"} {
+			for _, table := range []string{"incidents"} {
 				if _, err := cleanup.Exec(ctx, "DELETE FROM "+table+" WHERE project_id = $1", id); err != nil {
 					t.Error(err)
 				}
@@ -213,7 +213,7 @@ func TestTwoProjectsKeepTheirTelemetryApartIntegration(t *testing.T) {
 	})
 
 	catalog := newScopeCatalog(base, database)
-	store := storeEventsByScope(catalog, database.StoreEvents)
+	store := storeEventsByScope(catalog, database.RecordFailures)
 	at := time.Now().UTC().Truncate(time.Second)
 	span := func(project auth.Project, environment, service, spanID string) telemetry.Event {
 		return telemetry.Event{
@@ -247,5 +247,38 @@ func TestTwoProjectsKeepTheirTelemetryApartIntegration(t *testing.T) {
 	}
 	if err != nil || found != 2 {
 		t.Fatalf("detection must see both new projects, found %d (error %v)", found, err)
+	}
+}
+
+func TestForgetEnvironmentsClearsNegativeCacheEntry(t *testing.T) {
+	catalog, source, _ := newTestCatalog()
+	if _, err := catalog.Resolve(context.Background(), "alpha", "qa"); !errors.Is(err, ingestotlp.ErrUnknownEnvironment) {
+		t.Fatalf("expected ErrUnknownEnvironment, got %v", err)
+	}
+	source.environments["alpha"] = append(source.environments["alpha"], auth.Environment{ID: "alpha-qa", ProjectID: "alpha", Name: "qa"})
+	catalog.ForgetProject("alpha")
+	scope, err := catalog.Resolve(context.Background(), "alpha", "qa")
+	if err != nil || scope.EnvironmentID != "alpha-qa" {
+		t.Fatalf("expected new environment after ForgetProject, got scope=%+v err=%v", scope, err)
+	}
+}
+
+func TestScopeCatalogRespectsCustomCacheTTLAndLimit(t *testing.T) {
+	catalog, source, _ := newTestCatalog()
+	current := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	catalog.now = func() time.Time { return current }
+	catalog.withCache(5*time.Second, 1)
+
+	if _, err := catalog.Resolve(context.Background(), "alpha", "production"); err != nil {
+		t.Fatal(err)
+	}
+	lookups := source.lookups
+	current = current.Add(4 * time.Second)
+	if _, err := catalog.Resolve(context.Background(), "alpha", "production"); err != nil || source.lookups != lookups {
+		t.Fatalf("expected cached lookup before custom TTL expiry, lookups %d -> %d, err=%v", lookups, source.lookups, err)
+	}
+	current = current.Add(2 * time.Second)
+	if _, err := catalog.Resolve(context.Background(), "alpha", "production"); err != nil || source.lookups == lookups {
+		t.Fatalf("expected cache miss after custom TTL expiry, lookups stayed %d, err=%v", source.lookups, err)
 	}
 }

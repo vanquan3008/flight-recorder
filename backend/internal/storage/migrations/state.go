@@ -9,9 +9,12 @@ type Status struct {
 	Pending []uint
 }
 
-// NewStatus derives the target and pending versions from the ordered embedded history.
+// Apply the migrations to the database and return the new status.
 func NewStatus(history []db.Migration, version uint, dirty bool) Status {
-	state := Status{Version: version, Dirty: dirty}
+	state := Status{
+		Version: version,
+		Dirty:   dirty,
+	}
 	for _, migration := range history {
 		state.Target = migration.Version
 		if migration.Version > version {

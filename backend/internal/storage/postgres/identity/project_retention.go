@@ -27,6 +27,6 @@ func (store *IdentityStore) UpdateProjectRetention(ctx context.Context, projectI
 		if err != nil {
 			return err
 		}
-		return audit(ctx, queries, projectID, actor, "project.retention_updated", "project", projectID, map[string]any{"retention_days": days})
+		return recordAudit(ctx, queries, projectID, actor, "project.retention_updated", "project", projectID, map[string]any{"retention_days": days})
 	})
 }

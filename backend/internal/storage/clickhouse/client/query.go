@@ -47,9 +47,9 @@ type Rows struct {
 	closeOnce sync.Once
 }
 
-// Query runs a statement and streams its rows. It does not cap the result size: the caller must
-// bound what it keeps.
+// Query streams rows from ClickHouse; callers must bound memory and call Close.
 func (client *Client) Query(ctx context.Context, statement string, parameters map[string]string, settings Settings) (*Rows, error) {
+	// 1. Wait for a bounded read slot
 	ctx, cancel := client.bounded(ctx)
 	started := time.Now()
 	select {
@@ -65,6 +65,8 @@ func (client *Client) Query(ctx context.Context, statement string, parameters ma
 	if observer, ok := client.observer.(interface{ ObserveClickHouseReadWait(time.Duration) }); ok {
 		observer.ObserveClickHouseReadWait(time.Since(started))
 	}
+
+	// 2. Execute query with bound parameters and optional settings
 	rows, err := client.connection.Query(withSettings(ctx, settings), statement, arguments(parameters)...)
 	if err != nil {
 		<-client.readSlots
@@ -76,7 +78,6 @@ func (client *Client) Query(ctx context.Context, statement string, parameters ma
 	return &Rows{client: client, rows: rows, ctx: ctx, cancel: cancel, started: started}, nil
 }
 
-// Next advances to the next row; check Err after it returns false.
 func (rows *Rows) Next() bool {
 	if !rows.rows.Next() {
 		return false
@@ -85,8 +86,7 @@ func (rows *Rows) Next() bool {
 	return true
 }
 
-// Scan reads the current row into a struct whose `ch` tags name the result columns. Types must
-// match exactly: ClickHouse UInt64 does not scan into int64.
+// Scan reads the current row into row (`ch` struct tags; ClickHouse UInt64 requires uint64).
 func (rows *Rows) Scan(row any) error {
 	if err := rows.rows.ScanStruct(row); err != nil {
 		rows.failed = true
@@ -141,10 +141,15 @@ func (client *Client) Exec(ctx context.Context, statement string, parameters map
 	return client.exec(ctx, client.configuration.RequestTimeout, statement, parameters, nil)
 }
 
-// ExecSchema runs a schema migration statement under the migration timeout, since one may copy a
-// whole table. A TTL change only applies to new data: materializing it would rewrite historical parts.
+// ExecWith runs a statement that returns no rows with settings of its own.
+func (client *Client) ExecWith(ctx context.Context, statement string, parameters map[string]string, settings Settings) error {
+	return client.exec(ctx, client.configuration.RequestTimeout, statement, parameters, settings)
+}
+
+// ExecSchema runs a schema migration statement under the migration timeout, on the
+// client and on the server, since one may copy a whole table. See schemaSettings.
 func (client *Client) ExecSchema(ctx context.Context, statement string) error {
-	return client.exec(ctx, client.configuration.MigrationTimeout, statement, nil, Settings{"materialize_ttl_after_modify": 0})
+	return client.exec(ctx, client.configuration.MigrationTimeout, statement, nil, schemaSettings(client.configuration))
 }
 
 func (client *Client) exec(ctx context.Context, timeout time.Duration, statement string, parameters map[string]string, settings Settings) error {

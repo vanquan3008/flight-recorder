@@ -14,9 +14,9 @@ import (
 
 	"github.com/vanquan3008/tracepilot/db"
 	migrationstate "github.com/vanquan3008/tracepilot/internal/storage/migrations"
+	"github.com/vanquan3008/tracepilot/internal/storage/postgres/pglock"
 )
 
-// Inspect reads the migration state with the default timeouts.
 func Inspect(ctx context.Context, databaseURL string) (migrationstate.Status, error) {
 	return inspect(ctx, databaseURL, Options{}.withDefaults())
 }
@@ -84,7 +84,7 @@ func withLock(ctx context.Context, databaseURL string, options Options, apply fu
 		return err
 	}
 	defer closeConnection(connection)
-	if _, err := connection.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(7_203_411_003)); err != nil {
+	if _, err := connection.Exec(ctx, "SELECT pg_advisory_lock($1)", pglock.Migrations); err != nil {
 		return fmt.Errorf("acquire migration lock: %w", err)
 	}
 	return apply()

@@ -66,7 +66,10 @@ func (normalizer *Normalizer) span(resource *resourcepb.Resource, resourceSchema
 	}
 	timestamp := time.Unix(0, int64(span.GetStartTimeUnixNano())).UTC()
 	endTimestamp := time.Unix(0, int64(span.GetEndTimeUnixNano())).UTC()
-	eventType := spanEventType(span, attributes.values)
+	eventType := telemetry.SpanType(origin.recordAttributes, int32(span.GetKind()))
+	if stringAttribute(attributes.values, "exception.type") != "" || stringAttribute(attributes.values, "exception.message") != "" {
+		eventType = telemetry.EventException
+	}
 	traceID := hex.EncodeToString(span.GetTraceId())
 	spanID := hex.EncodeToString(span.GetSpanId())
 	statusMessage := normalizer.scrub(span.GetStatus().GetMessage())

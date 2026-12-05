@@ -1,7 +1,9 @@
 import { LogOut, RefreshCw } from "lucide-react";
 import { useAuth } from "../../shared/session";
+import { AutoRefreshControl } from "../../shared/ui";
 import { ScopeSelect } from "../scope/scope-select";
 import { initialOf, useEnvironmentOptions } from "../scope/use-environments";
+import { LiveAlertsMenu } from "./live-alerts-menu";
 
 export function SessionControls({
   status,
@@ -39,6 +41,13 @@ export function SessionControls({
           <RefreshCw size={13} />
           <span className="sr-only">Environments unavailable</span>
         </button>
+      )}
+
+      {projectID && !session.user.must_change_password && (
+        <>
+          <AutoRefreshControl />
+          <LiveAlertsMenu />
+        </>
       )}
 
       {/* User Capsule: Status + User Profile + Sign out */}

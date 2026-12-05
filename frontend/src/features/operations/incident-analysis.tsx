@@ -4,10 +4,10 @@ import { useMemo, useRef, useState } from "react";
 import { useAuth } from "../../shared/session";
 import { api } from "../../shared/api";
 import type { IncidentAnalysis, IncidentEvidence } from "../../shared/types";
-import { CopyButton, DetailLink, Empty, ErrorState, Loading } from "../../shared/ui";
+import { CopyButton, DetailLink, Empty, ErrorState, Loading, formatSignificant } from "../../shared/ui";
 import { secondaryButtonClass } from "../../shared/ui/styles";
 
-const number = (value: number) => Number.isFinite(value) ? value.toLocaleString("en", { maximumSignificantDigits: 7 }) : "—";
+const number = (value: number) => formatSignificant(value, 7, "—");
 const score = (value: number) => Number.isFinite(value) ? value.toFixed(2) : "—";
 const cardClass = "overflow-hidden rounded-2xl border border-line bg-surface-solid shadow-sm";
 
@@ -66,7 +66,7 @@ export function IncidentAnalysisPanels({ incidentID }: { incidentID: string }) {
     <details className={`${cardClass} group xl:col-span-full`}>
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-sm font-semibold"><span className="inline-flex items-center gap-2"><GitBranch size={15} className="text-muted" />Evidence relationships</span><span className="inline-flex items-center gap-2 text-xs font-normal text-muted">{analysis.causal_graph.length} supported<ChevronDown size={14} className="transition-transform group-open:rotate-180" /></span></summary>
       {!analysis.causal_graph.length ? <p className="m-0 border-t border-line-soft px-5 py-4 text-xs leading-relaxed text-muted">No supported relationships were found. Dependency evidence, a shared trace and overlapping signal windows are needed to relate signals.</p>
-        : <ul className="m-0 max-h-80 list-none divide-y divide-line-soft overflow-y-auto border-t border-line-soft p-0">{analysis.causal_graph.slice(rp * 8, rp * 8 + 8).map((edge, index) => <li key={index} className="px-5 py-3 text-xs"><p className="m-0 break-words font-medium">{edge.source_entity_id} → {edge.target_entity_id}</p><p className="mt-1 text-muted">{edge.relationship} · heuristic score {score(edge.confidence)}</p>{edge.evidence_ids.length > 0 && <details className="mt-2"><summary className="cursor-pointer text-faint">Evidence references ({edge.evidence_ids.length})</summary><p className="mt-2 break-all font-mono text-[10px] text-muted">{edge.evidence_ids.join(", ")}</p></details>}</li>)}</ul>}
+        : <ul className="m-0 max-h-80 list-none divide-y divide-line-soft overflow-y-auto border-t border-line-soft p-0">{analysis.causal_graph.slice(rp * 8, rp * 8 + 8).map((edge, index) => <li key={index} className="px-5 py-3 text-xs"><div className="flex flex-wrap items-center gap-2 font-mono text-[11px]"><span className="rounded-lg border border-line bg-surface-sunken px-2 py-0.5 font-semibold text-text">{edge.source_entity_id}</span><span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent">→ {edge.relationship} ({score(edge.confidence)}) →</span><span className="rounded-lg border border-line bg-surface-sunken px-2 py-0.5 font-semibold text-text">{edge.target_entity_id}</span></div>{edge.evidence_ids.length > 0 && <details className="mt-2"><summary className="cursor-pointer text-faint">Evidence references ({edge.evidence_ids.length})</summary><p className="mt-2 break-all font-mono text-[10px] text-muted">{edge.evidence_ids.join(", ")}</p></details>}</li>)}</ul>}
       <CollectionPager page={rp} size={8} count={analysis.causal_graph.length} onChange={setRelationshipPage} label="relationships" />
     </details>
   </div>;

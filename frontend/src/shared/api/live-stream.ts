@@ -7,7 +7,7 @@ type LiveStreamOptions = {
   credential: string;
   onLog?: (log: LogRecord) => void;
   onIncident?: (incident: Record<string, unknown>) => void;
-  onGap?: () => void;
+  onGap?: (reason?: "connected" | "gap") => void;
 };
 
 export function useLiveStream({ enabled, credential, onLog, onIncident, onGap }: LiveStreamOptions) {
@@ -51,7 +51,7 @@ export function useLiveStream({ enabled, credential, onLog, onIncident, onGap }:
             setConnected(true);
             setError(null);
             failures = 0;
-            onGapRef.current?.();
+            onGapRef.current?.("connected");
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
             let buffer = "";
@@ -66,16 +66,19 @@ export function useLiveStream({ enabled, credential, onLog, onIncident, onGap }:
               buffer = blocks.pop() || "";
 
               for (const block of blocks) {
-                const dataMatch = block.match(/(?:^|\n)data:\s*(.+)$/m);
-                if (dataMatch) {
+                const dataLines = block
+                  .split("\n")
+                  .filter((line) => line.startsWith("data:"))
+                  .map((line) => line.slice(5).trimStart());
+                if (dataLines.length > 0) {
                   try {
-                    const parsed = JSON.parse(dataMatch[1]);
+                    const parsed = JSON.parse(dataLines.join("\n"));
                     if (parsed.type === "log" && onLogRef.current) {
                       onLogRef.current(parsed.payload as LogRecord);
                     } else if (parsed.type === "incident" && onIncidentRef.current) {
                       onIncidentRef.current(parsed.payload as Record<string, unknown>);
                     } else if (parsed.type === "gap") {
-                      onGapRef.current?.();
+                      onGapRef.current?.("gap");
                     }
                   } catch {
                     // Ignore heartbeats or invalid JSON chunks

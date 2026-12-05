@@ -39,6 +39,9 @@ FROM (
     WHERE %s
       AND dependency_type != ''
       AND dependency_name != ''
-)%s
+)
+WHERE {service:String} = ''
+   OR source_name = {service:String}
+   OR (target_type = 'service' AND target_name = {service:String})
 GROUP BY source_name, target_type, target_name, edge_kind
 ORDER BY source_name, target_type, target_name%s

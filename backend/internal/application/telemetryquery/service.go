@@ -1,4 +1,5 @@
-// Package telemetryquery applies project retention to telemetry reads.
+// Package telemetryquery applies project retention to telemetry reads and joins incident links
+// kept in PostgreSQL with the telemetry they point to in ClickHouse.
 package telemetryquery
 
 import (
@@ -6,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/analysis"
+	"github.com/vanquan3008/tracepilot/internal/domain/incident"
 	"github.com/vanquan3008/tracepilot/internal/query"
 )
 
@@ -29,8 +31,17 @@ type analyticsReader interface {
 	RequestPerformance(context.Context, string, query.PerformanceFilter) (query.RequestPerformance, error)
 }
 
-type incidentEvidenceReader interface {
+// incidentReader reads incident data kept in PostgreSQL: detector evidence, and the occurrence
+// links whose telemetry details live in ClickHouse.
+type incidentReader interface {
 	IncidentEvidence(context.Context, string, string, string) (string, []analysis.Evidence, bool, error)
+	ListIncidentOccurrenceLinks(context.Context, string, string, string, int, time.Time, string) ([]incident.Occurrence, error)
+	ListIncidentEventLinks(context.Context, string, string, string, int, time.Time, string) ([]incident.Event, error)
+}
+
+// failureReader reads the failing spans and logs that incidents link to.
+type failureReader interface {
+	FailureEvents(context.Context, string, string, []string, time.Time, time.Time) ([]incident.Event, error)
 }
 
 type cutoffReader interface {
@@ -41,12 +52,13 @@ type Service struct {
 	logs      logReader
 	traces    traceReader
 	analytics analyticsReader
-	incidents incidentEvidenceReader
+	failures  failureReader
+	incidents incidentReader
 	retention cutoffReader
 }
 
-func New(logs logReader, traces traceReader, analytics analyticsReader, incidents incidentEvidenceReader, retention cutoffReader) *Service {
-	return &Service{logs: logs, traces: traces, analytics: analytics, incidents: incidents, retention: retention}
+func New(logs logReader, traces traceReader, analytics analyticsReader, failures failureReader, incidents incidentReader, retention cutoffReader) *Service {
+	return &Service{logs: logs, traces: traces, analytics: analytics, failures: failures, incidents: incidents, retention: retention}
 }
 
 func later(first, second time.Time) time.Time {

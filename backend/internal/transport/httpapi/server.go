@@ -22,6 +22,8 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/health"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/incidents"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/ingesttokens"
+	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/projects"
+	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/webhooks"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/middleware"
 )
 
@@ -34,8 +36,12 @@ type Dependencies struct {
 	Backends Backends
 	// Replay runs captured requests. Without it the replay route is left out.
 	Replay incidents.ReplayRunner
+	// WebhookTester sends explicit probe deliveries when notifications are enabled.
+	WebhookTester webhooks.Tester
 	// TokenInvalidator drops revoked ingest tokens from the ingest cache at once.
 	TokenInvalidator ingesttokens.Invalidator
+	// ScopeInvalidator drops cached OTLP scope entries when project environments change.
+	ScopeInvalidator projects.Cache
 	// StreamHub feeds the live stream and is closed on shutdown.
 	StreamHub *live.Hub
 }
@@ -92,8 +98,13 @@ func New(configuration config.Config, dependencies Dependencies) *Server {
 	for _, origin := range configuration.HTTP.AllowedOrigins {
 		server.allowedOrigins[origin] = struct{}{}
 	}
+	var previousSecrets [][]byte
+	if configuration.Auth.PreviousJWTSecret != "" {
+		previousSecrets = append(previousSecrets, []byte(configuration.Auth.PreviousJWTSecret))
+	}
 	server.guard = access.New(access.Config{
 		TokenSecret:             []byte(configuration.Auth.JWTSecret),
+		PreviousTokenSecrets:    previousSecrets,
 		TokenIssuer:             configuration.Auth.EffectiveIssuer(),
 		TokenAudience:           configuration.Auth.EffectiveAudience(),
 		DefaultProjectID:        configuration.Ingestion.ProjectID,
@@ -136,17 +147,16 @@ func New(configuration config.Config, dependencies Dependencies) *Server {
 	return server
 }
 
-// withMiddleware wraps the router in the shared middleware. The list runs from the outermost layer
-// inward: the request ID and trace context come first so every later layer, including the access log
-// and panic recovery, can attach them, and the body limit sits closest to the handlers.
+// withMiddleware applies layers from outermost (request ID) inward (body limit).
 func (server *Server) withMiddleware(router http.Handler, corsAllowedMethods string) http.Handler {
 	layers := []func(http.Handler) http.Handler{
 		middleware.RequestID(),
+		middleware.Origin(server.clientAddress),
 		middleware.SecurityHeaders(server.tlsCertificate != ""),
-		middleware.Metrics(server.metrics),
-		middleware.RateLimit(server.rateLimiter, server.rateLimitKey),
 		middleware.AccessLog(server.logger),
+		middleware.Metrics(server.metrics),
 		middleware.CORS(server.allowedOrigins, corsAllowedMethods),
+		middleware.RateLimit(server.rateLimiter, server.rateLimitKey),
 		middleware.PanicRecovery(server.logger),
 		middleware.BodyLimit(server.maxBodyBytes),
 	}
@@ -157,8 +167,6 @@ func (server *Server) withMiddleware(router http.Handler, corsAllowedMethods str
 	return handler
 }
 
-// rateLimitKey assigns an API request to its limit class and keys it on the client address; requests
-// outside /api/v1 have no limit.
 func (server *Server) rateLimitKey(request *http.Request) (string, int) {
 	if !strings.HasPrefix(request.URL.Path, "/api/v1/") {
 		return "", 0
@@ -173,19 +181,16 @@ func (server *Server) rateLimitKey(request *http.Request) (string, int) {
 	return class + ":" + server.clientAddress(request), limit
 }
 
-// clientAddress is the address rate limits are keyed on; see config.ClientAddress for how forwarded
-// headers are trusted.
 func (server *Server) clientAddress(request *http.Request) string {
 	return config.ClientAddress(request.RemoteAddr, request.Header.Values("X-Forwarded-For"), server.trustedProxies)
 }
 
-// ServeHTTP serves a request through the middleware and the router.
+// ServeHTTP serves a request through the middleware chain and router.
 func (server *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	server.httpServer.Handler.ServeHTTP(w, r)
 }
 
-// Run listens and serves until applicationContext ends, then marks the server not ready, closes the
-// stream hub so open streams return, and shuts down within the configured timeout.
+// Run serves HTTP(S) until context cancellation and shuts down gracefully.
 func (server *Server) Run(applicationContext context.Context) error {
 	listener, listenError := net.Listen("tcp", server.httpServer.Addr)
 	if listenError != nil {

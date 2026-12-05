@@ -17,7 +17,7 @@ import (
 
 var errOversizedBatch = errors.New("metrics request exceeds the pipeline byte budget")
 
-const batchStoreTimeout = 5 * time.Second
+const defaultMetricBatchTimeout = 5 * time.Second
 
 type MetricsStoreFunc func(context.Context, []telemetry.MetricDataPoint) error
 
@@ -28,6 +28,7 @@ type MetricsPipeline struct {
 	maxBytes      int64
 	store         MetricsStoreFunc
 	batchSize     int
+	batchTimeout  time.Duration
 	workers       int
 	metrics       *metrics.Registry
 	maxQueued     int64
@@ -46,6 +47,7 @@ type MetricsPipelineConfig struct {
 	QueueSize     int
 	QueueMaxBytes int64
 	BatchSize     int
+	BatchTimeout  time.Duration
 	Workers       int
 	Metrics       *metrics.Registry
 }
@@ -70,6 +72,9 @@ func NewMetricsPipeline(cfg MetricsPipelineConfig, store MetricsStoreFunc) *Metr
 	if cfg.QueueMaxBytes <= 0 {
 		cfg.QueueMaxBytes = 64 << 20
 	}
+	if cfg.BatchTimeout <= 0 {
+		cfg.BatchTimeout = defaultMetricBatchTimeout
+	}
 	return &MetricsPipeline{
 		queue:        make(chan metricBatch, cfg.QueueSize),
 		byteBudget:   semaphore.NewWeighted(cfg.QueueMaxBytes),
@@ -77,6 +82,7 @@ func NewMetricsPipeline(cfg MetricsPipelineConfig, store MetricsStoreFunc) *Metr
 		maxBytes:     cfg.QueueMaxBytes,
 		store:        store,
 		batchSize:    cfg.BatchSize,
+		batchTimeout: cfg.BatchTimeout,
 		workers:      cfg.Workers,
 		metrics:      cfg.Metrics,
 		maxQueued:    int64(cfg.QueueSize) * int64(cfg.BatchSize),

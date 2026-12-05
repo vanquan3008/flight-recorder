@@ -187,8 +187,13 @@ func responseEncoding(request *http.Request) string {
 
 // httpToken returns the ingest token a sender presents as a bearer credential.
 func httpToken(request *http.Request) string {
-	if authorization := request.Header.Get("Authorization"); strings.HasPrefix(authorization, "Bearer ") {
-		return strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
+	return bearerToken(request.Header.Get("Authorization"))
+}
+
+func bearerToken(authorization string) string {
+	const prefix = "Bearer "
+	if len(authorization) >= len(prefix) && strings.EqualFold(authorization[:len(prefix)], prefix) {
+		return strings.TrimSpace(authorization[len(prefix):])
 	}
 	return ""
 }

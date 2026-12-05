@@ -31,8 +31,14 @@ const place = {
 };
 
 export const LogRow = memo(function LogRow({ log, forceOpen }: LogRowProps) {
+  const expandedByDefault = Boolean(forceOpen);
+  const [prevDefault, setPrevDefault] = useState(expandedByDefault);
   const [userToggled, setUserToggled] = useState<boolean | null>(null);
-  const isOpen = userToggled ?? Boolean(forceOpen);
+  if (prevDefault !== expandedByDefault) {
+    setPrevDefault(expandedByDefault);
+    setUserToggled(null);
+  }
+  const isOpen = userToggled ?? expandedByDefault;
   const detailID = useId();
   const body = useMemo(() => logBodyText(log.body), [log.body]);
   const http = useMemo(() => parseHttpLog(body), [body]);
@@ -120,7 +126,7 @@ export const LogRow = memo(function LogRow({ log, forceOpen }: LogRowProps) {
           ) : (
             <span
               className="log-message block truncate font-mono text-xs leading-5 text-text"
-              title={body}
+              title={body.length > 500 ? `${body.slice(0, 500)}…` : body}
             >
               {body.length > 300 ? `${body.slice(0, 300)}…` : body}
             </span>

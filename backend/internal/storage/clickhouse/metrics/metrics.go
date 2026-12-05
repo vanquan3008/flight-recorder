@@ -62,27 +62,25 @@ func (store *Metrics) StoreMetrics(ctx context.Context, projectID, environmentID
 }
 
 func metricPoint(point telemetry.MetricDataPoint) (storedMetricPoint, error) {
-	switch point.MetricType {
-	case telemetry.MetricTypeGauge, telemetry.MetricTypeSum, telemetry.MetricTypeHistogram:
-	default:
-		return storedMetricPoint{}, fmt.Errorf("unsupported metric type: %w", telemetry.ErrInvalidEvent)
+	if err := point.Validate(); err != nil {
+		return storedMetricPoint{}, err
 	}
-	if !telemetry.ValidUUID(point.ID) || point.OccurredAt.IsZero() {
-		return storedMetricPoint{}, fmt.Errorf("invalid metric identity or timestamp: %w", telemetry.ErrInvalidEvent)
+	seriesID, err := point.SeriesID()
+	if err != nil {
+		return storedMetricPoint{}, err
 	}
 	row := storedMetricPoint{
-		ProjectID: point.ProjectID, EnvironmentID: point.EnvironmentID, ID: point.ID, SeriesID: point.SeriesID(),
+		ProjectID: point.ProjectID, EnvironmentID: point.EnvironmentID, ID: point.ID, SeriesID: seriesID,
 		MetricName: point.MetricName, MetricUnit: point.MetricUnit, MetricType: string(point.MetricType),
 		ServiceName: point.ServiceName, ServiceVersion: point.ServiceVersion, OccurredAt: point.OccurredAt.UTC(), Flags: point.Flags,
-		Value: finiteOrNil(point.Value), HistCount: point.HistCount, HistSum: finiteOrNil(point.HistSum),
-		HistMin: finiteOrNil(point.HistMin), HistMax: finiteOrNil(point.HistMax),
+		Value: point.Value, HistCount: point.HistCount, HistSum: point.HistSum,
+		HistMin: point.HistMin, HistMax: point.HistMax,
 		Temporality: point.Temporality, IsMonotonic: point.IsMonotonic, ScopeName: point.ScopeName, ScopeVersion: point.ScopeVersion,
 	}
 	if !point.StartedAt.IsZero() {
 		started := point.StartedAt.UTC()
 		row.StartedAt = &started
 	}
-	var err error
 	if row.HistBuckets, err = histogramBuckets(point.HistBuckets); err != nil {
 		return row, err
 	}
@@ -120,11 +118,4 @@ func histogramBuckets(buckets []telemetry.HistogramBucket) (string, error) {
 		}
 	}
 	return client.JSONText(encoded)
-}
-
-func finiteOrNil(value *float64) *float64 {
-	if value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) {
-		return nil
-	}
-	return value
 }

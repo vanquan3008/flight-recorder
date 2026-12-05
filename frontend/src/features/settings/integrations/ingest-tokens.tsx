@@ -1,5 +1,4 @@
-import { CreateForm, FormError } from "../form-parts";
-import { secondaryButtonClass } from "../../../shared/ui/styles";
+import { CreateForm, FormError, InlineConfirm } from "../form-parts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useAuth } from "../../../shared/session";
@@ -57,9 +56,18 @@ export function IngestTokensSection() {
         rows={tokens.map((token) => {
           const state = tokenState(token);
           return [token.name, <Badge value={state} />, formatTime(token.created_at), formatTime(token.expires_at),
-            state === "REVOKED" ? "—" : confirming === token.id
-              ? <span className="inline-confirm inline-flex flex-wrap items-center gap-1.5"><button className="button-danger inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold leading-snug transition-colors hover:border-accent/45 border-danger/40 bg-danger-bg text-danger-fg hover:bg-danger/20" disabled={revoke.isPending} onClick={() => revoke.mutate(token.id)}>Confirm revoke</button><button className={`button-secondary ${secondaryButtonClass}`} onClick={() => setConfirming("")}>Cancel</button></span>
-              : <button className="button-danger inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold leading-snug transition-colors hover:border-accent/45 border-danger/40 bg-danger-bg text-danger-fg hover:bg-danger/20" onClick={() => setConfirming(token.id)} aria-label={`Revoke ${token.name}`}>Revoke</button>];
+            state === "REVOKED" ? "—" : (
+              <InlineConfirm
+                confirming={confirming === token.id}
+                pending={revoke.isPending}
+                label="Revoke"
+                confirmLabel="Confirm revoke"
+                ariaLabel={`Revoke ${token.name}`}
+                onStart={() => setConfirming(token.id)}
+                onConfirm={() => revoke.mutate(token.id)}
+                onCancel={() => setConfirming("")}
+              />
+            )];
         })} />
     </Panel>
   </>;

@@ -53,8 +53,7 @@ func (builder *attributeBuilder) addSynthetic(key string, value any) error {
 	return builder.put(key, value)
 }
 
-// put stores a value whose redaction has already been decided.
-func (builder *attributeBuilder) put(key string, value any) error {
+func (builder *attributeBuilder) reserveKey(key string) error {
 	builder.count++
 	if builder.count > builder.normalizer.configuration.MaxAttributesPerRecord {
 		return errors.New("attribute count exceeds limit")
@@ -64,6 +63,14 @@ func (builder *attributeBuilder) put(key string, value any) error {
 	}
 	if containsNUL(key) {
 		return errNULText
+	}
+	return nil
+}
+
+// put stores a value whose redaction has already been decided.
+func (builder *attributeBuilder) put(key string, value any) error {
+	if err := builder.reserveKey(key); err != nil {
+		return err
 	}
 	encodedValue, encodeError := json.Marshal(value)
 	if encodeError != nil || len(encodedValue) > builder.normalizer.configuration.MaxAttributeValueBytes {
@@ -122,16 +129,9 @@ func (builder *attributeBuilder) value(value *commonpb.AnyValue, depth int) (any
 	case *commonpb.AnyValue_KvlistValue:
 		result := make(map[string]any)
 		for _, nested := range typedValue.KvlistValue.GetValues() {
-			builder.count++
-			if builder.count > builder.normalizer.configuration.MaxAttributesPerRecord {
-				return nil, errors.New("attribute count exceeds limit")
-			}
 			key := strings.TrimSpace(nested.GetKey())
-			if key == "" || len(key) > builder.normalizer.configuration.MaxAttributeValueBytes {
-				return nil, errors.New("attribute key is empty or too long")
-			}
-			if containsNUL(key) {
-				return nil, errNULText
+			if err := builder.reserveKey(key); err != nil {
+				return nil, err
 			}
 			if builder.normalizer.redacts(key) {
 				result[key] = "[REDACTED]"

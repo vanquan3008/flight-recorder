@@ -13,7 +13,6 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/config"
 	"github.com/vanquan3008/tracepilot/internal/domain/incident"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
-	"github.com/vanquan3008/tracepilot/internal/storage/postgres/outbox"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/pgbatch"
 	sqlcstore "github.com/vanquan3008/tracepilot/internal/storage/postgres/sqlc"
 )
@@ -23,12 +22,13 @@ const incidentDeduplicationWindow = time.Hour
 // incidentOccurrences collects the new occurrences one batch adds to a single
 // incident, so the incident row is written once instead of once per event.
 type incidentOccurrences struct {
-	id         string
-	created    bool
-	reopened   bool   // a RESOLVED incident that failed again after it was resolved
-	reopenID   string // the status change that recorded the reopen
-	lastSeenAt time.Time
-	events     []telemetry.Event // oldest first
+	id               string
+	created          bool
+	reopened         bool   // a RESOLVED incident that failed again after it was resolved
+	reopenID         string // the status change that recorded the reopen
+	lastSeenAt       time.Time
+	storedLastSeenAt time.Time         // watermark before this batch; late details cannot replace newer ones
+	events           []telemetry.Event // oldest first
 }
 
 // fingerprintGroup is the not yet recorded events of one fingerprint, oldest first, and the
@@ -39,11 +39,7 @@ type fingerprintGroup struct {
 	touched     []*incidentOccurrences
 }
 
-// RecordOccurrences records the failing events of one ingest batch. Events are
-// grouped by fingerprint, and the whole batch costs a fixed number of round
-// trips however many distinct failures it holds. Fingerprints are locked in
-// sorted order, so two concurrent batches cannot deadlock on each other's
-// advisory locks.
+// RecordOccurrences batches failing events by sorted fingerprint locks to prevent deadlocks.
 func RecordOccurrences(ctx context.Context, transaction pgx.Tx, ingestion config.IngestionConfig, events []telemetry.Event) error {
 	candidates := make([]telemetry.Event, 0, len(events))
 	for _, event := range events {
@@ -60,41 +56,30 @@ func RecordOccurrences(ctx context.Context, transaction pgx.Tx, ingestion config
 			continue
 		}
 		opening := record.events[0]
-		payload := map[string]any{
-			"incident_id": record.id, "environment_id": ingestion.EnvironmentID, "service": opening.ServiceName,
-			"title": incident.Title(opening), "severity": incident.Severity(opening),
-		}
-		eventKey := "opened:" + record.id
-		if record.reopened {
-			payload["reopened"], payload["previous_status"] = true, "RESOLVED"
-			eventKey = record.reopenID
-		}
-		if enqueueError := outbox.EnqueueDeliveries(ctx, transaction, ingestion.ProjectID, "incident.opened", eventKey, payload); enqueueError != nil {
+		if enqueueError := EnqueueIncidentOpened(
+			ctx, transaction, ingestion.ProjectID, ingestion.EnvironmentID,
+			record.id, opening.ServiceName, incident.Title(opening), incident.Severity(opening), record.reopenID,
+		); enqueueError != nil {
 			return enqueueError
 		}
 	}
 	return nil
 }
 
-// RecordOccurrence records a single event. incidentID is empty when an earlier
-// attempt already recorded the event; created reports a newly opened incident.
-func RecordOccurrence(ctx context.Context, transaction pgx.Tx, ingestion config.IngestionConfig, event telemetry.Event) (incidentID string, created bool, err error) {
+// RecordOccurrence records a single event and returns its incident and optional reopen status.
+func RecordOccurrence(ctx context.Context, transaction pgx.Tx, ingestion config.IngestionConfig, event telemetry.Event) (incidentID, reopenID string, created bool, err error) {
 	touched, storeError := storeOccurrences(ctx, transaction, ingestion, []telemetry.Event{event})
 	if storeError != nil || len(touched) == 0 {
-		return "", false, storeError
+		return "", "", false, storeError
 	}
-	return touched[0].id, touched[0].created, nil
+	return touched[0].id, touched[0].reopenID, touched[0].created, nil
 }
 
-// storeOccurrences attaches each event to the incident of its fingerprint last
-// seen within the deduplication window, opening a new incident when none
-// matches, and returns every incident it touched, grouped by fingerprint in
-// sorted order. It reads in four round trips (lock, recorded events, incident
-// lookup, reopen) and writes in one.
 func storeOccurrences(ctx context.Context, transaction pgx.Tx, ingestion config.IngestionConfig, events []telemetry.Event) ([]*incidentOccurrences, error) {
 	if len(events) == 0 {
 		return nil, nil
 	}
+	// 1. Group events by fingerprint and acquire sorted advisory locks
 	queries := sqlcstore.New(transaction)
 	byFingerprint := make(map[string][]telemetry.Event)
 	for _, event := range events {
@@ -106,10 +91,11 @@ func storeOccurrences(ctx context.Context, transaction pgx.Tx, ingestion config.
 	for index, fingerprint := range fingerprints {
 		lockKeys[index] = ingestion.ProjectID + ":" + ingestion.EnvironmentID + ":" + fingerprint
 	}
-	// The lock comes first, so a concurrent retry of the same events sees them recorded below.
 	if lockError := queries.LockIncidentFingerprints(ctx, lockKeys); lockError != nil {
 		return nil, fmt.Errorf("lock incident fingerprints: %w", lockError)
 	}
+
+	// 2. Filter out already-recorded occurrences
 	recorded, recordedError := recordedEventIDs(ctx, queries, ingestion.ProjectID, events)
 	if recordedError != nil {
 		return nil, recordedError
@@ -123,6 +109,8 @@ func storeOccurrences(ctx context.Context, transaction pgx.Tx, ingestion config.
 	if len(groups) == 0 {
 		return nil, nil
 	}
+
+	// 3. Look up matching active incidents and attach events
 	existing, findError := findIncidents(ctx, queries, ingestion, groups)
 	if findError != nil {
 		return nil, findError
@@ -133,6 +121,7 @@ func storeOccurrences(ctx context.Context, transaction pgx.Tx, ingestion config.
 		probe += len(group.fresh)
 	}
 
+	// 4. Reopen any resolved incidents and flush writes in one batch
 	queue := &pgbatch.Queue{}
 	writes := sqlcstore.New(queue)
 	if reopenError := reopenResolved(ctx, queries, writes, ingestion, groups); reopenError != nil {
@@ -145,16 +134,12 @@ func storeOccurrences(ctx context.Context, transaction pgx.Tx, ingestion config.
 		}
 		touched = append(touched, group.touched...)
 	}
-	// Every write goes out in one round trip.
 	if sendError := queue.Send(ctx, transaction); sendError != nil {
 		return nil, fmt.Errorf("write incident occurrences: %w", sendError)
 	}
 	return touched, nil
 }
 
-// attachEvents assigns each fresh event of a group to an incident. existing holds, for each event,
-// the incident the database had in that event's window: the database does not change until the
-// batch is written, so these lookups equal ones made while assigning.
 func attachEvents(ingestion config.IngestionConfig, group *fingerprintGroup, existing []*incidentOccurrences) {
 	byID := make(map[string]*incidentOccurrences)
 	for index, event := range group.fresh {
@@ -254,15 +239,12 @@ func findIncidents(ctx context.Context, queries *sqlcstore.Queries, ingestion co
 	found := make([]*incidentOccurrences, len(parameters.Fingerprints))
 	for _, row := range rows {
 		// Positions count from one, as SQL arrays do.
-		found[row.Position-1] = &incidentOccurrences{id: row.ID, lastSeenAt: row.LastSeenAt}
+		found[row.Position-1] = &incidentOccurrences{id: row.ID, lastSeenAt: row.LastSeenAt, storedLastSeenAt: row.LastSeenAt}
 	}
 	return found, nil
 }
 
-// reopenResolved reopens every RESOLVED incident the batch extends with a failure that happened
-// after it was resolved, and queues the change with no actor. Resolved no longer means the failure
-// stopped: without this an operator would see no signal that it returned. Occurrences already
-// recorded were filtered out earlier, so a retried batch cannot reopen twice.
+// reopenResolved reopens RESOLVED incidents extended by a newer failure (without actor).
 func reopenResolved(ctx context.Context, queries, writes *sqlcstore.Queries, ingestion config.IngestionConfig, groups []*fingerprintGroup) error {
 	reopenedAt := time.Now().UTC()
 	parameters := sqlcstore.ReopenResolvedIncidentsParams{ProjectID: ingestion.ProjectID, ReopenedAt: reopenedAt}

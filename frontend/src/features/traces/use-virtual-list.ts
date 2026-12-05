@@ -72,11 +72,19 @@ export function useVirtualList({
     }
 
     const scrollBottom = scrollTop + viewportHeight;
-    let startIndex = 0;
-    while (startIndex < count && positions[startIndex].top + positions[startIndex].height < scrollTop) {
-      startIndex++;
+    let low = 0;
+    let high = count - 1;
+    let firstVisible = count;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (positions[mid].top + positions[mid].height >= scrollTop) {
+        firstVisible = mid;
+        high = mid - 1;
+      } else {
+        low = mid + 1;
+      }
     }
-    startIndex = Math.max(0, startIndex - overscan);
+    const startIndex = Math.max(0, firstVisible - overscan);
 
     let endIndex = startIndex;
     while (endIndex < count && positions[endIndex].top <= scrollBottom) {

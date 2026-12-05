@@ -4,6 +4,7 @@ import type { Incident } from "../../shared/types";
 
 type IncidentFilters = {
   service?: string;
+  severity?: string;
   status?: string;
   from: string;
   to: string;
@@ -13,6 +14,7 @@ export function useIncidentsQuery(filters: IncidentFilters) {
   const { credential } = useAuth();
   const path = `/api/v1/incidents?${queryString({
     service: filters.service || undefined,
+    severity: filters.severity || undefined,
     status: filters.status || undefined,
     from: filters.from,
     to: filters.to,

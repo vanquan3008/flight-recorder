@@ -113,6 +113,9 @@ func parseMetrics(body io.Reader) map[string]float64 {
 			values[series] = value
 		}
 	}
+	if lines.Err() != nil {
+		return nil
+	}
 	return values
 }
 

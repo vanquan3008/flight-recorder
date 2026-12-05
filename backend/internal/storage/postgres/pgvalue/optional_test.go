@@ -1,6 +1,7 @@
 package pgvalue
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -28,5 +29,25 @@ func TestStringOrEmptyReadsNullAsEmpty(t *testing.T) {
 	value := "checkout"
 	if StringOrEmpty(nil) != "" || StringOrEmpty(&value) != "checkout" {
 		t.Fatal("StringOrEmpty must map only NULL to the empty string")
+	}
+}
+
+func TestPageLimitBounds(t *testing.T) {
+	cases := []struct {
+		name  string
+		limit int
+		want  int32
+	}{
+		{name: "negative", limit: -10, want: 1},
+		{name: "zero", limit: 0, want: 1},
+		{name: "positive", limit: 25, want: 26},
+		{name: "near max", limit: math.MaxInt32 - 1, want: math.MaxInt32},
+		{name: "at max", limit: math.MaxInt32, want: math.MaxInt32},
+		{name: "overflow int32", limit: math.MaxInt, want: math.MaxInt32},
+	}
+	for _, tc := range cases {
+		if got := PageLimit(tc.limit); got != tc.want {
+			t.Fatalf("%s: PageLimit(%d) = %d, want %d", tc.name, tc.limit, got, tc.want)
+		}
 	}
 }

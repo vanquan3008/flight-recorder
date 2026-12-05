@@ -34,7 +34,7 @@ func TestListLogsAppliesCutoffBeforeReadingTelemetry(t *testing.T) {
 	ctx := context.Background()
 	cutoff := &testCutoff{value: time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)}
 	logs := &logProbe{}
-	service := New(logs, nil, nil, nil, cutoff)
+	service := New(logs, nil, nil, nil, nil, cutoff)
 	for _, from := range []time.Time{time.Time{}, cutoff.value.Add(time.Hour)} {
 		if _, _, err := service.ListLogs(ctx, "project", query.LogFilter{From: from}); err != nil {
 			t.Fatal(err)

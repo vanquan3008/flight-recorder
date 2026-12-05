@@ -2,7 +2,8 @@ import { useId } from "react";
 import type { KeyboardEvent } from "react";
 import type { TopologyEdge, TopologyNode } from "../types";
 import { truncate } from "./graph-layout";
-import { kindClass, plural, typeStripeFill } from "./node-style";
+import { formatCount } from "../ui";
+import { kindClass, typeStripeFill } from "./node-style";
 
 export type FlowLink = { edge: TopologyEdge; node: TopologyNode };
 
@@ -56,7 +57,7 @@ export function FlowDiagram({ node, callers, callees, onSelect }: { node: Topolo
           const bend = columnGap / 2;
           const labelX = (from.x + to.x) / 2;
           const labelY = (from.y + to.y) / 2;
-          const label = plural(link.edge.call_count, "call");
+          const label = formatCount(link.edge.call_count, "call");
           const labelWidth = failing ? 104 : 68;
           const select = () => onSelect(link.node.id);
           const onKey = (event: KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(); } };
@@ -81,7 +82,7 @@ export function FlowDiagram({ node, callers, callees, onSelect }: { node: Topolo
               {/* Interactive Node Card */}
               <g className="fd-node group cursor-pointer outline-none transition-transform duration-150 hover:-translate-y-0.5 focus-visible:-translate-y-0.5 link"
                 transform={`translate(${x} ${y})`} role="button" tabIndex={0} onClick={select} onKeyDown={onKey}
-                aria-label={`${link.node.name}, ${link.node.type}, ${plural(link.edge.call_count, "call")}${failing ? `, ${plural(link.edge.error_count, "error")}` : ""}`}>
+                aria-label={`${link.node.name}, ${link.node.type}, ${formatCount(link.edge.call_count, "call")}${failing ? `, ${formatCount(link.edge.error_count, "error")}` : ""}`}>
                 <rect width={nodeWidth} height={nodeHeight} rx="14" filter={`url(#${id}-card-shadow)`}
                   className="fill-surface-solid stroke-glass-field-edge stroke-[1.2px] transition-[stroke,fill] group-hover:stroke-accent group-hover:fill-glass-field-focus group-focus-visible:stroke-accent" />
                 {/* Node type colored stripe */}
@@ -99,7 +100,7 @@ export function FlowDiagram({ node, callers, callees, onSelect }: { node: Topolo
                   <text x="24" y="11" textAnchor="middle" className="fill-faint font-mono text-[8.5px] font-bold tracking-wider uppercase">{truncate(link.node.type, 7)}</text>
                 </g>
                 <text className="fd-type fill-muted font-mono text-[10.5px] font-medium" x="38" y="45">
-                  {plural(link.edge.call_count, "call")}
+                  {formatCount(link.edge.call_count, "call")}
                   {failing ? <tspan className="err fill-danger-fg font-bold"> · {link.edge.error_count} err</tspan> : <tspan className="fill-ok-fg"> · ok</tspan>}
                 </text>
               </g>
@@ -117,7 +118,7 @@ export function FlowDiagram({ node, callers, callees, onSelect }: { node: Topolo
 
   return (
     <svg className="flow-diagram mx-auto block h-auto w-full max-w-[940px] overflow-visible" viewBox={`0 0 ${width} ${height}`} width="100%"
-      aria-label={`${node.name} with ${plural(callers.length, "caller")} and ${plural(callees.length, "callee")}`}>
+      aria-label={`${node.name} with ${formatCount(callers.length, "caller")} and ${formatCount(callees.length, "callee")}`}>
       <defs>
         {(["ok", "bad"] as const).map((tone) => (
           <marker key={tone} id={`${id}-${tone}`} viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">

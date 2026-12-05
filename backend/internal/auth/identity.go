@@ -11,7 +11,6 @@ import (
 var (
 	ErrUserNotFound        = errors.New("user not found")
 	ErrEmailExists         = errors.New("email already registered")
-	ErrUserDisabled        = errors.New("user is disabled")
 	ErrProjectNotFound     = errors.New("project not found")
 	ErrProjectSlugExists   = errors.New("project slug already exists")
 	ErrEnvironmentExists   = errors.New("environment already exists")
@@ -108,6 +107,10 @@ type AuditEvent struct {
 	TargetID    string         `json:"target_id"`
 	Detail      map[string]any `json:"detail"`
 	CreatedAt   time.Time      `json:"created_at"`
+	// The request that made the change; empty for changes made outside HTTP.
+	RequestID string `json:"request_id,omitempty"`
+	ClientIP  string `json:"client_ip,omitempty"`
+	UserAgent string `json:"user_agent,omitempty"`
 }
 
 type CreateUserParams struct {

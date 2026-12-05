@@ -1,10 +1,4 @@
-// Command loadgen drives a running TracePilot with a fixed arrival rate of OTLP
-// trace, log, and metric exports plus console API reads, then reports latency
-// percentiles, failures and the server's own queue and pool readings.
-//
-// Rates are open-loop: requests start on schedule whether or not earlier ones
-// finished, so a slow server shows up as latency instead of as a lower rate.
-// It creates its own projects, environments and ingest tokens on every run.
+// Command loadgen drives open-loop OTLP and console read workloads and prints server/client metrics.
 package main
 
 import (

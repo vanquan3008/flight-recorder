@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { APIError, api, queryString, refreshAccess, sessionCredential, setAccessToken, setProjectContext } from "./index";
+import { APIError, api, onUnauthorized, queryString, refreshAccess, sessionCredential, setAccessToken, setProjectContext } from "./index";
 import { compactSearchParams } from "./params";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -74,12 +74,16 @@ describe("api", () => {
     setAccessToken("");
   });
 
-  it("does not refresh for any other 401", async () => {
+  it("does not refresh for any other 401 and notifies unauthorized listeners", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "authentication required" } }), { status: 401 }));
     vi.stubGlobal("fetch", fetchMock);
+    const unauthorized = vi.fn();
+    onUnauthorized(unauthorized);
     setAccessToken("jwt-old");
     await expect(api("/api/v1/traces", sessionCredential)).rejects.toMatchObject({ status: 401 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(unauthorized).toHaveBeenCalledTimes(1);
+    onUnauthorized(undefined);
     setAccessToken("");
   });
 

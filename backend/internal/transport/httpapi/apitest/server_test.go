@@ -54,6 +54,7 @@ func testConfig() config.Config {
 func testDependencies(store backend) httpapi.Dependencies {
 	insights, _ := store.(analysis.InsightsBackend)
 	performance, _ := store.(analysis.PerformanceBackend)
+	incidentTimeline, _ := store.(incidents.TimelineBackend)
 	incidentAnalysis, _ := store.(incidents.AnalysisBackend)
 	webhookStore, _ := store.(webhooks.Backend)
 	return httpapi.Dependencies{
@@ -63,7 +64,8 @@ func testDependencies(store backend) httpapi.Dependencies {
 		Backends: httpapi.Backends{
 			Access: store, Session: store, Users: store, Projects: store, ProjectRetention: store, Members: store,
 			IngestTokens: store, Traces: store, Logs: store, Services: store, Incidents: store,
-			Insights: insights, Performance: performance, IncidentAnalysis: incidentAnalysis, Webhooks: webhookStore,
+			Insights: insights, Performance: performance, IncidentTimeline: incidentTimeline, IncidentAnalysis: incidentAnalysis,
+			Webhooks: webhookStore,
 		},
 	}
 }

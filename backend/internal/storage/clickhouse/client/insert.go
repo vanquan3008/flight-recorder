@@ -9,12 +9,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
-// Insert sends rows to table as one batch and returns once ClickHouse has stored all of it. Row
-// fields are matched to columns by their `ch` tags. An empty batch sends nothing.
-//
-// The server buffers and merges small batches (async_insert) and replies only after the buffer is
-// flushed (wait_for_async_insert). A failure after the rows were sent wraps ErrInsertUnconfirmed.
-// Insert never retries.
+// Insert sends rows via async_insert and waits for flush confirmation (never retries; wraps ErrInsertUnconfirmed).
 func Insert[Row any](ctx context.Context, client *Client, table string, rows []Row) (err error) {
 	if len(rows) == 0 {
 		return nil

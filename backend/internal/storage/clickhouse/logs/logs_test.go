@@ -7,12 +7,16 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
-	"github.com/vanquan3008/tracepilot/internal/domain/telemetry/telemetrytest"
+)
+
+const (
+	testProjectID     = "01900000-0000-7000-8000-000000000001"
+	testEnvironmentID = "01900000-0000-7000-8000-000000000002"
 )
 
 func infoLog() telemetry.Event {
 	at := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
-	return telemetry.Event{ID: telemetry.DeterministicID(at, "log"), ProjectID: telemetrytest.Project, EnvironmentID: telemetrytest.Environment,
+	return telemetry.Event{ID: telemetry.DeterministicID(at, "log"), ProjectID: testProjectID, EnvironmentID: testEnvironmentID,
 		ServiceName: "api", Signal: telemetry.SignalLog, Type: telemetry.EventLog, Timestamp: at, SeverityNumber: 9, LogBody: "ready"}
 }
 
@@ -29,7 +33,7 @@ func TestStoreLogsRejectsABadBatchBeforeWriting(t *testing.T) {
 	} {
 		bad := infoLog()
 		change(&bad)
-		err := New(nil).StoreLogs(context.Background(), telemetrytest.Project, telemetrytest.Environment, []telemetry.Event{infoLog(), bad})
+		err := New(nil).StoreLogs(context.Background(), testProjectID, testEnvironmentID, []telemetry.Event{infoLog(), bad})
 		if !errors.Is(err, telemetry.ErrInvalidEvent) {
 			t.Errorf("%s: want a permanent content failure, got %v", name, err)
 		}

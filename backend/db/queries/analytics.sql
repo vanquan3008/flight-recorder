@@ -1,11 +1,3 @@
--- The detector's summary event; its evidence rows are stored separately.
--- name: InsertObservabilityEvent :exec
-INSERT INTO events (id, project_id, environment_id, service_name, event_type, occurred_at, severity, status,
-                    operation, error_type, error_message, attributes)
-VALUES (@id, @project_id, @environment_id, @service_name, 'CUSTOM', @occurred_at, 'ERROR', 'ERROR',
-        @operation, @error_type, @error_message, @attributes)
-ON CONFLICT (id, occurred_at) DO NOTHING;
-
 -- name: GetOccurrenceIncidentID :one
 SELECT incident_id FROM incident_occurrences
 WHERE project_id = @project_id AND event_id = @event_id;
@@ -46,6 +38,9 @@ FROM (
     WHERE evidence.project_id = @project_id
       AND evidence.environment_id = @environment_id
       AND evidence.incident_id = @incident_id
+      -- Both branches below already satisfy this range. It is stated on its own so the timeline
+      -- index reads only the last five minutes, not every evidence row of a long incident.
+      AND evidence.window_ended_at >= selected_window.ended_at - interval '5 minutes'
       AND (evidence.window_ended_at = selected_window.ended_at
            OR (evidence.signal_type = 'event'
                AND evidence.window_ended_at >= selected_window.ended_at - interval '5 minutes'))

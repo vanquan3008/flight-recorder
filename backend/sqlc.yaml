@@ -27,6 +27,7 @@ sql:
         emit_empty_slices: true
         emit_pointers_for_null_types: true
         rename:
+          client_ip: ClientIP
           duration_ns: DurationNS
           event_ids: EventIDs
           http_status: HTTPStatus

@@ -6,12 +6,12 @@ import { useAuth } from "../../shared/session";
 import { api, queryString } from "../../shared/api";
 import { Sparkline } from "../../shared/charts";
 import type { PerformanceBucket, PerformanceStats, RequestPerformance, TelemetryQuality } from "../../shared/types";
-import { DataTable, DetailLink, ErrorState, Panel, formatDuration } from "../../shared/ui";
+import { DataTable, DetailLink, ErrorState, Panel, formatDuration, formatSignificant } from "../../shared/ui";
 import { QualityDonut, ServiceErrorBars } from "./insights";
 import { PerformanceSkeleton } from "./skeleton";
 import { PerformanceTrend } from "./trend";
 
-const formatRate = (value: number) => value.toLocaleString("en", { maximumSignificantDigits: 3 });
+const formatRate = (value: number) => formatSignificant(value, 3);
 const percent = (value: number) => `${(value * 100).toFixed(2)}%`;
 const latency = (requests: number, nanos: number) => requests ? (nanos === 0 ? "0ms" : formatDuration(nanos)) : "—";
 const columns = (stats: PerformanceStats) => [
@@ -23,7 +23,7 @@ const serviceLink = (service: string, from: string, to: string) =>
   <DetailLink to={`/traces?${queryString({ service, from, to })}`}>{service}</DetailLink>;
 const headers = ["Requests", "RPS", "Errors", "Error rate", "Avg", "P95", "P99"];
 
-export function PerformanceDashboard({ from, to, quality }: { from: string; to: string; quality?: TelemetryQuality }) {
+export function PerformanceDashboard({ from, to, quality, onZoom }: { from: string; to: string; quality?: TelemetryQuality; onZoom?: (fromIso: string, toIso: string) => void }) {
   const { credential } = useAuth();
   const [params, setParams] = useSearchParams();
   const service = params.get("performanceService") || "";
@@ -143,10 +143,14 @@ export function PerformanceDashboard({ from, to, quality }: { from: string; to: 
           <input
             aria-label="Performance service"
             name="service"
+            list="performance-service-options"
             defaultValue={service}
             placeholder="All services"
             maxLength={4096}
           />
+          <datalist id="performance-service-options">
+            {(data?.services ?? []).map((item) => <option key={item.service} value={item.service} />)}
+          </datalist>
         </label>
         <label>
           Endpoint{" "}
@@ -160,7 +164,7 @@ export function PerformanceDashboard({ from, to, quality }: { from: string; to: 
         </label>
         <button type="submit">Apply performance filters</button>
         {(service || endpoint) && (
-          <button type="button" onClick={() => applyFilters(new FormData())}>
+          <button type="button" className={`button-secondary ${secondaryButtonClass}`} onClick={() => applyFilters(new FormData())}>
             Clear filters
           </button>
         )}
@@ -173,7 +177,7 @@ export function PerformanceDashboard({ from, to, quality }: { from: string; to: 
       ) : (
         data && (
           <div
-            className={`performance-content flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity aria-busy:pointer-events-none aria-busy:opacity-50${query.isPlaceholderData ? " is-stale" : ""}`}
+            className={`performance-content flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity aria-busy:pointer-events-none aria-busy:opacity-50 ${query.isPlaceholderData ? "is-stale" : ""}`}
             aria-busy={query.isPlaceholderData}
           >
             {/* Overview Tab Panel: Exactly 1 screen view */}
@@ -197,8 +201,8 @@ export function PerformanceDashboard({ from, to, quality }: { from: string; to: 
                 ))}
               </div>
               <div className="performance-trends flex-1 min-h-0 grid grid-cols-1 gap-3.5 px-4.5 py-3 min-[1001px]:grid-cols-2 max-[1000px]:p-2 items-stretch">
-                <PerformanceTrend series={data.series} kind="rate" />
-                <PerformanceTrend series={data.series} kind="latency" />
+                <PerformanceTrend series={data.series} kind="rate" service={service} onZoom={onZoom} />
+                <PerformanceTrend series={data.series} kind="latency" service={service} onZoom={onZoom} />
               </div>
               <div className={`performance-insights shrink-0 grid grid-cols-1 border-t border-glass-divider ${quality ? "min-[1001px]:grid-cols-2" : "min-[1001px]:grid-cols-1 single"} [&>section]:min-w-0 [&>section]:px-4.5 [&>section]:pt-3.5 [&>section]:pb-4 [&>section+section]:border-glass-divider min-[1001px]:[&>section+section]:border-l max-[1000px]:[&>section+section]:border-t [&_h3]:mb-3 [&_h3]:flex [&_h3]:flex-wrap [&_h3]:items-baseline [&_h3]:justify-between [&_h3]:gap-x-2.5 [&_h3]:text-xs [&_h3]:font-semibold [&_h3_span]:text-[10.5px] [&_h3_span]:font-medium [&_h3_span]:text-faint`}>
                 <section>
@@ -253,6 +257,17 @@ export function PerformanceDashboard({ from, to, quality }: { from: string; to: 
                 <DataTable
                   headers={["Service", "Endpoint", ...headers]}
                   empty="No endpoints observed in this window."
+                  sortValues={data.endpoints.map((row) => [
+                    row.service,
+                    row.endpoint || "",
+                    row.requests,
+                    row.requests_per_second,
+                    row.errors,
+                    row.error_rate,
+                    row.average_latency_nanos,
+                    row.p95_latency_nanos,
+                    row.p99_latency_nanos,
+                  ])}
                   rows={data.endpoints.map((row) => [
                     serviceLink(row.service, from, to),
                     row.endpoint,

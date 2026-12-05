@@ -1,8 +1,9 @@
 import { secondaryButtonClass, toolbarClass } from "../../shared/ui/styles";
 import { RotateCcw, Search } from "lucide-react";
 import type { FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { compactSearchParams } from "../../shared/api";
+import { contextURL } from "../../shared/ui/links";
 import {
   Badge,
   DetailLink,
@@ -17,20 +18,32 @@ import {
 } from "../../shared/ui";
 import { useTracesQuery } from "./use-traces-query";
 
+const normalizeDuration = (value: string) => {
+  const trimmed = value.trim();
+  return /^\d+(\.\d+)?$/.test(trimmed) ? `${trimmed}ms` : trimmed;
+};
+
 export function TracesPage() {
+  const { search } = useLocation();
   const [params, setParams] = useSearchParams();
   const window = useTimeWindow();
 
   const service = params.get("service") || "";
+  const operation = params.get("operation") || "";
   const status = params.get("status") || "";
   const traceId = params.get("traceId") || "";
+  const minDuration = params.get("minDuration") || "";
+  const maxDuration = params.get("maxDuration") || "";
   const rawLimit = Number(params.get("limit"));
 
   const { query, traces, safePageIndex, pagination } = useTracesQuery(
     {
       service: service || undefined,
+      operation: operation || undefined,
       status: status || undefined,
       traceId: traceId || undefined,
+      minDuration: minDuration || undefined,
+      maxDuration: maxDuration || undefined,
       from: window.from,
       to: window.to,
     },
@@ -42,8 +55,8 @@ export function TracesPage() {
     },
   );
 
-  const filterKey = `${service}|${status}|${traceId}|${window.from}|${window.to}|${pagination.pageSize}`;
-  const hasActiveFilters = Boolean(service || status || traceId);
+  const filterKey = `${service}|${operation}|${status}|${traceId}|${minDuration}|${maxDuration}|${pagination.pageSize}`;
+  const hasActiveFilters = Boolean(service || operation || status || traceId || minDuration || maxDuration);
 
   const clearFilters = () => {
     const next = new URLSearchParams();
@@ -55,10 +68,15 @@ export function TracesPage() {
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setParams(compactSearchParams(event.currentTarget, params, ["range", "from", "to", "limit"]));
+    const next = compactSearchParams(event.currentTarget, params, ["range", "from", "to", "limit"]);
+    for (const key of ["minDuration", "maxDuration"]) {
+      const value = next.get(key);
+      if (value) next.set(key, normalizeDuration(value));
+    }
+    setParams(next);
   };
 
-  if (query.isError) {
+  if (query.isError && !query.data) {
     return <ErrorState error={query.error} retry={() => void query.refetch()} fullPage />;
   }
 
@@ -75,6 +93,12 @@ export function TracesPage() {
             aria-label="Filter by service"
             defaultValue={service}
           />
+          <input
+            name="operation"
+            placeholder="Operation"
+            aria-label="Filter by operation"
+            defaultValue={operation}
+          />
           <select name="status" aria-label="Filter by status" defaultValue={status}>
             <option value="">All statuses</option>
             <option value="ERROR">ERROR</option>
@@ -85,6 +109,20 @@ export function TracesPage() {
             placeholder="Trace ID"
             aria-label="Filter by trace ID"
             defaultValue={traceId}
+          />
+          <input
+            name="minDuration"
+            placeholder="Min dur (250ms)"
+            aria-label="Minimum duration"
+            defaultValue={minDuration}
+            className="w-32"
+          />
+          <input
+            name="maxDuration"
+            placeholder="Max dur (5s)"
+            aria-label="Maximum duration"
+            defaultValue={maxDuration}
+            className="w-32"
           />
           <button>
             <Search size={16} /> Search traces
@@ -124,7 +162,7 @@ export function TracesPage() {
                 </button>
               </div>
             ) : (
-              <>No traces match those filters. <Link to="/overview">Review the setup steps.</Link></>
+              <>No traces match those filters. <Link to={contextURL("/overview", search, true)}>Review the setup steps.</Link></>
             )
           }
           headers={["Started", "Service", "Duration", "Spans", "Errors", "Trace ID", ""]}

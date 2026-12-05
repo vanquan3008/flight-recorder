@@ -67,3 +67,39 @@ it("renders overview gracefully even when telemetry quality query fails", async 
   // Metric points should show fallback "—"
   expect(await screen.findByText("—")).toBeTruthy();
 });
+
+it("renders overview gracefully when telemetry quality omits span and log breakdown counts", async () => {
+  localStorage.setItem("tracepilot-signed-in", "1");
+  window.history.pushState(null, "", "/overview?range=1h");
+  window.location.hash = "";
+
+  const fetchMock = vi.fn().mockImplementation((input: string) => {
+    if (input.startsWith("/api/v1/telemetry/quality")) {
+      return new Response(JSON.stringify({ traces: 1, spans: 5000, logs: 1, metric_points: 10 }), { status: 200 });
+    }
+    if (input.startsWith("/api/v1/traces")) {
+      return new Response(JSON.stringify({
+        data: [{
+          trace_id: "0123456789abcdef0123456789abcdef",
+          started_at: "2026-10-01T00:10:00Z",
+          ended_at: "2026-10-01T00:10:01Z",
+          duration_nanos: 1e9,
+          root_service: "checkout",
+          span_count: 5000,
+          error_count: 0,
+        }],
+      }), { status: 200 });
+    }
+    if (input.startsWith("/api/v1/performance")) {
+      return new Response(JSON.stringify(emptyPerformance), { status: 200 });
+    }
+    return new Response(JSON.stringify({ data: [] }), { status: 200 });
+  });
+
+  vi.stubGlobal("fetch", fetchMock);
+  render(<App />);
+
+  expect(await screen.findByText("Telemetry quality")).toBeTruthy();
+  expect(screen.getByText("Telemetry overview")).toBeTruthy();
+  expect(screen.getByText("0 / 5,000")).toBeTruthy();
+});

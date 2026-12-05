@@ -3,13 +3,14 @@ package notification
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/netaddr"
 )
+
+var errBlockedDestination = errors.New("webhook host resolves to a private or reserved address")
 
 // safeClient returns the restricted HTTP client used for outbound webhooks.
 // It never uses ambient proxy settings, follows redirects, or connects to a
@@ -41,7 +42,7 @@ func dialPublic(ctx context.Context, network, address string) (net.Conn, error) 
 	}
 	for _, address := range addresses {
 		if !netaddr.IsPublic(address) {
-			return nil, fmt.Errorf("webhook host resolves to a private or reserved address")
+			return nil, errBlockedDestination
 		}
 	}
 	var lastError error

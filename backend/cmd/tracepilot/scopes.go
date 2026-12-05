@@ -31,23 +31,40 @@ type cachedScope struct {
 	loadedAt time.Time
 }
 
-// scopeCatalog turns "this project, this environment" into the ingestion scope telemetry is stored under.
-// The configured project keeps its configured environment without a lookup; every other project resolves
-// through the database, briefly cached.
+// scopeCatalog resolves and briefly caches ingestion scopes per project/environment.
 type scopeCatalog struct {
-	base   config.IngestionConfig
-	source scopeSource
-	now    func() time.Time
+	base       config.IngestionConfig
+	source     scopeSource
+	now        func() time.Time
+	cacheTTL   time.Duration
+	cacheLimit int
 
 	mu    sync.Mutex
 	cache map[string]cachedScope
 }
 
 func newScopeCatalog(base config.IngestionConfig, source scopeSource) *scopeCatalog {
-	return &scopeCatalog{base: base, source: source, now: time.Now, cache: make(map[string]cachedScope)}
+	return &scopeCatalog{
+		base:       base,
+		source:     source,
+		now:        time.Now,
+		cacheTTL:   scopeCacheTTL,
+		cacheLimit: scopeCacheLimit,
+		cache:      make(map[string]cachedScope),
+	}
 }
 
-// scopeFor copies the configured limits and swaps in the project and environment.
+// withCache overrides the default TTL and capacity limit when positive values are provided.
+func (catalog *scopeCatalog) withCache(ttl time.Duration, limit int) *scopeCatalog {
+	if ttl > 0 {
+		catalog.cacheTTL = ttl
+	}
+	if limit > 0 {
+		catalog.cacheLimit = limit
+	}
+	return catalog
+}
+
 func (catalog *scopeCatalog) scopeFor(project auth.Project, environment auth.Environment) config.IngestionConfig {
 	scope := catalog.base
 	scope.ProjectID, scope.ProjectSlug, scope.ProjectName = project.ID, project.Slug, project.Name
@@ -55,33 +72,71 @@ func (catalog *scopeCatalog) scopeFor(project auth.Project, environment auth.Env
 	return scope
 }
 
-// Resolve finds the scope for a project and an environment named by ID or name. An empty
-// environment means the project's first. An environment the project lacks reports
-// ingestotlp.ErrUnknownEnvironment.
+// Resolve returns the ingestion scope for a project and optional environment name/ID.
 func (catalog *scopeCatalog) Resolve(ctx context.Context, projectID, environment string) (config.IngestionConfig, error) {
+	// 1. Fast-path the default configured scope
 	base := catalog.base
 	if projectID == base.ProjectID && (environment == "" || environment == base.EnvironmentName || environment == base.EnvironmentID) {
 		return base, nil
 	}
+
+	// 2. Check TTL cache
 	key := projectID + "\x00" + environment
 	now := catalog.now()
 	catalog.mu.Lock()
 	entry, cached := catalog.cache[key]
 	catalog.mu.Unlock()
-	if cached && now.Sub(entry.loadedAt) < scopeCacheTTL {
+	if cached && now.Sub(entry.loadedAt) < catalog.cacheTTL {
 		return entry.scope, entry.err
 	}
+
+	// 3. Load from database and cache hits or ErrUnknownEnvironment
 	scope, resolveError := catalog.load(ctx, projectID, environment)
-	// A lookup that failed for a reason other than "not there" is not remembered: the database may be back in a moment.
 	if resolveError == nil || errors.Is(resolveError, ingestotlp.ErrUnknownEnvironment) {
 		catalog.mu.Lock()
-		if len(catalog.cache) >= scopeCacheLimit {
-			catalog.cache = make(map[string]cachedScope)
+		if len(catalog.cache) >= catalog.cacheLimit {
+			catalog.evictLocked(now)
 		}
 		catalog.cache[key] = cachedScope{scope: scope, err: resolveError, loadedAt: now}
 		catalog.mu.Unlock()
 	}
 	return scope, resolveError
+}
+
+func (catalog *scopeCatalog) evictLocked(now time.Time) {
+	for k, entry := range catalog.cache {
+		if now.Sub(entry.loadedAt) >= catalog.cacheTTL {
+			delete(catalog.cache, k)
+		}
+	}
+	if len(catalog.cache) < catalog.cacheLimit {
+		return
+	}
+	removed := 0
+	for k := range catalog.cache {
+		delete(catalog.cache, k)
+		removed++
+		if removed >= max(1, catalog.cacheLimit/4) {
+			break
+		}
+	}
+}
+
+// ForgetProject clears cached scope entries for projectID.
+func (catalog *scopeCatalog) ForgetProject(projectID string) {
+	catalog.ForgetEnvironments(projectID)
+}
+
+// ForgetEnvironments clears cached scope entries (including negative unknown-environment entries) for projectID.
+func (catalog *scopeCatalog) ForgetEnvironments(projectID string) {
+	prefix := projectID + "\x00"
+	catalog.mu.Lock()
+	for key := range catalog.cache {
+		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
+			delete(catalog.cache, key)
+		}
+	}
+	catalog.mu.Unlock()
 }
 
 func (catalog *scopeCatalog) load(ctx context.Context, projectID, environment string) (config.IngestionConfig, error) {

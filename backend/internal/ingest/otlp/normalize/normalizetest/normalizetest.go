@@ -5,14 +5,13 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 
 	"github.com/vanquan3008/tracepilot/internal/config"
-	"github.com/vanquan3008/tracepilot/internal/domain/telemetry/telemetrytest"
 )
 
 // Config is a small ingestion scope with generous limits.
 func Config() config.IngestionConfig {
 	return config.IngestionConfig{
-		ProjectID:              telemetrytest.Project,
-		EnvironmentID:          telemetrytest.Environment,
+		ProjectID:              "01900000-0000-7000-8000-000000000001",
+		EnvironmentID:          "01900000-0000-7000-8000-000000000002",
 		EnvironmentName:        "development",
 		MaxRecordsPerRequest:   100,
 		MaxAttributesPerRecord: 16,

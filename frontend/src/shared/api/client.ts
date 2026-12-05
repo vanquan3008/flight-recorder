@@ -3,10 +3,7 @@ import type { QueryKey } from "@tanstack/react-query";
 import type { SessionView } from "../session";
 import type { Page } from "../types";
 
-// Where the backend lives. Empty means the same origin, which is how the Vite dev
-// and preview servers reach it through their proxy. Set VITE_API_BASE_URL when the
-// console is hosted separately from the API (the backend must then list that origin
-// in TRACEPILOT_HTTP_ALLOWED_ORIGINS).
+// Empty uses same-origin (Vite proxy); set VITE_API_BASE_URL when hosted separately.
 const apiBase = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 
 export class APIError extends Error {
@@ -19,27 +16,28 @@ export class APIError extends Error {
   }
 }
 
-// Calls take the credential of whoever is signed in. It is only a marker (empty means nobody): the
-// access token itself lives in this module, in memory, so it is never written to storage.
+// Credential marker; the actual token lives in module memory only.
 export const sessionCredential = "session";
 
 type RequestContext = { token: string; project: string; environment: string };
 let requestContext: RequestContext = { token: "", project: "", environment: "" };
 let refreshListener: ((view: SessionView) => void) | undefined;
+let unauthorizedListener: (() => void) | undefined;
 
-/** Sets the access token a signed-in request carries. */
 export function setAccessToken(token: string) {
   requestContext = { ...requestContext, token };
 }
 
-/** Sets the project (and environment) signed-in requests act in. Environments belong to one project, so an omitted one means the project's default. */
 export function setProjectContext(next: { project: string; environment?: string }) {
   requestContext = { ...requestContext, project: next.project, environment: next.environment ?? "" };
 }
 
-/** Called whenever a refresh produced a new session, so the console can keep its own state in step. */
 export function onSessionRefreshed(listener: ((view: SessionView) => void) | undefined) {
   refreshListener = listener;
+}
+
+export function onUnauthorized(listener: (() => void) | undefined) {
+  unauthorizedListener = listener;
 }
 
 const authPrefix = "/api/v1/auth/";
@@ -54,7 +52,7 @@ function buildRequest(path: string, init: RequestInit, signedIn: boolean, contex
   if (init.body) headers.set("Content-Type", "application/json");
   const options: RequestInit = { ...init, headers };
   if (path.startsWith(authPrefix)) {
-    // The refresh cookie travels only to the auth routes, and only with a header a cross-site page cannot add.
+    // Scope refresh cookies and CSRF header strictly to auth routes.
     headers.set("X-TracePilot-Refresh", "1");
     options.credentials = "include";
   }
@@ -63,16 +61,13 @@ function buildRequest(path: string, init: RequestInit, signedIn: boolean, contex
 
 let refreshing: Promise<SessionView | null> | undefined;
 
-// Every tab shares one refresh cookie and each refresh replaces it. Tabs take turns under this lock,
-// so a tab waiting its turn (e.g. all of them after the computer wakes) sends the cookie the previous
-// refresh set instead of the one that refresh just retired.
+// Cross-tab Web Lock serializes refresh cookie rotation so waking tabs don't reuse stale tokens.
 const refreshLock = "tracepilot-refresh";
 
 function requestRefresh(): Promise<Response> {
   return fetch(`${apiBase}${authPrefix}refresh`, buildRequest(`${authPrefix}refresh`, { method: "POST" }, false));
 }
 
-/** Trades the refresh cookie for a new access token. Callers in this tab share one request; tabs queue. */
 export function refreshAccess(): Promise<SessionView | null> {
   refreshing ??= (async () => {
     try {
@@ -117,6 +112,7 @@ export async function apiResponse(
       init.signal?.throwIfAborted();
       response = await fetch(apiBase + path, buildRequest(path, init, true, { ...context, token: requestContext.token }));
     }
+    if (response.status === 401) unauthorizedListener?.();
   }
   if (!response.ok) throw await failure(response);
   return response;

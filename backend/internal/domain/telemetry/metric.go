@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -61,15 +62,19 @@ type MetricDataPoint struct {
 	Exemplars          []MetricExemplar
 }
 
-// SeriesID hashes everything that names the point's series, never values or times.
-func (point MetricDataPoint) SeriesID() string {
-	identity, _ := json.Marshal([]any{
+// SeriesID hashes everything that names the point's series within a project and
+// environment, never values or times. Invalid attributes must not share a hash.
+func (point MetricDataPoint) SeriesID() (string, error) {
+	identity, err := json.Marshal([]any{
 		point.ServiceName, point.ServiceVersion, point.MetricName, point.MetricUnit, point.MetricType,
 		point.Temporality, point.IsMonotonic, objectOrEmpty(point.Attributes), objectOrEmpty(point.ResourceAttributes),
 		point.ScopeName, point.ScopeVersion, objectOrEmpty(point.ScopeAttributes),
 	})
+	if err != nil {
+		return "", fmt.Errorf("%w: encode metric series: %w", ErrInvalidEvent, err)
+	}
 	sum := sha256.Sum256(identity)
-	return hex.EncodeToString(sum[:16])
+	return hex.EncodeToString(sum[:16]), nil
 }
 
 func objectOrEmpty(value map[string]any) map[string]any {

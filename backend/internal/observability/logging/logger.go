@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strings"
 )
 
 const (
@@ -16,6 +17,7 @@ const (
 
 type Options struct {
 	Level          slog.Leveler
+	Format         string
 	ServiceName    string
 	ServiceVersion string
 }
@@ -34,8 +36,13 @@ func NewLogger(output io.Writer, options *Options) *slog.Logger {
 	if level == nil {
 		level = slog.LevelInfo
 	}
+	handlerOptions := &slog.HandlerOptions{Level: level}
+	var inner slog.Handler = slog.NewJSONHandler(output, handlerOptions)
+	if strings.EqualFold(strings.TrimSpace(options.Format), "text") {
+		inner = slog.NewTextHandler(output, handlerOptions)
+	}
 	return slog.New(&contextHandler{
-		inner:          slog.NewJSONHandler(output, &slog.HandlerOptions{Level: level}),
+		inner:          inner,
 		serviceName:    options.ServiceName,
 		serviceVersion: options.ServiceVersion,
 	})

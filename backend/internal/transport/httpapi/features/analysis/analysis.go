@@ -121,12 +121,12 @@ func (handler *Handler) telemetryQuality(responseWriter http.ResponseWriter, req
 }
 
 func (handler *Handler) listServices(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
-	from, to, rangeError := render.ParseTimeRange(request.URL.Query())
+	filter, rangeError := parseFilter(request)
 	if rangeError != nil {
 		render.WriteInvalidQuery(responseWriter, rangeError)
 		return
 	}
-	services, queryError := handler.backend.ListServices(request.Context(), principal.ProjectID, principal.EnvironmentID, from, to)
+	services, queryError := handler.backend.ListServices(request.Context(), principal.ProjectID, principal.EnvironmentID, filter.From, filter.To)
 	if queryError != nil {
 		handler.errors.Internal(responseWriter, request, "list services", queryError)
 		return

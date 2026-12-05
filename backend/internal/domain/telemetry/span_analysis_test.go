@@ -2,6 +2,33 @@ package telemetry
 
 import "testing"
 
+func TestSpanTypeUsesProtocolAttributesInsteadOfKindAlone(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		attributes map[string]any
+		kind       int32
+		want       EventType
+	}{
+		{"plain server", nil, 2, EventCustom},
+		{"plain client", nil, 3, EventCustom},
+		{"HTTP server", map[string]any{"http.request.method": "GET"}, 2, EventHTTPServer},
+		{"legacy HTTP client", map[string]any{"http.method": "POST"}, 3, EventHTTPClient},
+		{"HTTP internal", map[string]any{"http.route": "/orders"}, 1, EventCustom},
+		{"stable database", map[string]any{"db.system.name": "redis"}, 3, EventDatabase},
+		{"legacy database", map[string]any{"db.system": "postgresql"}, 3, EventDatabase},
+		{"empty database", map[string]any{"db.system": ""}, 3, EventCustom},
+		{"RPC server", map[string]any{"rpc.system": "grpc"}, 2, EventRPC},
+		{"queue producer", map[string]any{"messaging.system": "kafka"}, 4, EventMessage},
+		{"exception", map[string]any{"exception.type": "Timeout", "db.system.name": "redis"}, 3, EventException},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := SpanType(test.attributes, test.kind); got != test.want {
+				t.Fatalf("SpanType() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestSpanEndpointMatchesTheSQLDefinition(t *testing.T) {
 	for _, test := range []struct {
 		name       string
@@ -61,6 +88,8 @@ func TestSpanDependencyNamesDatabasesQueuesAndExternalCalls(t *testing.T) {
 		{"client url", map[string]any{"url.full": "https://example.com/x"}, 3, "external", "https://example.com/x"},
 		{"anonymous client", map[string]any{}, 3, "external", ""},
 		{"server span", map[string]any{"http.route": "/x"}, 2, "", ""},
+		{"empty database on client", map[string]any{"db.system": "", "peer.service": "api"}, 3, "external", "api"},
+		{"nil messaging on server", map[string]any{"messaging.system": nil}, 2, "", ""},
 	} {
 		gotType, gotName := SpanDependency(test.attributes, test.kind)
 		if gotType != test.wantType || gotName != test.wantName {
@@ -69,24 +98,26 @@ func TestSpanDependencyNamesDatabasesQueuesAndExternalCalls(t *testing.T) {
 	}
 }
 
-func TestMetricSeriesIDIgnoresValuesAndTimes(t *testing.T) {
-	monotonic := true
-	first := MetricDataPoint{ServiceName: "api", MetricName: "requests", MetricType: MetricTypeSum, IsMonotonic: &monotonic,
-		Temporality: "cumulative", Attributes: map[string]any{"route": "/a"}}
-	later := first
-	value := 42.0
-	later.Value, later.ID = &value, "another point"
-	if first.SeriesID() != later.SeriesID() {
-		t.Fatal("a new value started a new series")
+func TestAttributeTextFormatsPrimitivesAndObjects(t *testing.T) {
+	attrs := map[string]any{
+		"str":    "ok",
+		"int":    42,
+		"int32":  int32(-5),
+		"int64":  int64(503),
+		"uint":   uint(7),
+		"uint32": uint32(8),
+		"uint64": uint64(9),
+		"bool":   true,
+		"float":  1000000.0,
+		"nil":    nil,
 	}
-	empty, missing := first, first
-	empty.ResourceAttributes, missing.ResourceAttributes = map[string]any{}, nil
-	if empty.SeriesID() != missing.SeriesID() {
-		t.Fatal("nil and empty resource attributes named different series")
-	}
-	other := first
-	other.Attributes = map[string]any{"route": "/b"}
-	if other.SeriesID() == first.SeriesID() || len(first.SeriesID()) != 32 {
-		t.Fatalf("series IDs %q and %q must differ and be 32 hex characters", first.SeriesID(), other.SeriesID())
+	for key, want := range map[string]string{
+		"str": "ok", "int": "42", "int32": "-5", "int64": "503",
+		"uint": "7", "uint32": "8", "uint64": "9", "bool": "true",
+		"float": "1000000", "nil": "", "missing": "",
+	} {
+		if got := attributeText(attrs, key); got != want {
+			t.Errorf("attributeText(%q) = %q, want %q", key, got, want)
+		}
 	}
 }

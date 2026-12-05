@@ -38,7 +38,7 @@ async function mockConsole(page: Page) {
       nodes: [{ id: "checkout", name: "checkout", type: "SERVICE" }, { id: "payments", name: "payments", type: "SERVICE" }],
       edges: [{ source_node_id: "checkout", target_node_id: "payments", kind: "HTTP", trace_ids: [], call_count: 120, error_count: 2, average_latency_nanos: 1e6, p95_latency_nanos: 2e6 }],
     };
-    else if (url.pathname === "/api/v1/telemetry/quality") body = { traces: 1, spans: 5000, logs: 1, metric_points: 10 };
+    else if (url.pathname === "/api/v1/telemetry/quality") body = { traces: 1, spans: 5000, orphan_spans: 0, logs: 1, uncorrelated_logs: 0, metric_points: 10 };
     else if (url.pathname === "/api/v1/performance") {
       const stats = { requests: 1000, errors: 10, requests_per_second: 1, error_rate: 0.01, average_latency_nanos: 1e6, p95_latency_nanos: 2e6, p99_latency_nanos: 3e6 };
       const from = new Date(base - 900000).toISOString();

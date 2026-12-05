@@ -8,6 +8,9 @@ var traceBoundsSQL string
 //go:embed sql/trace_matches.sql
 var traceMatchesSQL string
 
+//go:embed sql/trace_match_page.sql
+var traceMatchPageSQL string
+
 //go:embed sql/trace_spans.sql
 var traceSpansSQL string
 

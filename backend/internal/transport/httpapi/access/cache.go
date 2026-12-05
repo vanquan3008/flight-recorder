@@ -68,6 +68,19 @@ func (cache *ttlCache[V]) forget(keys ...string) {
 	}
 }
 
+func (cache *ttlCache[V]) forgetWhere(match func(V) bool) {
+	if cache == nil {
+		return
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	for key, entry := range cache.entries {
+		if match(entry.value) {
+			delete(cache.entries, key)
+		}
+	}
+}
+
 func roleCacheKey(projectID, userID string) string {
 	return projectID + ":" + userID
 }

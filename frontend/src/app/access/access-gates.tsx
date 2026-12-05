@@ -48,8 +48,7 @@ export function ChangePasswordGate({ onChanged }: { onChanged: (view: SessionVie
               <button
                 type="button"
                 onClick={() => setShowCurrent(!showCurrent)}
-                tabIndex={-1}
-                className="text-muted hover:text-text focus:outline-none"
+                className="rounded text-muted hover:text-text"
                 aria-label={showCurrent ? "Hide password" : "Show password"}
               >
                 {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -71,8 +70,7 @@ export function ChangePasswordGate({ onChanged }: { onChanged: (view: SessionVie
               <button
                 type="button"
                 onClick={() => setShowNew(!showNew)}
-                tabIndex={-1}
-                className="text-muted hover:text-text focus:outline-none"
+                className="rounded text-muted hover:text-text"
                 aria-label={showNew ? "Hide password" : "Show password"}
               >
                 {showNew ? <EyeOff size={16} /> : <Eye size={16} />}

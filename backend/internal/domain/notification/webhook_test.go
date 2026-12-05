@@ -51,3 +51,23 @@ func TestWebhookValidationOnlyAllowsProducedEvents(t *testing.T) {
 		t.Fatal("obsolete event accepted")
 	}
 }
+
+func TestWebhookNormalizationDeduplicatesEventsAndValidatesDeliveryStatus(t *testing.T) {
+	normalized := (CreateWebhookParams{
+		Name:   "  on-call  ",
+		URL:    "  https://example.com/hook  ",
+		Events: []string{" incident.opened ", "incident.opened", "incident.resolved"},
+	}).Normalize()
+	if normalized.Name != "on-call" || normalized.URL != "https://example.com/hook" {
+		t.Fatalf("unexpected normalized strings: %+v", normalized)
+	}
+	if len(normalized.Events) != 2 || normalized.Events[0] != "incident.opened" || normalized.Events[1] != "incident.resolved" {
+		t.Fatalf("unexpected deduplicated events: %v", normalized.Events)
+	}
+	if status, ok := NormalizeDeliveryStatus(" FAILED "); !ok || status != "failed" {
+		t.Fatalf("NormalizeDeliveryStatus(FAILED) = %q, %t", status, ok)
+	}
+	if _, ok := NormalizeDeliveryStatus("unknown"); ok {
+		t.Fatal("unexpected acceptance of invalid delivery status")
+	}
+}
