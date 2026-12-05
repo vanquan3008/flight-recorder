@@ -22,6 +22,7 @@ var (
 	countedMetrics = map[string]bool{
 		"tracepilot_ingestion_admission_timeouts_total": true, "tracepilot_ingestion_retries_total": true,
 		"tracepilot_event_storage_errors_total": true, "tracepilot_rejected_records_total": true,
+		"tracepilot_retryable_records_total":      true,
 		"tracepilot_db_pool_empty_acquires_total": true, "tracepilot_db_pool_acquire_wait_seconds_total": true,
 		"tracepilot_ingested_records_total": true, "tracepilot_incident_detection_duration_seconds_sum": true,
 		"tracepilot_incident_detection_duration_seconds_count": true,

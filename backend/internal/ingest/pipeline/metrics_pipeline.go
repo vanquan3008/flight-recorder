@@ -138,7 +138,7 @@ func (p *MetricsPipeline) admit(points []telemetry.MetricDataPoint) (metricBatch
 	}
 	count := int64(len(points))
 	if !p.reservePoints(count) {
-		return metricBatch{}, p.reject(len(points), "queue_full", errors.New("metrics pipeline queue is full"))
+		return metricBatch{}, p.reject(len(points), errors.New("metrics pipeline queue is full"))
 	}
 	var bytes int64
 	for _, point := range points {
@@ -151,12 +151,12 @@ func (p *MetricsPipeline) admit(points []telemetry.MetricDataPoint) (metricBatch
 	releaseProject, allowed := p.projectBytes.TryAcquire(points[0].ProjectID, bytes)
 	if !allowed {
 		p.queued.Add(-count)
-		return metricBatch{}, p.reject(len(points), "project_bytes", ErrUnavailable)
+		return metricBatch{}, p.reject(len(points), errors.New("project metrics byte budget is full"))
 	}
 	if !p.byteBudget.TryAcquire(bytes) {
 		releaseProject()
 		p.queued.Add(-count)
-		return metricBatch{}, p.reject(len(points), "queue_bytes", errors.New("metrics pipeline byte budget is full"))
+		return metricBatch{}, p.reject(len(points), errors.New("metrics pipeline byte budget is full"))
 	}
 	batch := metricBatch{points: points, bytes: bytes, ack: make(chan error, 1), releaseProject: releaseProject}
 	select {
@@ -166,7 +166,7 @@ func (p *MetricsPipeline) admit(points []telemetry.MetricDataPoint) (metricBatch
 		releaseProject()
 		p.byteBudget.Release(bytes)
 		p.queued.Add(-count)
-		return metricBatch{}, p.reject(len(points), "queue_full", errors.New("metrics pipeline queue is full"))
+		return metricBatch{}, p.reject(len(points), errors.New("metrics pipeline queue is full"))
 	}
 }
 
@@ -182,12 +182,11 @@ func (p *MetricsPipeline) reservePoints(count int64) bool {
 	}
 }
 
-func (p *MetricsPipeline) reject(count int, reason string, cause error) error {
+// reject refuses a request the pipeline has no room for. The client resends it, so the points are
+// reported as retryable overload by the receiver rather than as permanent rejections.
+func (p *MetricsPipeline) reject(count int, cause error) error {
 	p.dropped.Add(int64(count))
-	if p.metrics != nil {
-		p.metrics.ObserveRejected("metrics", reason, count)
-	}
-	return cause
+	return errors.Join(ErrUnavailable, ErrOverloaded, cause)
 }
 
 func (p *MetricsPipeline) Ready() bool { return p.ready.Load() }

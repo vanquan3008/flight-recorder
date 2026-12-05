@@ -39,8 +39,8 @@ func TestOverloadedRequestIsRejectedWithoutQueueingAnyOfItsEvents(t *testing.T) 
 	overloaded, cancelOverloaded := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancelOverloaded()
 	persisted, _, err := ingestionPipeline.Submit(overloaded, []telemetry.Event{{ID: "over-1"}, {ID: "over-2"}, {ID: "over-3"}})
-	if persisted != 0 || !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("overloaded request = (%d, %v), want (0, ErrUnavailable)", persisted, err)
+	if persisted != 0 || !errors.Is(err, ErrUnavailable) || !errors.Is(err, ErrOverloaded) {
+		t.Fatalf("overloaded request = (%d, %v), want (0, ErrUnavailable and ErrOverloaded)", persisted, err)
 	}
 	if depth := len(ingestionPipeline.queue); depth != 0 {
 		t.Fatalf("queue depth = %d; a rejected request must not leave events behind", depth)

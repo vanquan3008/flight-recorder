@@ -81,7 +81,7 @@ func TestMetricsByteBudgetIncludesActiveWritesAndIsReleased(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("store did not start")
 			}
-			if persisted, _, err := pipe.SubmitMetrics(context.Background(), []telemetry.MetricDataPoint{point}); persisted != 0 || err == nil {
+			if persisted, _, err := pipe.SubmitMetrics(context.Background(), []telemetry.MetricDataPoint{point}); persisted != 0 || !errors.Is(err, ErrOverloaded) {
 				t.Fatalf("active write did not hold byte budget: persisted=%d error=%v", persisted, err)
 			}
 			close(release)

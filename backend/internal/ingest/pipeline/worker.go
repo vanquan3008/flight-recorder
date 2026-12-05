@@ -100,6 +100,9 @@ func (pipeline *Pipeline) persist(ctx context.Context, batch []item) {
 		pipeline.persist(ctx, batch[middle:])
 		return
 	}
+	if storeError == nil {
+		pipeline.observeCommitted(batch)
+	}
 	if storeError == nil && pipeline.onPersist != nil && len(batch) > 0 {
 		events := make([]telemetry.Event, len(batch))
 		for index := range batch {
@@ -200,6 +203,29 @@ func (pipeline *Pipeline) setIngestionBytes(bytes int64) {
 func (pipeline *Pipeline) setIngestionInflight(count int64) {
 	if pipeline.metrics != nil {
 		pipeline.metrics.SetIngestionInflight(count)
+	}
+}
+
+// observeCommitted counts records when storage commits them, so records that commit after their
+// request was cancelled or failed for another part are still counted.
+func (pipeline *Pipeline) observeCommitted(batch []item) {
+	if pipeline.metrics == nil {
+		return
+	}
+	var logs, spans int
+	for _, queued := range batch {
+		switch queued.event.Signal {
+		case telemetry.SignalLog:
+			logs++
+		case telemetry.SignalTrace:
+			spans++
+		}
+	}
+	if logs > 0 {
+		pipeline.metrics.ObserveIngested("logs", logs)
+	}
+	if spans > 0 {
+		pipeline.metrics.ObserveIngested("traces", spans)
 	}
 }
 

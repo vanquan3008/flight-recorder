@@ -103,7 +103,7 @@ func (pipeline *Pipeline) Submit(ctx context.Context, events []telemetry.Event) 
 		}
 		if int64(len(part)) == pipeline.projectSlots.Limit(event.ProjectID) || partBytes+eventBytes > pipeline.projectBytes.Limit(event.ProjectID) || (len(part) > 0 && part[0].event.ProjectID != event.ProjectID) {
 			if admitError := admit(); admitError != nil {
-				return wait(errors.Join(ErrUnavailable, admitError))
+				return wait(admissionFailure(admitError))
 			}
 		}
 		part = append(part, item{event: event, ack: ack, bytes: eventBytes})
@@ -111,9 +111,19 @@ func (pipeline *Pipeline) Submit(ctx context.Context, events []telemetry.Event) 
 	}
 	admitError := admit()
 	if admitError != nil {
-		return wait(errors.Join(ErrUnavailable, admitError))
+		return wait(admissionFailure(admitError))
 	}
 	return wait(nil)
+}
+
+// admissionFailure keeps ErrUnavailable for every failed admission and adds ErrOverloaded when
+// capacity stayed full until the admission or continuation deadline. Shutdown and cancellation
+// end admission with context.Canceled instead.
+func admissionFailure(reason error) error {
+	if errors.Is(reason, context.DeadlineExceeded) {
+		return errors.Join(ErrUnavailable, ErrOverloaded, reason)
+	}
+	return errors.Join(ErrUnavailable, reason)
 }
 
 // reserve takes queue slots and bytes for a whole part of a request, or

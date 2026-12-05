@@ -79,8 +79,8 @@ func (p *MetricsPipeline) flush(ctx context.Context, batches []metricBatch) {
 		return
 	}
 
-	if writeError != nil && !errors.Is(writeError, telemetry.ErrInvalidEvent) && p.metrics != nil {
-		p.metrics.ObserveRejected("metrics", "storage", len(points))
+	if writeError == nil && p.metrics != nil {
+		p.metrics.ObserveIngested("metrics", len(points))
 	}
 
 	for _, batch := range batches {
