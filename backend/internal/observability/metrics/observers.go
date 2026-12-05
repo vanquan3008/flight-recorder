@@ -37,12 +37,6 @@ func (registry *Registry) ObserveRejected(signal, reason string, count int) {
 	registry.rejectedRecords.WithLabelValues(signal, reason).Add(float64(count))
 }
 
-// ObserveRetryable counts records whose request failed with a retryable status. The reason is one
-// of a fixed set chosen by the receiver, never a telemetry value.
-func (registry *Registry) ObserveRetryable(signal, reason string, count int) {
-	registry.retryableRecords.WithLabelValues(signal, reason).Add(float64(count))
-}
-
 func (registry *Registry) SetIngestionQueueDepth(depth int) {
 	registry.ingestionQueue.Set(float64(depth))
 }

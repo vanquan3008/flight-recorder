@@ -15,7 +15,6 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/config"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/ingest/otlp/normalize"
-	"github.com/vanquan3008/tracepilot/internal/ingest/pipeline"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 )
 
@@ -119,8 +118,8 @@ func (receiver *Receiver) admit(contexts ...context.Context) (release func(), ad
 
 func (receiver *Receiver) exportTraces(ctx context.Context, request *collectortracepb.ExportTraceServiceRequest) (*collectortracepb.ExportTraceServiceResponse, error) {
 	events, rejected := receiver.normalizerFor(ctx).Traces(request.GetResourceSpans())
-	_, invalid, submitError := receiver.pipeline.Submit(ctx, events)
-	if settleError := receiver.settle(ctx, "traces", len(events), rejected, invalid, submitError); settleError != nil {
+	persisted, invalid, submitError := receiver.pipeline.Submit(ctx, events)
+	if settleError := receiver.settle("traces", persisted, rejected, invalid, submitError); settleError != nil {
 		return nil, settleError
 	}
 	response := &collectortracepb.ExportTraceServiceResponse{}
@@ -139,8 +138,8 @@ func (receiver *Receiver) exportLogs(ctx context.Context, request *collectorlogs
 		reasons[reason]++
 		receiver.metrics.ObserveRejected("logs", reason, 1)
 	})
-	_, invalid, submitError := receiver.pipeline.Submit(ctx, events)
-	if settleError := receiver.settle(ctx, "logs", len(events), 0, invalid, submitError); settleError != nil {
+	persisted, invalid, submitError := receiver.pipeline.Submit(ctx, events)
+	if settleError := receiver.settle("logs", persisted, 0, invalid, submitError); settleError != nil {
 		return nil, settleError
 	}
 	response := &collectorlogspb.ExportLogsServiceResponse{}
@@ -153,13 +152,12 @@ func (receiver *Receiver) exportLogs(ctx context.Context, request *collectorlogs
 	return response, nil
 }
 
-// settle records the request's permanent rejections: records refused by validation before queueing
-// and records storage rejected as invalid. Partial success tells an OTLP client not to retry them.
-// Storage, admission, and shutdown failures are temporary, so a submit error fails the whole request,
-// counts its submitted records as retryable, and relies on stable IDs to make the resend idempotent.
-// The pipelines count committed records themselves, including records that commit after the
-// request failed or was cancelled.
-func (receiver *Receiver) settle(ctx context.Context, signal string, submitted, rejected, invalid int, submitError error) error {
+// settle records committed events, records rejected by validation before queueing, and records
+// storage rejected as invalid after queueing. Partial success tells an OTLP client not to retry, and
+// storage and admission failures are temporary, so a submit error fails the whole request and relies
+// on stable IDs for the retry.
+func (receiver *Receiver) settle(signal string, persisted, rejected, invalid int, submitError error) error {
+	receiver.metrics.ObserveIngested(signal, persisted)
 	if rejected > 0 {
 		receiver.metrics.ObserveRejected(signal, "validation", rejected)
 	}
@@ -167,24 +165,9 @@ func (receiver *Receiver) settle(ctx context.Context, signal string, submitted, 
 		receiver.metrics.ObserveRejected(signal, "invalid", invalid)
 	}
 	if submitError != nil {
-		receiver.metrics.ObserveRetryable(signal, retryReason(ctx, submitError), submitted)
 		return errors.New(signal + " ingestion unavailable")
 	}
 	return nil
-}
-
-// retryReason names why a request must be resent, from a fixed set of metric labels.
-func retryReason(ctx context.Context, submitError error) string {
-	switch {
-	case ctx.Err() != nil:
-		return "cancelled"
-	case errors.Is(submitError, pipeline.ErrOverloaded):
-		return "overload"
-	case errors.Is(submitError, pipeline.ErrUnavailable), errors.Is(submitError, context.Canceled):
-		return "unavailable"
-	default:
-		return "storage"
-	}
 }
 
 func rejectionMessage(records string, invalid int) string {
@@ -217,18 +200,14 @@ func (service *logsService) Export(ctx context.Context, request *collectorlogspb
 }
 
 func (receiver *Receiver) exportMetrics(ctx context.Context, request *collectormetricspb.ExportMetricsServiceRequest) (*collectormetricspb.ExportMetricsServiceResponse, error) {
-	points, rejected := receiver.normalizerFor(ctx).Metrics(request.GetResourceMetrics())
 	if receiver.metricsPipeline == nil {
-		// Without a metrics pipeline nothing is stored, so the points are rejected instead of
-		// acknowledged. Partial success keeps senders that also export traces and logs from retrying.
-		receiver.metrics.ObserveRejected("metrics", "unconfigured", len(points)+rejected)
-		return &collectormetricspb.ExportMetricsServiceResponse{PartialSuccess: &collectormetricspb.ExportMetricsPartialSuccess{
-			RejectedDataPoints: int64(len(points) + rejected),
-			ErrorMessage:       "metrics ingestion is not configured; data points were not stored",
-		}}, nil
+		// Metrics pipeline not configured — accept silently to avoid breaking
+		// senders that include metrics alongside traces/logs.
+		return &collectormetricspb.ExportMetricsServiceResponse{}, nil
 	}
-	_, invalid, submitError := receiver.metricsPipeline.SubmitMetrics(ctx, points)
-	if settleError := receiver.settle(ctx, "metrics", len(points), rejected, invalid, submitError); settleError != nil {
+	points, rejected := receiver.normalizerFor(ctx).Metrics(request.GetResourceMetrics())
+	persisted, invalid, submitError := receiver.metricsPipeline.SubmitMetrics(ctx, points)
+	if settleError := receiver.settle("metrics", persisted, rejected, invalid, submitError); settleError != nil {
 		return nil, settleError
 	}
 	response := &collectormetricspb.ExportMetricsServiceResponse{}

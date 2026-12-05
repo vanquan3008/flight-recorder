@@ -18,10 +18,6 @@ import (
 
 var ErrUnavailable = errors.New("ingestion pipeline unavailable")
 
-// ErrOverloaded accompanies ErrUnavailable when capacity stayed exhausted, so callers can report
-// overload separately from shutdown, storage failures, and cancelled requests.
-var ErrOverloaded = errors.New("ingestion capacity exhausted")
-
 type StoreFunc func(context.Context, []telemetry.Event) error
 
 // Config contains the bounded-queue and batching settings for a Pipeline.

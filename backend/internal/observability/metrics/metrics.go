@@ -13,7 +13,6 @@ type Registry struct {
 	databaseReady      prometheus.Gauge
 	ingestedRecords    *prometheus.CounterVec
 	rejectedRecords    *prometheus.CounterVec
-	retryableRecords   *prometheus.CounterVec
 	ingestionQueue     prometheus.Gauge
 	ingestionBytes     prometheus.Gauge
 	ingestionInflight  prometheus.Gauge
@@ -64,17 +63,12 @@ func New(version, commit, buildTime string) *Registry {
 	ingestedRecords := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "tracepilot",
 		Name:      "ingested_records_total",
-		Help:      "OTLP records committed to storage, counted when the write commits. A resent request counts its records again.",
+		Help:      "OTLP traces/logs committed to storage; metrics accepted into the best-effort queue.",
 	}, []string{"signal"})
 	rejectedRecords := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "tracepilot",
 		Name:      "rejected_records_total",
-		Help:      "OTLP records rejected permanently; the exporter must not resend them.",
-	}, []string{"signal", "reason"})
-	retryableRecords := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Namespace: "tracepilot",
-		Name:      "retryable_records_total",
-		Help:      "OTLP records in requests answered with a retryable failure; the exporter is expected to resend them.",
+		Help:      "OTLP records rejected before persistence.",
 	}, []string{"signal", "reason"})
 	ingestionQueue := prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace: "tracepilot",
@@ -185,7 +179,7 @@ func New(version, commit, buildTime string) *Registry {
 		Help:      "TracePilot build and runtime information.",
 	}, []string{"version", "commit", "build_time", "go_version"})
 
-	prometheusRegistry.MustRegister(httpRequests, httpDuration, databaseReady, ingestedRecords, rejectedRecords, retryableRecords, ingestionQueue, ingestionBytes, ingestionInflight, ingestionShutdowns, batchDuration, storageErrors, ingestionRetries, admissionTimeouts, otlpRequests, otlpDuration, retentionDeleted, retentionByGroup, retentionBacklog, retentionErrors, retentionDuration, detectionRuns, detectionDuration, rollupRuns, rollupMinutes, webhookAttempts, authCacheRequests, gateWaitDuration, gateActiveSlots, buildInfo)
+	prometheusRegistry.MustRegister(httpRequests, httpDuration, databaseReady, ingestedRecords, rejectedRecords, ingestionQueue, ingestionBytes, ingestionInflight, ingestionShutdowns, batchDuration, storageErrors, ingestionRetries, admissionTimeouts, otlpRequests, otlpDuration, retentionDeleted, retentionByGroup, retentionBacklog, retentionErrors, retentionDuration, detectionRuns, detectionDuration, rollupRuns, rollupMinutes, webhookAttempts, authCacheRequests, gateWaitDuration, gateActiveSlots, buildInfo)
 	buildInfo.WithLabelValues(version, commit, buildTime, runtime.Version()).Set(1)
 
 	return &Registry{
@@ -196,7 +190,6 @@ func New(version, commit, buildTime string) *Registry {
 		databaseReady:      databaseReady,
 		ingestedRecords:    ingestedRecords,
 		rejectedRecords:    rejectedRecords,
-		retryableRecords:   retryableRecords,
 		ingestionQueue:     ingestionQueue,
 		ingestionBytes:     ingestionBytes,
 		ingestionInflight:  ingestionInflight,
