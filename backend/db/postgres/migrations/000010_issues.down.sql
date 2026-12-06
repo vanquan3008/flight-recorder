@@ -1,0 +1,6 @@
+BEGIN;
+
+ALTER TABLE incidents DROP COLUMN IF EXISTS issue_id;
+DROP TABLE IF EXISTS issues;
+
+COMMIT;

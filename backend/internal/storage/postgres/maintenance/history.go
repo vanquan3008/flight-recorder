@@ -24,6 +24,9 @@ func (store *MaintenanceStore) DeleteIncidentsBefore(ctx context.Context, before
 		deleteStep{name: "incidents", run: func(ctx context.Context) (int64, error) {
 			return store.queries.DeleteExpiredIncidents(ctx, sqlcstore.DeleteExpiredIncidentsParams{Before: before, BatchSize: limit})
 		}},
+		deleteStep{name: "issues", run: func(ctx context.Context) (int64, error) {
+			return store.queries.DeleteExpiredIssues(ctx, sqlcstore.DeleteExpiredIssuesParams{Before: before, BatchSize: limit})
+		}},
 	)
 }
 

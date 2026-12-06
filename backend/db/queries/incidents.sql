@@ -140,15 +140,16 @@ CROSS JOIN LATERAL (
 INSERT INTO incidents (
     id, project_id, environment_id, primary_service, trace_id, request_id, fingerprint,
     title, error_type, error_message, http_status, severity, status,
-    first_seen_at, last_seen_at, occurrence_count
+    first_seen_at, last_seen_at, occurrence_count, issue_id
 ) VALUES (
     @id, @project_id, @environment_id, @primary_service, sqlc.narg(trace_id), sqlc.narg(request_id), @fingerprint,
     @title, sqlc.narg(error_type), sqlc.narg(error_message), sqlc.narg(http_status), @severity, 'OPEN',
-    @first_seen_at, @last_seen_at, @occurrence_count
+    @first_seen_at, @last_seen_at, @occurrence_count, sqlc.narg(issue_id)
 );
 
 -- Late batches still extend the time range and count, but cannot replace newer details.
 -- The caller omits optional values from events older than the stored last_seen_at.
+-- Incidents opened before issues existed get theirs from the next occurrence.
 -- name: AddIncidentOccurrences :exec
 UPDATE incidents
 SET first_seen_at = LEAST(first_seen_at, @first_seen_at::timestamptz),
@@ -160,6 +161,7 @@ SET first_seen_at = LEAST(first_seen_at, @first_seen_at::timestamptz),
     error_message = CASE WHEN @last_seen_at::timestamptz >= last_seen_at THEN COALESCE(sqlc.narg(error_message), error_message) ELSE error_message END,
     http_status = CASE WHEN @last_seen_at::timestamptz >= last_seen_at THEN COALESCE(sqlc.narg(http_status), http_status) ELSE http_status END,
     severity = CASE WHEN @last_seen_at::timestamptz >= last_seen_at THEN @severity ELSE severity END,
+    issue_id = COALESCE(issue_id, sqlc.narg(issue_id)),
     updated_at = now()
 WHERE project_id = @project_id AND id = @id;
 

@@ -326,7 +326,12 @@ The router enforces the **scope** declared in the route table.
    ClickHouse writers apply the same rules before encoding. Trace records require nonzero hexadecimal
    trace/span IDs and a supported kind/status; log severity numbers range from 0 to 24. Span operation
    types use the span's own protocol attributes, including `db.system.name`; SERVER/CLIENT alone do
-   not imply HTTP. Exception details still mark exception events. Numeric metrics require finite
+   not imply HTTP. Exception details still mark exception events. A span's error type, message, and
+   stack trace come from its last escaped `exception` event, otherwise its last one; exception keys
+   set on the span itself apply only without such an event. An `exception.message` or
+   `exception.stacktrace` over the attribute limit is cut to it, ending in `…[truncated]`, instead of
+   rejecting the record. The event keeps the stack trace up to `MAX_LOG_BODY_BYTES` for grouping and
+   failure storage, and a redacted stack trace is not kept. Numeric metrics require finite
    values and type-specific metadata. Histogram buckets, when present, have increasing bounds, end
    at positive infinity, and sum to the recorded count. Aggregate-only histograms remain supported.
    Invalid content wraps `telemetry.ErrInvalidEvent`, so workers isolate it without transient retries.
@@ -438,14 +443,35 @@ demo's log sender uses its own direct TracePilot endpoint when configured. [Run 
 
 ## 6. Incident lifecycle [6]
 
-- Each direct error records an occurrence. The **fingerprint** combines service, operation, error type,
-  HTTP status, and a normalized message. Normalization replaces UUIDs, timestamps, emails, IP addresses,
-  and numbers with placeholders. Matching fingerprints are grouped into the same incident.
+- Each direct error records an occurrence. When its stack trace has recognizable frames (Java, Kotlin,
+  Scala, .NET, Node.js, Python, Go, Ruby, or PHP), the **fingerprint** combines service, error type,
+  and the five frames nearest the crash site of the reported exception, without line numbers,
+  directories, addresses, generated lambda indexes, or bundle hashes. Runtime, standard library, and
+  dependency frames count only when the trace has no others. The same code path then groups across
+  routes, status codes, and message values. Without such a stack trace, the fingerprint combines
+  service, operation, error type, HTTP status, and a normalized message. Normalization replaces UUIDs,
+  timestamps, emails, IP addresses, and numbers with placeholders. Matching fingerprints are grouped
+  into the same incident, and `tracepilot_failure_events` stores each failure's fingerprint and stack
+  trace.
+- Each fingerprint also has one **issue** per environment, with no time window: first and last seen,
+  occurrence count, and the first and last `service.version` (release) that reported it. Incidents
+  point at their issue. A new issue is `UNRESOLVED`; a `RESOLVED` issue becomes `REGRESSED` when a
+  failure newer than its resolution arrives, and an `IGNORED` issue stays ignored. Detector findings
+  open incidents without an issue. Retention removes a resolved or ignored issue after the incidents
+  that point at it.
+- `GET /api/v1/issues` pages issues by last seen, filtered by service and status. A user with the
+  `write` scope changes status with `PATCH /api/v1/issues/{id}`: an unresolved or regressed issue can be
+  resolved or ignored, and a resolved or ignored one reopened; only ingest marks an issue regressed.
+  `GET /api/v1/issues/{id}/latest-event` reads the newest stored failure of the fingerprint, with its
+  stack trace, from `tracepilot_failure_events` in the day before the issue's last seen, within the
+  project's retention. The console's Issues page lists issues; the issue page shows the release range,
+  the status actions, and the latest stack trace with a link to its trace.
 - An ingest batch records its failures in one transaction with a fixed number of round trips, however
   many fingerprints it holds: it locks the hash of every fingerprint at once, each hash once and in
   hash order, so concurrent batches cannot deadlock even when two fingerprints share a hash; reads the
-  events already recorded, which a retry skips; looks up each event's incident within the one-hour
-  window; reopens resolved incidents; and sends every write together. Assigning events to incidents
+  events already recorded, which a retry skips; upserts the batch's issues in one statement; looks up
+  each event's incident within the one-hour window; reopens resolved incidents; and sends every write
+  together. Assigning events to incidents
   happens in memory, oldest first. Each event becomes one occurrence and one evidence row.
   Late events still extend the occurrence count and first-seen time, but optional details and severity
   cannot replace values from newer events. Mixed batches also exclude stale optional details before

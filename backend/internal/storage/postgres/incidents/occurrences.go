@@ -35,6 +35,7 @@ type incidentOccurrences struct {
 // incidents they attach to.
 type fingerprintGroup struct {
 	fingerprint string
+	issueID     string
 	fresh       []telemetry.Event
 	touched     []*incidentOccurrences
 }
@@ -109,6 +110,9 @@ func storeOccurrences(ctx context.Context, transaction pgx.Tx, ingestion config.
 	if len(groups) == 0 {
 		return nil, nil
 	}
+	if issueError := upsertIssues(ctx, queries, ingestion, groups); issueError != nil {
+		return nil, issueError
+	}
 
 	// 3. Look up matching active incidents and attach events
 	existing, findError := findIncidents(ctx, queries, ingestion, groups)
@@ -130,7 +134,7 @@ func storeOccurrences(ctx context.Context, transaction pgx.Tx, ingestion config.
 	var touched []*incidentOccurrences
 	for _, group := range groups {
 		for _, record := range group.touched {
-			queueIncidentWrite(ctx, writes, ingestion, group.fingerprint, record)
+			queueIncidentWrite(ctx, writes, ingestion, group, record)
 		}
 		touched = append(touched, group.touched...)
 	}

@@ -31,9 +31,9 @@ export function Panel({ title, meta, children, className = "", fit = false }: { 
 export function Badge({ value }: { value?: string }) {
   const label = value || "—";
   const status = label.toUpperCase();
-  const tone = ["ERROR", "HIGH", "CRITICAL", "FATAL", "OPEN", "FAILED"].includes(status)
+  const tone = ["ERROR", "HIGH", "CRITICAL", "FATAL", "OPEN", "FAILED", "REGRESSED"].includes(status)
     ? "border-rose-500/25 bg-danger-bg text-danger-fg"
-    : ["MEDIUM", "WARN", "WARNING", "INVESTIGATING", "PENDING"].includes(status)
+    : ["MEDIUM", "WARN", "WARNING", "INVESTIGATING", "PENDING", "UNRESOLVED"].includes(status)
     ? "border-amber-500/25 bg-warn-bg text-warn-fg"
     : ["LOW", "INFO", "INFORMATION", "OK", "RESOLVED", "DELIVERED", "ACTIVE"].includes(status)
     ? "border-emerald-500/25 bg-ok-bg text-ok-fg" : "border-transparent bg-neutral-bg text-neutral-fg";

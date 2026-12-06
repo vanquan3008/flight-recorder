@@ -88,9 +88,11 @@ func EnsureScope(t *testing.T, database *Database, ingestion config.IngestionCon
 func CleanupScope(t testing.TB, database *Database, projectID string) {
 	t.Helper()
 	defer database.Close()
-	if _, deleteError := database.Pool.Exec(context.Background(), "DELETE FROM incidents WHERE project_id = $1", projectID); deleteError != nil {
-		t.Errorf("delete integration incidents: %v", deleteError)
-		return
+	for _, table := range []string{"incidents", "issues"} {
+		if _, deleteError := database.Pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE project_id = $1", projectID); deleteError != nil {
+			t.Errorf("delete integration %s: %v", table, deleteError)
+			return
+		}
 	}
 	if _, deleteError := database.Pool.Exec(context.Background(), "DELETE FROM projects WHERE id = $1", projectID); deleteError != nil {
 		t.Errorf("delete integration project: %v", deleteError)

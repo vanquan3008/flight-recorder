@@ -1,6 +1,7 @@
 package incident
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
@@ -51,6 +52,59 @@ func TestNormalizeMessageKeepsWordsAndVersionedNames(t *testing.T) {
 	} {
 		if got := normalizeMessage(message); got != want {
 			t.Fatalf("normalizeMessage(%q) = %q, want %q", message, got, want)
+		}
+	}
+}
+
+// Failures without a stack trace keep the message-based fingerprint, so their
+// open incidents continue to group across the upgrade.
+func TestFingerprintWithoutAStackIsUnchanged(t *testing.T) {
+	event := telemetry.Event{ServiceName: "api", Operation: "GET /users", ErrorMessage: "user 123 not found", HTTPStatus: 500}
+	if got := Fingerprint(event); got != "df56dc484f246affa5177219df597e1232cd1c8af2b6b17367940acc0fa7debc" {
+		t.Fatalf("message fingerprint changed: %s", got)
+	}
+	event.Stacktrace = "no frames here"
+	if got := Fingerprint(event); got != "df56dc484f246affa5177219df597e1232cd1c8af2b6b17367940acc0fa7debc" {
+		t.Fatalf("a stack trace without frames changed the fingerprint: %s", got)
+	}
+}
+
+func TestStackFingerprintGroupsOneCodePath(t *testing.T) {
+	base := telemetry.Event{ServiceName: "checkout", Operation: "POST /pay", ErrorType: "java.lang.IllegalStateException",
+		ErrorMessage: "card 4111 declined", HTTPStatus: 500, Stacktrace: javaTrace}
+	for name, change := range map[string]func(*telemetry.Event){
+		"message":   func(event *telemetry.Event) { event.ErrorMessage = "insufficient funds" },
+		"operation": func(event *telemetry.Event) { event.Operation = "POST /subscribe" },
+		"status":    func(event *telemetry.Event) { event.HTTPStatus = 502 },
+		"line numbers": func(event *telemetry.Event) {
+			event.Stacktrace = strings.NewReplacer("java:88", "java:91", "java:52", "java:55", "0x0000000800c4b440", "0x0000000800d1a2c0").Replace(javaTrace)
+		},
+		"cause": func(event *telemetry.Event) {
+			event.Stacktrace = strings.Replace(javaTrace, "GatewayClient", "OtherClient", 1)
+		},
+	} {
+		other := base
+		change(&other)
+		if Fingerprint(base) != Fingerprint(other) {
+			t.Errorf("a different %s split the failure", name)
+		}
+	}
+}
+
+func TestStackFingerprintKeepsDistinctFailuresApart(t *testing.T) {
+	base := telemetry.Event{ServiceName: "checkout", ErrorType: "java.lang.IllegalStateException", ErrorMessage: "declined", Stacktrace: javaTrace}
+	for name, change := range map[string]func(*telemetry.Event){
+		"crash site": func(event *telemetry.Event) {
+			event.Stacktrace = strings.Replace(javaTrace, "PaymentService.charge(", "PaymentService.refund(", 1)
+		},
+		"service":  func(event *telemetry.Event) { event.ServiceName = "billing" },
+		"type":     func(event *telemetry.Event) { event.ErrorType = "java.lang.IllegalArgumentException" },
+		"no stack": func(event *telemetry.Event) { event.Stacktrace = "" },
+	} {
+		other := base
+		change(&other)
+		if Fingerprint(base) == Fingerprint(other) {
+			t.Errorf("a different %s shares the fingerprint", name)
 		}
 	}
 }

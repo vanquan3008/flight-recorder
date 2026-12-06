@@ -74,8 +74,12 @@ func (normalizer *Normalizer) span(resource *resourcepb.Resource, resourceSchema
 	spanID := hex.EncodeToString(span.GetSpanId())
 	statusMessage := normalizer.scrub(span.GetStatus().GetMessage())
 	operation := normalizer.scrub(span.GetName())
-	errorType := stringAttribute(attributes.values, "exception.type")
-	errorMessage := stringAttribute(attributes.values, "exception.message")
+	// Without an exception event, exception keys set directly on the span still describe it.
+	failure, reported := normalizer.spanException(span.GetEvents())
+	if !reported {
+		failure = exception{errorType: stringAttribute(attributes.values, exceptionType), message: stringAttribute(attributes.values, exceptionMessage)}
+	}
+	errorType, errorMessage := failure.errorType, failure.message
 	if errorMessage == "" && span.GetStatus().GetCode() == tracepb.Status_STATUS_CODE_ERROR {
 		errorMessage = statusMessage
 	}
@@ -95,6 +99,7 @@ func (normalizer *Normalizer) span(resource *resourcepb.Resource, resourceSchema
 		Operation:         operation,
 		ErrorType:         errorType,
 		ErrorMessage:      errorMessage,
+		Stacktrace:        failure.stacktrace,
 		Signal:            telemetry.SignalTrace,
 		TraceState:        span.GetTraceState(),
 		TraceFlags:        span.GetFlags(),

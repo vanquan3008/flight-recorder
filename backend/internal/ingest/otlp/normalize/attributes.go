@@ -39,6 +39,13 @@ func (builder *attributeBuilder) add(key string, value *commonpb.AnyValue) error
 	if builder.normalizer.redacts(key) {
 		return builder.addSynthetic(key, "[REDACTED]")
 	}
+	text, truncated, textError := builder.truncatedText(key, value)
+	if textError != nil {
+		return textError
+	}
+	if truncated {
+		return builder.put(key, text)
+	}
 	converted, convertError := builder.value(value, 0)
 	if convertError != nil {
 		return convertError

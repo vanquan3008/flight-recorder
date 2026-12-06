@@ -102,8 +102,10 @@ func TestIncidentRetentionDrainsHistoryLargerThanABatch(t *testing.T) {
 	if err := database.RecordFailures(ctx, scope, batch); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Pool.Exec(ctx, "UPDATE incidents SET status = 'IGNORED', updated_at = $2 WHERE project_id = $1", scope.ProjectID, old); err != nil {
-		t.Fatal(err)
+	for _, table := range []string{"incidents", "issues"} {
+		if _, err := database.Pool.Exec(ctx, "UPDATE "+table+" SET status = 'IGNORED', updated_at = $2 WHERE project_id = $1", scope.ProjectID, old); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	const batchSize = 2
@@ -120,7 +122,7 @@ func TestIncidentRetentionDrainsHistoryLargerThanABatch(t *testing.T) {
 			t.Fatal("incident retention did not finish; a full batch must always make progress")
 		}
 	}
-	for _, table := range []string{"incidents", "incident_occurrences", "incident_evidence", "incident_status_changes"} {
+	for _, table := range []string{"incidents", "incident_occurrences", "incident_evidence", "incident_status_changes", "issues"} {
 		if left := pgtest.CountRows(t, database, "SELECT count(*) FROM "+table+" WHERE project_id = $1", scope.ProjectID); left != 0 {
 			t.Fatalf("%s kept %d rows of the expired incident", table, left)
 		}

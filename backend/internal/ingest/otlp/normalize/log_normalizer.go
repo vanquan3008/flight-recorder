@@ -86,6 +86,7 @@ func (normalizer *Normalizer) logRecord(resource *resourcepb.Resource, resourceS
 		Operation:         scope.GetName(),
 		ErrorType:         errorType,
 		ErrorMessage:      errorMessage,
+		Stacktrace:        normalizer.exceptionFrom(record.GetAttributes()).stacktrace,
 		Signal:            telemetry.SignalLog,
 		TraceFlags:        record.GetFlags(),
 		ObservedTimestamp: unixNanos(record.GetObservedTimeUnixNano()),

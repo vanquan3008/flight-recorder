@@ -41,13 +41,13 @@ func newestDetails(events []telemetry.Event, since time.Time) incidentDetails {
 // queueIncidentWrite queues the incident row once, then one occurrence and one
 // evidence row per event. writes must be backed by a pgbatch.Queue, whose Send
 // reports execution errors.
-func queueIncidentWrite(ctx context.Context, writes *sqlcstore.Queries, ingestion config.IngestionConfig, fingerprint string, record *incidentOccurrences) {
+func queueIncidentWrite(ctx context.Context, writes *sqlcstore.Queries, ingestion config.IngestionConfig, group *fingerprintGroup, record *incidentOccurrences) {
 	first, latest := record.events[0], record.events[len(record.events)-1]
 	details := newestDetails(record.events, record.storedLastSeenAt)
 	if record.created {
 		writes.InsertIncident(ctx, sqlcstore.InsertIncidentParams{
 			ID: record.id, ProjectID: ingestion.ProjectID, EnvironmentID: ingestion.EnvironmentID,
-			PrimaryService: first.ServiceName, Fingerprint: fingerprint, Title: incident.Title(first),
+			PrimaryService: first.ServiceName, Fingerprint: group.fingerprint, Title: incident.Title(first), IssueID: pgvalue.OrNil(group.issueID),
 			TraceID: pgvalue.OrNil(details.traceID), RequestID: pgvalue.OrNil(details.requestID),
 			ErrorType: pgvalue.OrNil(details.errorType), ErrorMessage: pgvalue.OrNil(details.errorMessage),
 			HTTPStatus: pgvalue.OrNil(int32(details.httpStatus)), Severity: incident.Severity(latest),
@@ -60,6 +60,7 @@ func queueIncidentWrite(ctx context.Context, writes *sqlcstore.Queries, ingestio
 			TraceID: pgvalue.OrNil(details.traceID), RequestID: pgvalue.OrNil(details.requestID),
 			ErrorType: pgvalue.OrNil(details.errorType), ErrorMessage: pgvalue.OrNil(details.errorMessage),
 			HTTPStatus: pgvalue.OrNil(int32(details.httpStatus)), Severity: incident.Severity(latest),
+			IssueID: pgvalue.OrNil(group.issueID),
 		})
 	}
 	for _, event := range record.events {

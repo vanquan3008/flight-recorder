@@ -21,7 +21,7 @@ export function contextURL(to: string, search: string, includeTime = false): str
 }
 
 const labels: [string, string][] = [
-  ["/incidents/", "incident"], ["/incidents", "incidents"], ["/traces/", "trace"], ["/traces", "traces"],
+  ["/incidents/", "incident"], ["/incidents", "incidents"], ["/issues/", "issue"], ["/issues", "issues"], ["/traces/", "trace"], ["/traces", "traces"],
   ["/logs", "logs"], ["/topology", "topology"], ["/overview", "overview"], ["/settings", "settings"],
 ];
 

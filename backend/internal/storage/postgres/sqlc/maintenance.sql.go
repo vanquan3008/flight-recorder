@@ -147,6 +147,36 @@ func (q *Queries) DeleteExpiredIncidents(ctx context.Context, arg DeleteExpiredI
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredIssues = `-- name: DeleteExpiredIssues :execrows
+DELETE FROM issues
+WHERE id IN (
+    SELECT expired.id FROM issues AS expired
+    WHERE expired.status IN ('RESOLVED', 'IGNORED')
+      AND expired.last_seen_at < $1::timestamptz
+      AND expired.updated_at < $1::timestamptz
+      AND NOT EXISTS (
+          SELECT 1 FROM incidents
+          WHERE incidents.project_id = expired.project_id AND incidents.issue_id = expired.id
+      )
+    ORDER BY expired.last_seen_at
+    LIMIT $2::integer
+)
+`
+
+type DeleteExpiredIssuesParams struct {
+	Before    time.Time
+	BatchSize int32
+}
+
+// Issues expire on the same predicate, once no incident points at them.
+func (q *Queries) DeleteExpiredIssues(ctx context.Context, arg DeleteExpiredIssuesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredIssues, arg.Before, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredWebhookDeliveries = `-- name: DeleteExpiredWebhookDeliveries :execrows
 DELETE FROM webhook_deliveries
 WHERE id IN (

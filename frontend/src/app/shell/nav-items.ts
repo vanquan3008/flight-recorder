@@ -1,4 +1,4 @@
-import { Activity, BellRing, Gauge, GitBranch, LineChart, Network, ScrollText, Server, Settings, TrendingUp, type LucideIcon } from "lucide-react";
+import { Activity, BellRing, Bug, Gauge, GitBranch, LineChart, Network, ScrollText, Server, Settings, TrendingUp, type LucideIcon } from "lucide-react";
 
 type NavItem = { to: string; label: string; short: string; Icon: LucideIcon };
 
@@ -12,18 +12,19 @@ const traces = item("/traces", "Trace explorer", "Traces", Activity);
 const logs = item("/logs", "Log explorer", "Logs", ScrollText);
 const topology = item("/topology", "Service topology", "Topology", Network);
 const incidents = item("/incidents", "Incidents", "Incidents", BellRing);
+const issues = item("/issues", "Issues", "Issues", Bug);
 const settings = item("/settings", "Settings", "Settings", Settings);
 const flow = item("/flow", "How it works", "How it works", GitBranch);
 
 /** Sidebar sections on wider screens. */
 export const navGroups: [string, NavItem[]][] = [
   ["Observe", [overview, services, performance, metrics, traces, logs, topology]],
-  ["Respond", [incidents]],
+  ["Respond", [issues, incidents]],
   ["Manage", [settings, flow]],
 ];
 
 /** The phone bottom bar keeps the investigation path one tap away; the rest lives under More. */
 export const primaryTabs = [overview, traces, logs, incidents];
-export const moreItems = [services, performance, metrics, topology, settings, flow];
+export const moreItems = [issues, services, performance, metrics, topology, settings, flow];
 
 export const isActivePath = (pathname: string, to: string) => pathname === to || pathname.startsWith(`${to}/`);

@@ -108,6 +108,7 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 			ProjectRetention: policies, Members: database, IngestTokens: database,
 			Traces: queries, Logs: queries, Services: queries, Insights: queries, Performance: queries,
 			Incidents: database, IncidentTimeline: queries, IncidentAnalysis: queries, Webhooks: database,
+			Issues: database, IssueEvents: queries,
 		},
 		TokenInvalidator: tokens,
 		ScopeInvalidator: scopes,

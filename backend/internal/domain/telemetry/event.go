@@ -48,6 +48,7 @@ type Event struct {
 	Operation          string
 	ErrorType          string
 	ErrorMessage       string
+	Stacktrace         string // limited apart from attributes, for grouping and incident timelines
 	Attributes         map[string]any
 	Signal             Signal
 	ResourceAttributes map[string]any
