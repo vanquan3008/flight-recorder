@@ -3,7 +3,6 @@ package normalize
 import (
 	"encoding/hex"
 	"errors"
-	"time"
 
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
@@ -16,24 +15,15 @@ import (
 // Limits apply to that map, and resource keys win on collision.
 func (normalizer *Normalizer) span(resource *resourcepb.Resource, resourceSchemaURL string, scope *commonpb.InstrumentationScope, scopeSchemaURL string, span *tracepb.Span) (telemetry.Event, error) {
 	attributes := newAttributeBuilder(normalizer)
-	if addError := attributes.addAll(resource.GetAttributes()); addError != nil {
-		return telemetry.Event{}, addError
-	}
-	if addError := attributes.addAll(scope.GetAttributes()); addError != nil {
-		return telemetry.Event{}, addError
-	}
-	if addError := attributes.addAll(span.GetAttributes()); addError != nil {
-		return telemetry.Event{}, addError
-	}
+	groups := [][]*commonpb.KeyValue{resource.GetAttributes(), scope.GetAttributes(), span.GetAttributes()}
 	for _, spanEvent := range span.GetEvents() {
-		if addError := attributes.addAll(spanEvent.GetAttributes()); addError != nil {
-			return telemetry.Event{}, addError
-		}
+		groups = append(groups, spanEvent.GetAttributes())
 	}
 	for _, link := range span.GetLinks() {
-		if addError := attributes.addAll(link.GetAttributes()); addError != nil {
-			return telemetry.Event{}, addError
-		}
+		groups = append(groups, link.GetAttributes())
+	}
+	if addError := attributes.addAll(groups...); addError != nil {
+		return telemetry.Event{}, addError
 	}
 	if textError := normalizer.validateText(resourceSchemaURL, scope.GetName(), scope.GetVersion(), scopeSchemaURL, span.GetName(), span.GetStatus().GetMessage(), span.GetTraceState()); textError != nil {
 		return telemetry.Event{}, textError
@@ -61,43 +51,39 @@ func (normalizer *Normalizer) span(resource *resourcepb.Resource, resourceSchema
 		return telemetry.Event{}, spanLinksError
 	}
 
-	if span.GetStartTimeUnixNano() == 0 || span.GetStartTimeUnixNano() > maxSignedNanoseconds || span.GetEndTimeUnixNano() > maxSignedNanoseconds || span.GetEndTimeUnixNano() < span.GetStartTimeUnixNano() || span.GetEndTimeUnixNano()-span.GetStartTimeUnixNano() > maxSignedNanoseconds || !validIdentifier(span.GetTraceId(), 16, false) || !validIdentifier(span.GetSpanId(), 8, false) || !validIdentifier(span.GetParentSpanId(), 8, true) {
+	if !validSpan(span) {
 		return telemetry.Event{}, errors.New("span identity or timestamps are invalid")
 	}
-	timestamp := time.Unix(0, int64(span.GetStartTimeUnixNano())).UTC()
-	endTimestamp := time.Unix(0, int64(span.GetEndTimeUnixNano())).UTC()
-	eventType := telemetry.SpanType(origin.recordAttributes, int32(span.GetKind()))
-	if stringAttribute(attributes.values, "exception.type") != "" || stringAttribute(attributes.values, "exception.message") != "" {
-		eventType = telemetry.EventException
-	}
-	traceID := hex.EncodeToString(span.GetTraceId())
-	spanID := hex.EncodeToString(span.GetSpanId())
-	statusMessage := normalizer.scrub(span.GetStatus().GetMessage())
-	operation := normalizer.scrub(span.GetName())
-	// Without an exception event, exception keys set directly on the span still describe it.
-	failure, reported := normalizer.spanException(span.GetEvents())
-	if !reported {
-		failure = exception{errorType: stringAttribute(attributes.values, exceptionType), message: stringAttribute(attributes.values, exceptionMessage)}
-	}
-	errorType, errorMessage := failure.errorType, failure.message
-	if errorMessage == "" && span.GetStatus().GetCode() == tracepb.Status_STATUS_CODE_ERROR {
-		errorMessage = statusMessage
-	}
-	httpStatus, httpStatusError := intAttribute(attributes.values, "http.response.status_code", "http.status_code")
+	// What the span did and how it ended come from its own attributes: the resource, and spans it
+	// only links to, describe something else.
+	httpStatus, httpStatusError := httpStatusAttribute(origin.recordAttributes, "http.response.status_code", "http.status_code")
 	if httpStatusError != nil {
 		return telemetry.Event{}, httpStatusError
 	}
+	failure := normalizer.spanException(span)
+	eventType := telemetry.SpanType(origin.recordAttributes, int32(span.GetKind()))
+	if failure.described() {
+		eventType = telemetry.EventException
+	}
+	statusMessage := normalizer.scrub(span.GetStatus().GetMessage())
+	errorMessage := failure.message
+	if errorMessage == "" && span.GetStatus().GetCode() == tracepb.Status_STATUS_CODE_ERROR {
+		errorMessage = statusMessage
+	}
+	startedAt, endedAt := unixNanos(span.GetStartTimeUnixNano()), unixNanos(span.GetEndTimeUnixNano())
+	traceID := hex.EncodeToString(span.GetTraceId())
+	spanID := hex.EncodeToString(span.GetSpanId())
 	event := telemetry.Event{
 		TraceID:           traceID,
 		SpanID:            spanID,
 		ParentSpanID:      hex.EncodeToString(span.GetParentSpanId()),
 		Type:              eventType,
-		Timestamp:         timestamp,
-		Duration:          endTimestamp.Sub(timestamp),
+		Timestamp:         startedAt,
+		Duration:          endedAt.Sub(startedAt),
 		Status:            spanStatus(span),
 		HTTPStatus:        httpStatus,
-		Operation:         operation,
-		ErrorType:         errorType,
+		Operation:         normalizer.scrub(span.GetName()),
+		ErrorType:         failure.errorType,
 		ErrorMessage:      errorMessage,
 		Stacktrace:        failure.stacktrace,
 		Signal:            telemetry.SignalTrace,
@@ -112,9 +98,17 @@ func (normalizer *Normalizer) span(resource *resourcepb.Resource, resourceSchema
 		SpanLinks:         spanLinks,
 	}
 	normalizer.stamp(&event, origin, attributes.values)
-	event.ID = telemetry.DeterministicID(timestamp, normalizer.configuration.ProjectID, normalizer.configuration.EnvironmentID, traceID, spanID)
+	event.ID = telemetry.DeterministicID(startedAt, normalizer.configuration.ProjectID, normalizer.configuration.EnvironmentID, traceID, spanID)
 	if validationError := event.Validate(); validationError != nil {
 		return telemetry.Event{}, validationError
 	}
 	return event, nil
+}
+
+func validSpan(span *tracepb.Span) bool {
+	startedAt, endedAt := span.GetStartTimeUnixNano(), span.GetEndTimeUnixNano()
+	return startedAt != 0 && startedAt <= endedAt && endedAt <= maxSignedNanoseconds &&
+		validIdentifier(span.GetTraceId(), 16, false) &&
+		validIdentifier(span.GetSpanId(), 8, false) &&
+		validIdentifier(span.GetParentSpanId(), 8, true)
 }

@@ -3,7 +3,6 @@ package normalize
 import (
 	"encoding/hex"
 	"errors"
-	"math"
 	"time"
 
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
@@ -11,17 +10,17 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
-func (n *Normalizer) metricExemplars(values []*metricspb.Exemplar, fallback time.Time) ([]telemetry.MetricExemplar, error) {
+func (normalizer *Normalizer) metricExemplars(values []*metricspb.Exemplar, fallback time.Time) ([]telemetry.MetricExemplar, error) {
 	exemplars := make([]telemetry.MetricExemplar, 0, len(values))
 	for _, value := range values {
 		if !validIdentifier(value.GetTraceId(), 16, true) || !validIdentifier(value.GetSpanId(), 8, true) {
 			return nil, errors.New("metric exemplar identity is invalid")
 		}
-		attributes, err := n.attributeValues(value.GetFilteredAttributes())
+		attributes, err := normalizer.attributeValues(value.GetFilteredAttributes())
 		if err != nil {
 			return nil, err
 		}
-		occurredAt := metricTimestamp(value.GetTimeUnixNano())
+		occurredAt := unixNanos(value.GetTimeUnixNano())
 		if occurredAt.IsZero() {
 			occurredAt = fallback
 		}
@@ -34,7 +33,7 @@ func (n *Normalizer) metricExemplars(values []*metricspb.Exemplar, fallback time
 		default:
 			continue
 		}
-		if math.IsNaN(number) || math.IsInf(number, 0) {
+		if !finite(number) {
 			continue
 		}
 		exemplars = append(exemplars, telemetry.MetricExemplar{

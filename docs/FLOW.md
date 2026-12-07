@@ -309,7 +309,8 @@ The router enforces the **scope** declared in the route table.
 1. Accept an HTTP or gRPC request. Read `Authorization: Bearer <ingest token>` and `X-Environment` (gRPC
    metadata `x-environment`).
 2. Check the authentication failure tracker. A client past `AUTH_FAILURE_LIMIT` for the window receives
-   429 before any database lookup.
+   429 before any database lookup. gRPC answers `RESOURCE_EXHAUSTED` with a `RetryInfo` delay, so
+   exporters retry instead of dropping the data.
 3. Verify the token signature, issuer, audience, `ingest` type, and expiration. Look up `ingest_tokens`
    through a 30-second memory cache that is invalidated on revocation. An invalid token returns 401. A
    database error returns 503 so the exporter can retry.
@@ -317,7 +318,7 @@ The router enforces the **scope** declared in the route table.
    environment is rejected.
 5. gRPC allows up to `MAX_CONCURRENT_REQUESTS` streams per connection. Additional streams wait on the
    client. It uses a 10-second handshake, keepalive, and a 30-minute connection lifetime to rebalance
-   across replicas. A transport tap reserves a shared slot before gRPC protobuf decoding; HTTP reserves before reading the body. Handler admission applies the project quota without taking a second gRPC slot. An exhausted receiver returns 503/Unavailable. Decode within the compressed and
+   across replicas. A transport tap reserves a shared slot before gRPC protobuf decoding; HTTP reserves before reading the body. Handler admission applies the project quota without taking a second gRPC slot. An exhausted receiver returns 503/Unavailable. Both transports accept gzip. Decode within the compressed and
    decompressed body limits. Normalize records, redact sensitive keys, and scrub secret patterns from
    free text. The top-level `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` counters keep
    nonnegative integer values unless `TRACEPILOT_INGESTION_REDACTED_KEYS` lists them; other types and
@@ -328,7 +329,9 @@ The router enforces the **scope** declared in the route table.
    types use the span's own protocol attributes, including `db.system.name`; SERVER/CLIENT alone do
    not imply HTTP. Exception details still mark exception events. A span's error type, message, and
    stack trace come from its last escaped `exception` event, otherwise its last one; exception keys
-   set on the span itself apply only without such an event. An `exception.message` or
+   set on the span itself apply only without such an event. Links, other events, and the resource do
+   not set a span's error or HTTP status. An error log without `exception.message` uses its body, as
+   JSON when structured. An `exception.message` or
    `exception.stacktrace` over the attribute limit is cut to it, ending in `…[truncated]`, instead of
    rejecting the record. The event keeps the stack trace up to `MAX_LOG_BODY_BYTES` for grouping and
    failure storage, and a redacted stack trace is not kept. Numeric metrics require finite
@@ -338,9 +341,10 @@ The router enforces the **scope** declared in the route table.
    Series identity encoding errors are returned rather than hashed as an empty payload.
 6. Reserve slots and bytes for each admitted request part before putting events in the pipeline. A named project may use at most half of the event slots and byte budget. If space stays
    unavailable during `TRACEPILOT_QUEUE_ENQUEUE_TIMEOUT`, return 503 with `Retry-After`. Rejecting before any event is
-   written lets exporters retry safely. Requests larger than the project budget are admitted in parts. After the first part, admission may wait up to three batch timeouts plus the flush interval, bounded by the caller deadline; shutdown cancels pending reservations.
+   written lets exporters retry safely. Requests with more events than the project's slots are admitted in parts of at most `QUEUE_BATCH_SIZE`, so they do not wait for the project to be idle. After the first part, admission may wait up to three batch timeouts plus the flush interval, bounded by the caller deadline; shutdown cancels pending reservations.
    Capacity is `QUEUE_SIZE` + `WORKERS` × `BATCH_SIZE`. Slots remain reserved until events are
-   acknowledged.
+   acknowledged. The metrics pipeline never waits for space: a full queue returns 503 at once, and a
+   request over its project's byte budget is stored one part after another.
 7. Workers batch up to `QUEUE_BATCH_SIZE` events (1,024 by default), then isolate each project/environment before storage and retry. At most two scope groups run concurrently per event worker; each group receives its own ACK and retry outcome.
    `application/logs.Persist` writes raw logs to `tracepilot_log_records` and spans to
    `tracepilot_spans` at the same time, as one native protocol batch each, LZ4 compressed, with
@@ -361,7 +365,8 @@ The router enforces the **scope** declared in the route table.
    later failure can leave data written by an earlier step. The exporter retries with the same IDs.
    ClickHouse deduplicates with `ReplacingMergeTree` and `FINAL` reads, and PostgreSQL keeps its
    idempotent writes. A transient storage failure returns 503 or Unavailable. The worker bisects batches
-   with unstorable content to isolate the invalid record, commits the rest, and returns partial success.
+   with unstorable content, events and metric points alike, to isolate the invalid record, commits the
+   rest, and returns partial success.
    Each event batch gets up to three write attempts, with backoff only between attempts. Cancellation
    during backoff stops further storage calls. Retry metrics count retries that actually start.
 
@@ -439,7 +444,7 @@ carry the captured input with an empty output field.
 Both exporters have their own bounded queue and retry policy. Queue overflow can reject an
 OTLP request after the other exporter has accepted its copy. The demo's asynchronous SDK exporter
 keeps that retry path separate from `POST /ask`. This Collector runs the traces pipelines. The
-demo's log sender uses its own direct TracePilot endpoint when configured. [Run the Collector](../README.md#send-the-demo-trace-to-both-tracepilot-and-langfuse)
+demo's log sender uses its own direct TracePilot endpoint when configured.
 
 ## 6. Incident lifecycle [6]
 
@@ -561,8 +566,9 @@ value in `OTEL_EXPORTER_OTLP_HEADERS`. With the default environment selected, it
 the receiver uses the project's default.
 
 The receiver looks up token metadata in a cache with a configured TTL. When the owner revokes a token
-through the API, the replica handling the request clears its local entry and the shared cache entry.
-Other replicas may retain local entries until TTL expiry. Separate signing keys let operators rotate
+through the API, the replica handling the request clears its local entry and the shared cache entry,
+and reads that token only from PostgreSQL for one TTL, so revocation there does not depend on reaching
+the shared cache. Other replicas may retain local entries until TTL expiry. Separate signing keys let operators rotate
 user account keys without interrupting OTLP exporters.
 
 ## 9. Webhooks and the outbox [9]

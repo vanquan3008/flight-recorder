@@ -27,6 +27,11 @@ type exception struct {
 	stacktrace string
 }
 
+// described reports whether the exception says enough to make its record an exception event.
+func (failure exception) described() bool {
+	return failure.errorType != "" || failure.message != ""
+}
+
 func (builder *attributeBuilder) truncatedText(key string, value *commonpb.AnyValue) (string, bool, error) {
 	if _, truncated := truncatedKeys[key]; !truncated {
 		return "", false, nil
@@ -41,10 +46,11 @@ func (builder *attributeBuilder) truncatedText(key string, value *commonpb.AnyVa
 	return truncateEncoded(builder.normalizer.scrub(text.StringValue), builder.normalizer.configuration.MaxAttributeValueBytes), true, nil
 }
 
-// spanException picks the last escaped exception event, otherwise the last one.
-func (normalizer *Normalizer) spanException(events []*tracepb.Span_Event) (exception, bool) {
+// spanException picks the last escaped exception event, otherwise the last one. Without any such
+// event, exception keys set on the span itself describe it.
+func (normalizer *Normalizer) spanException(span *tracepb.Span) exception {
 	var chosen *tracepb.Span_Event
-	for _, event := range events {
+	for _, event := range span.GetEvents() {
 		if event.GetName() != exceptionEventName {
 			continue
 		}
@@ -53,9 +59,9 @@ func (normalizer *Normalizer) spanException(events []*tracepb.Span_Event) (excep
 		}
 	}
 	if chosen == nil {
-		return exception{}, false
+		return normalizer.exceptionFrom(span.GetAttributes())
 	}
-	return normalizer.exceptionFrom(chosen.GetAttributes()), true
+	return normalizer.exceptionFrom(chosen.GetAttributes())
 }
 
 func escaped(event *tracepb.Span_Event) bool {
@@ -93,8 +99,9 @@ func (normalizer *Normalizer) exceptionFrom(attributes []*commonpb.KeyValue) exc
 		seen[key] = true
 		switch {
 		case normalizer.redacts(key) && key == exceptionStack:
+			// Dropped: a masked stack trace would group unrelated failures together.
 		case normalizer.redacts(key):
-			*target = "[REDACTED]"
+			*target = redacted
 		default:
 			*target = truncateText(normalizer.scrub(text.StringValue), limit)
 		}

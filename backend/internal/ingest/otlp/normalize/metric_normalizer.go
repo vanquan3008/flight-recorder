@@ -16,13 +16,13 @@ func mergeAttributes(resource, datapoint []*commonpb.KeyValue) []*commonpb.KeyVa
 	return append(merged, datapoint...)
 }
 
-// metrics counts every input point once, preserving valid siblings on rejection.
-// Metrics normalizes every data point of the request and counts the ones it rejected.
-func (n *Normalizer) Metrics(resourceMetrics []*metricspb.ResourceMetrics) ([]telemetry.MetricDataPoint, int) {
+// Metrics normalizes every data point of the request and counts the ones it rejected. Every input
+// point counts once, and a rejected point does not affect its valid siblings.
+func (normalizer *Normalizer) Metrics(resourceMetrics []*metricspb.ResourceMetrics) ([]telemetry.MetricDataPoint, int) {
 	points := make([]telemetry.MetricDataPoint, 0)
-	rejected, remaining := 0, n.configuration.MaxRecordsPerRequest
+	rejected, remaining := 0, normalizer.configuration.MaxRecordsPerRequest
 	for _, rm := range resourceMetrics {
-		resAttrs, resourceError := n.attributeValues(rm.GetResource().GetAttributes())
+		resAttrs, resourceError := normalizer.attributeValues(rm.GetResource().GetAttributes())
 		service := stringAttribute(resAttrs, "service.name")
 		version := stringAttribute(resAttrs, "service.version")
 		for _, sm := range rm.GetScopeMetrics() {
@@ -31,7 +31,7 @@ func (n *Normalizer) Metrics(resourceMetrics []*metricspb.ResourceMetrics) ([]te
 				if resourceError != nil {
 					rejected += count
 				} else {
-					accepted, invalid := n.extractDataPoints(rm.GetResource(), rm.GetSchemaUrl(), sm.GetScope(), metric, service, version, resAttrs, max(remaining, 0))
+					accepted, invalid := normalizer.extractDataPoints(rm.GetResource(), rm.GetSchemaUrl(), sm.GetScope(), metric, service, version, resAttrs, max(remaining, 0))
 					points = append(points, accepted...)
 					rejected += invalid
 				}
@@ -42,16 +42,16 @@ func (n *Normalizer) Metrics(resourceMetrics []*metricspb.ResourceMetrics) ([]te
 	return points, rejected
 }
 
-func (n *Normalizer) extractDataPoints(resource *resourcepb.Resource, schema string, scope *commonpb.InstrumentationScope, metric *metricspb.Metric, service, version string, resourceAttrs map[string]any, limit int) ([]telemetry.MetricDataPoint, int) {
-	if metric.GetName() == "" || service == "" || n.validateText(metric.GetName(), metric.GetUnit(), metric.GetDescription(), schema, scope.GetName(), scope.GetVersion()) != nil {
+func (normalizer *Normalizer) extractDataPoints(resource *resourcepb.Resource, schema string, scope *commonpb.InstrumentationScope, metric *metricspb.Metric, service, version string, resourceAttrs map[string]any, limit int) ([]telemetry.MetricDataPoint, int) {
+	if metric.GetName() == "" || service == "" || normalizer.validateText(metric.GetName(), metric.GetUnit(), metric.GetDescription(), schema, scope.GetName(), scope.GetVersion()) != nil {
 		return nil, metricPointCount(metric)
 	}
-	scopeAttrs, err := n.attributeValues(scope.GetAttributes())
+	scopeAttrs, err := normalizer.attributeValues(scope.GetAttributes())
 	if err != nil {
 		return nil, metricPointCount(metric)
 	}
 	base := telemetry.MetricDataPoint{
-		ProjectID: n.configuration.ProjectID, EnvironmentID: n.configuration.EnvironmentID,
+		ProjectID: normalizer.configuration.ProjectID, EnvironmentID: normalizer.configuration.EnvironmentID,
 		MetricName: metric.GetName(), MetricUnit: metric.GetUnit(),
 		ServiceName: service, ServiceVersion: version, ResourceAttributes: resourceAttrs,
 		ScopeName: scope.GetName(), ScopeVersion: scope.GetVersion(), ScopeAttributes: scopeAttrs,
@@ -59,7 +59,7 @@ func (n *Normalizer) extractDataPoints(resource *resourcepb.Resource, schema str
 	switch data := metric.GetData().(type) {
 	case *metricspb.Metric_Gauge:
 		base.MetricType = telemetry.MetricTypeGauge
-		return n.numberPoints(base, data.Gauge.GetDataPoints(), resource, limit)
+		return normalizer.numberPoints(base, data.Gauge.GetDataPoints(), resource, limit)
 	case *metricspb.Metric_Sum:
 		if !validTemporality(data.Sum.GetAggregationTemporality()) {
 			return nil, metricPointCount(metric)
@@ -68,24 +68,24 @@ func (n *Normalizer) extractDataPoints(resource *resourcepb.Resource, schema str
 		monotonic := data.Sum.GetIsMonotonic()
 		base.IsMonotonic = &monotonic
 		base.Temporality = temporalityName(data.Sum.GetAggregationTemporality())
-		return n.numberPoints(base, data.Sum.GetDataPoints(), resource, limit)
+		return normalizer.numberPoints(base, data.Sum.GetDataPoints(), resource, limit)
 	case *metricspb.Metric_Histogram:
 		if !validTemporality(data.Histogram.GetAggregationTemporality()) {
 			return nil, metricPointCount(metric)
 		}
 		base.MetricType = telemetry.MetricTypeHistogram
 		base.Temporality = temporalityName(data.Histogram.GetAggregationTemporality())
-		return n.histogramPoints(base, data.Histogram.GetDataPoints(), resource, limit)
+		return normalizer.histogramPoints(base, data.Histogram.GetDataPoints(), resource, limit)
 	case *metricspb.Metric_ExponentialHistogram:
 		if !validTemporality(data.ExponentialHistogram.GetAggregationTemporality()) {
 			return nil, metricPointCount(metric)
 		}
 		base.MetricType = telemetry.MetricTypeHistogram
 		base.Temporality = temporalityName(data.ExponentialHistogram.GetAggregationTemporality())
-		return n.expHistogramPoints(base, data.ExponentialHistogram.GetDataPoints(), resource, limit)
+		return normalizer.expHistogramPoints(base, data.ExponentialHistogram.GetDataPoints(), resource, limit)
 	case *metricspb.Metric_Summary:
 		base.MetricType, base.Temporality = telemetry.MetricTypeHistogram, "cumulative"
-		return n.summaryPoints(base, data.Summary.GetDataPoints(), resource, limit)
+		return normalizer.summaryPoints(base, data.Summary.GetDataPoints(), resource, limit)
 	default:
 		return nil, metricPointCount(metric)
 	}
@@ -95,9 +95,9 @@ func validTemporality(value metricspb.AggregationTemporality) bool {
 	return value == metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_DELTA || value == metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE
 }
 
-func (n *Normalizer) numberPoints(base telemetry.MetricDataPoint, raw []*metricspb.NumberDataPoint, resource *resourcepb.Resource, limit int) ([]telemetry.MetricDataPoint, int) {
+func (normalizer *Normalizer) numberPoints(base telemetry.MetricDataPoint, raw []*metricspb.NumberDataPoint, resource *resourcepb.Resource, limit int) ([]telemetry.MetricDataPoint, int) {
 	return collectMetricPoints(raw, limit, func(dp *metricspb.NumberDataPoint) (telemetry.MetricDataPoint, error) {
-		point, err := n.metricPoint(base, resource, dp.GetAttributes(), dp.GetStartTimeUnixNano(), dp.GetTimeUnixNano(), dp.GetFlags(), dp.GetExemplars())
+		point, err := normalizer.metricPoint(base, resource, dp.GetAttributes(), dp.GetStartTimeUnixNano(), dp.GetTimeUnixNano(), dp.GetFlags(), dp.GetExemplars())
 		if err != nil {
 			return point, err
 		}

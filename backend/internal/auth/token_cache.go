@@ -12,27 +12,13 @@ import (
 )
 
 const (
-	redisInvalidationTimeout = 2 * time.Second
-	tokenLookupTimeout       = 5 * time.Second
+	defaultTokenCacheTTL   = 30 * time.Second
+	defaultTokenCacheLimit = 4096
+	sharedDeleteTimeout    = 2 * time.Second
+	tokenLookupTimeout     = 5 * time.Second
 )
 
-type cachedTokenEntry struct {
-	token    IngestToken
-	err      error
-	loadedAt time.Time
-	elem     *list.Element
-}
-
-type sharedTokenPayload struct {
-	Token    IngestToken `json:"token"`
-	LoadedAt time.Time   `json:"loaded_at"`
-}
-
-type flightResult struct {
-	token IngestToken
-	stale bool
-}
-
+// ByteCache is the cache replicas may share, such as Redis.
 type ByteCache interface {
 	Get(ctx context.Context, key string) ([]byte, bool, error)
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
@@ -44,44 +30,72 @@ type CacheObserver interface {
 	ObserveAuthCache(kind, result string)
 }
 
-// CachedTokenSource wraps an IngestTokenSource with a thread-safe bounded LRU cache,
-// singleflight miss coalescing, and an optional distributed cache (Redis).
+// CachedTokenSource keeps recently used ingest tokens in memory, and optionally in a cache shared
+// between replicas, so that a busy sender does not cost a database read per request. Concurrent
+// misses of one token share a single read. A full cache drops the token it loaded longest ago.
 type CachedTokenSource struct {
-	mu        sync.RWMutex
-	writes    sync.Mutex
-	flight    singleflight.Group
-	revision  uint64
 	source    IngestTokenSource
 	byteCache ByteCache
-	entries   map[string]cachedTokenEntry
-	lru       *list.List
+	observer  CacheObserver
 	ttl       time.Duration
 	limit     int
 	now       func() time.Time
-	observer  CacheObserver
+	flight    singleflight.Group
+
+	mu      sync.RWMutex
+	entries map[string]*list.Element // each holds a cachedToken
+	loads   *list.List               // the same elements, most recently loaded first
+	// revision counts invalidations: a lookup that began before one must not publish what it read.
+	revision uint64
+	// invalidated holds when each token was invalidated, for one TTL. Until then a copy from before
+	// may survive in the shared cache, so those tokens are read from the source alone.
+	invalidated map[string]time.Time
+}
+
+// cachedToken is the outcome of one lookup: a token, or ErrIngestTokenNotFound.
+type cachedToken struct {
+	id       string
+	token    IngestToken
+	err      error
+	loadedAt time.Time
+}
+
+// sharedTokenPayload carries the original load time, so that a copy taken from the shared cache
+// does not outlive the TTL.
+type sharedTokenPayload struct {
+	Token    IngestToken `json:"token"`
+	LoadedAt time.Time   `json:"loaded_at"`
+}
+
+// flightResult is what callers sharing a lookup receive. A stale result was overtaken by an
+// invalidation and must be looked up again.
+type flightResult struct {
+	token IngestToken
+	stale bool
 }
 
 // NewCachedTokenSource creates an IngestTokenSource cache with the given TTL and entry limit.
 func NewCachedTokenSource(source IngestTokenSource, ttl time.Duration, limit int) *CachedTokenSource {
 	if ttl <= 0 {
-		ttl = 30 * time.Second
+		ttl = defaultTokenCacheTTL
 	}
 	if limit <= 0 {
-		limit = 4096
+		limit = defaultTokenCacheLimit
 	}
 	return &CachedTokenSource{
-		source:  source,
-		entries: make(map[string]cachedTokenEntry),
-		lru:     list.New(),
-		ttl:     ttl,
-		limit:   limit,
-		now:     time.Now,
+		source:      source,
+		ttl:         ttl,
+		limit:       limit,
+		now:         time.Now,
+		entries:     make(map[string]*list.Element),
+		loads:       list.New(),
+		invalidated: make(map[string]time.Time),
 	}
 }
 
-// WithByteCache attaches an external or resilient cache (e.g. Redis with Memory fallback).
-func (cache *CachedTokenSource) WithByteCache(bc ByteCache) *CachedTokenSource {
-	cache.byteCache = bc
+// WithByteCache attaches a cache shared between replicas.
+func (cache *CachedTokenSource) WithByteCache(byteCache ByteCache) *CachedTokenSource {
+	cache.byteCache = byteCache
 	return cache
 }
 
@@ -91,67 +105,82 @@ func (cache *CachedTokenSource) WithObserver(observer CacheObserver) *CachedToke
 	return cache
 }
 
-// GetIngestToken returns the cached IngestToken if fresh; otherwise it coalesces concurrent
-// misses via singleflight and queries L2/backing source.
+// GetIngestToken returns the cached token while it is fresh, and looks it up otherwise. A caller
+// that gives up does not cancel the lookup for the others waiting on it.
 func (cache *CachedTokenSource) GetIngestToken(ctx context.Context, tokenID string) (IngestToken, error) {
 	for ctx.Err() == nil {
-		now := cache.now()
-		cache.mu.RLock()
-		entry, found := cache.entries[tokenID]
-		revision := cache.revision
-		cache.mu.RUnlock()
-		if found && now.Sub(entry.loadedAt) < cache.ttl {
+		cached, fresh, revision := cache.lookup(tokenID)
+		if fresh {
 			cache.observe("hit")
-			return entry.token, entry.err
+			return cached.token, cached.err
 		}
 
-		ch := cache.flight.DoChan(tokenID, func() (any, error) {
-			lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenLookupTimeout)
+		lookup := cache.flight.DoChan(tokenID, func() (any, error) {
+			lookupContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenLookupTimeout)
 			defer cancel()
-			return cache.loadToken(lookupCtx, tokenID, revision)
+			return cache.load(lookupContext, tokenID, revision)
 		})
-
 		select {
 		case <-ctx.Done():
 			return IngestToken{}, ctx.Err()
-		case res := <-ch:
-			if res.Err != nil {
-				return IngestToken{}, res.Err
+		case outcome := <-lookup:
+			if outcome.Err != nil {
+				return IngestToken{}, outcome.Err
 			}
-			loaded := res.Val.(flightResult)
-			if loaded.stale {
-				continue
+			if result := outcome.Val.(flightResult); !result.stale {
+				return result.token, nil
 			}
-			return loaded.token, nil
 		}
 	}
 	return IngestToken{}, ctx.Err()
 }
 
-func (cache *CachedTokenSource) loadToken(ctx context.Context, tokenID string, expectedRevision uint64) (flightResult, error) {
+// Invalidate makes the next lookup of a token read the source, whether or not the shared cache can
+// be reached. Other replicas may keep their own copy until its TTL ends.
+func (cache *CachedTokenSource) Invalidate(tokenID string) {
+	cache.mu.Lock()
 	now := cache.now()
-	cache.mu.RLock()
-	entry, found := cache.entries[tokenID]
-	currentRevision := cache.revision
-	cache.mu.RUnlock()
-	if currentRevision != expectedRevision {
+	cache.revision++
+	if element, found := cache.entries[tokenID]; found {
+		cache.removeLocked(element)
+	}
+	for id, at := range cache.invalidated {
+		if now.Sub(at) >= cache.ttl {
+			delete(cache.invalidated, id)
+		}
+	}
+	cache.invalidated[tokenID] = now
+	cache.mu.Unlock()
+
+	cache.flight.Forget(tokenID)
+	if cache.byteCache != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), sharedDeleteTimeout)
+		defer cancel()
+		_ = cache.byteCache.Delete(ctx, sharedTokenKey(tokenID))
+	}
+}
+
+// load answers one shared lookup from the shared cache or the source. revision is the one the
+// caller saw; the result is stale when an invalidation has happened since.
+func (cache *CachedTokenSource) load(ctx context.Context, tokenID string, revision uint64) (flightResult, error) {
+	now := cache.now()
+	cached, fresh, current := cache.lookup(tokenID)
+	if current != revision {
 		return flightResult{stale: true}, nil
 	}
-	if found && now.Sub(entry.loadedAt) < cache.ttl {
+	if fresh {
 		cache.observe("hit")
-		return flightResult{token: entry.token}, entry.err
+		return flightResult{token: cached.token}, cached.err
 	}
 
-	if cache.byteCache != nil {
-		raw, hit, err := cache.byteCache.Get(ctx, "ingest_token:"+tokenID)
-		if err == nil && hit {
-			if shared, ok := decodeSharedToken(raw, now, cache.ttl); ok {
-				if !cache.publish(ctx, tokenID, expectedRevision, shared, false) {
-					return flightResult{stale: true}, nil
-				}
-				cache.observe("hit")
-				return flightResult{token: shared.token}, nil
+	useShared := cache.byteCache != nil && !cache.recentlyInvalidated(tokenID, now)
+	if useShared {
+		if shared, found := cache.loadShared(ctx, tokenID, now); found {
+			if !cache.publish(shared, revision) {
+				return flightResult{stale: true}, nil
 			}
+			cache.observe("hit")
+			return flightResult{token: shared.token}, nil
 		}
 	}
 
@@ -160,10 +189,88 @@ func (cache *CachedTokenSource) loadToken(ctx context.Context, tokenID string, e
 	if err != nil && !errors.Is(err, ErrIngestTokenNotFound) {
 		return flightResult{}, err
 	}
-	if !cache.publish(ctx, tokenID, expectedRevision, cachedTokenEntry{token: token, err: err, loadedAt: now}, err == nil) {
+	loaded := cachedToken{id: tokenID, token: token, err: err, loadedAt: now}
+	if !cache.publish(loaded, revision) {
 		return flightResult{stale: true}, nil
 	}
+	if useShared && err == nil {
+		cache.storeShared(ctx, loaded, revision)
+	}
 	return flightResult{token: token}, err
+}
+
+// loadShared reads a token another replica looked up, if that lookup is still fresh.
+func (cache *CachedTokenSource) loadShared(ctx context.Context, tokenID string, now time.Time) (cachedToken, bool) {
+	raw, found, err := cache.byteCache.Get(ctx, sharedTokenKey(tokenID))
+	if err != nil || !found {
+		return cachedToken{}, false
+	}
+	var payload sharedTokenPayload
+	if json.Unmarshal(raw, &payload) != nil || payload.Token.ID != tokenID || now.Sub(payload.LoadedAt) >= cache.ttl {
+		return cachedToken{}, false
+	}
+	loadedAt := payload.LoadedAt
+	if loadedAt.After(now) { // the other replica's clock is ahead
+		loadedAt = now
+	}
+	return cachedToken{id: tokenID, token: payload.Token, loadedAt: loadedAt}, true
+}
+
+// storeShared shares a token with the other replicas, and takes it back when an invalidation
+// overtook the write.
+func (cache *CachedTokenSource) storeShared(ctx context.Context, loaded cachedToken, revision uint64) {
+	encoded, err := json.Marshal(sharedTokenPayload{Token: loaded.token, LoadedAt: loaded.loadedAt})
+	if err != nil {
+		return
+	}
+	_ = cache.byteCache.Set(ctx, sharedTokenKey(loaded.id), encoded, cache.ttl)
+	if _, _, current := cache.lookup(loaded.id); current != revision {
+		_ = cache.byteCache.Delete(ctx, sharedTokenKey(loaded.id))
+	}
+}
+
+// lookup returns the local copy of a token, whether it is fresh, and the current revision.
+func (cache *CachedTokenSource) lookup(tokenID string) (cachedToken, bool, uint64) {
+	now := cache.now()
+	cache.mu.RLock()
+	defer cache.mu.RUnlock()
+	element, found := cache.entries[tokenID]
+	if !found {
+		return cachedToken{}, false, cache.revision
+	}
+	cached := element.Value.(cachedToken)
+	return cached, now.Sub(cached.loadedAt) < cache.ttl, cache.revision
+}
+
+func (cache *CachedTokenSource) recentlyInvalidated(tokenID string, now time.Time) bool {
+	cache.mu.RLock()
+	defer cache.mu.RUnlock()
+	at, found := cache.invalidated[tokenID]
+	return found && now.Sub(at) < cache.ttl
+}
+
+// publish keeps a looked-up token, unless an invalidation happened since revision.
+func (cache *CachedTokenSource) publish(loaded cachedToken, revision uint64) bool {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.revision != revision {
+		return false
+	}
+	if element, found := cache.entries[loaded.id]; found {
+		element.Value = loaded
+		cache.loads.MoveToFront(element)
+		return true
+	}
+	if len(cache.entries) >= cache.limit {
+		cache.removeLocked(cache.loads.Back())
+	}
+	cache.entries[loaded.id] = cache.loads.PushFront(loaded)
+	return true
+}
+
+func (cache *CachedTokenSource) removeLocked(element *list.Element) {
+	delete(cache.entries, element.Value.(cachedToken).id)
+	cache.loads.Remove(element)
 }
 
 func (cache *CachedTokenSource) observe(result string) {
@@ -172,92 +279,4 @@ func (cache *CachedTokenSource) observe(result string) {
 	}
 }
 
-// Serialize cache writes with invalidation while allowing local hits during Redis I/O.
-func (cache *CachedTokenSource) publish(ctx context.Context, tokenID string, revision uint64, entry cachedTokenEntry, share bool) bool {
-	cache.writes.Lock()
-	defer cache.writes.Unlock()
-	cache.mu.Lock()
-	if cache.revision != revision {
-		cache.mu.Unlock()
-		return false
-	}
-	cache.putLocked(tokenID, entry)
-	cache.mu.Unlock()
-	if share && cache.byteCache != nil {
-		if encoded, err := json.Marshal(sharedTokenPayload{Token: entry.token, LoadedAt: entry.loadedAt}); err == nil {
-			_ = cache.byteCache.Set(ctx, "ingest_token:"+tokenID, encoded, cache.ttl)
-		}
-	}
-	return true
-}
-
-func (cache *CachedTokenSource) putLocked(tokenID string, entry cachedTokenEntry) {
-	if existing, ok := cache.entries[tokenID]; ok {
-		entry.elem = existing.elem
-		cache.entries[tokenID] = entry
-		if existing.elem != nil {
-			cache.lru.MoveToFront(existing.elem)
-		}
-		return
-	}
-	now := cache.now()
-	cache.evictExpiredLocked(now)
-	for len(cache.entries) >= cache.limit {
-		oldest := cache.lru.Back()
-		if oldest == nil {
-			break
-		}
-		cache.lru.Remove(oldest)
-		delete(cache.entries, oldest.Value.(string))
-	}
-	entry.elem = cache.lru.PushFront(tokenID)
-	cache.entries[tokenID] = entry
-}
-
-func (cache *CachedTokenSource) evictExpiredLocked(now time.Time) {
-	for elem := cache.lru.Back(); elem != nil && len(cache.entries) >= cache.limit; {
-		prev := elem.Prev()
-		key := elem.Value.(string)
-		if entry, ok := cache.entries[key]; ok && now.Sub(entry.loadedAt) >= cache.ttl {
-			cache.lru.Remove(elem)
-			delete(cache.entries, key)
-		}
-		elem = prev
-	}
-}
-
-func decodeSharedToken(raw []byte, now time.Time, ttl time.Duration) (cachedTokenEntry, bool) {
-	var payload sharedTokenPayload
-	if json.Unmarshal(raw, &payload) == nil && !payload.LoadedAt.IsZero() {
-		if now.Sub(payload.LoadedAt) >= ttl {
-			return cachedTokenEntry{}, false
-		}
-		return cachedTokenEntry{token: payload.Token, loadedAt: payload.LoadedAt}, true
-	}
-	var legacy IngestToken
-	if json.Unmarshal(raw, &legacy) == nil && legacy.ID != "" {
-		return cachedTokenEntry{token: legacy, loadedAt: now}, true
-	}
-	return cachedTokenEntry{}, false
-}
-
-// Invalidate removes a token from both caches and expires lookups already in flight.
-func (cache *CachedTokenSource) Invalidate(tokenID string) {
-	cache.writes.Lock()
-	defer cache.writes.Unlock()
-	cache.flight.Forget(tokenID)
-	if cache.byteCache != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), redisInvalidationTimeout)
-		_ = cache.byteCache.Delete(ctx, "ingest_token:"+tokenID)
-		cancel()
-	}
-	cache.mu.Lock()
-	cache.revision++
-	if entry, ok := cache.entries[tokenID]; ok {
-		if entry.elem != nil {
-			cache.lru.Remove(entry.elem)
-		}
-		delete(cache.entries, tokenID)
-	}
-	cache.mu.Unlock()
-}
+func sharedTokenKey(tokenID string) string { return "ingest_token:" + tokenID }

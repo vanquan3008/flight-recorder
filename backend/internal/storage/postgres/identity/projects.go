@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/vanquan3008/tracepilot/internal/xslices"
 
@@ -83,9 +82,9 @@ func (store *IdentityStore) GetProject(ctx context.Context, reference string) (a
 }
 
 func (store *IdentityStore) RenameProject(ctx context.Context, projectID, name string, actor auth.Actor) (auth.Project, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || len([]rune(name)) > 100 {
-		return auth.Project{}, fmt.Errorf("%w: project name must be 1-100 characters", auth.ErrInvalidIdentity)
+	name, nameError := auth.NormalizeProjectName(name)
+	if nameError != nil {
+		return auth.Project{}, nameError
 	}
 	var project auth.Project
 	renameError := store.inTransaction(ctx, func(queries *sqlcstore.Queries) error {

@@ -166,14 +166,14 @@ func TestJWTKeyRotationAndIngestIssuerAudience(t *testing.T) {
 	newSecret := []byte("new-secret-fedcba9876543210fedcba98")
 
 	token, err := SignJWT(oldSecret, Claims{
-		Kind: TokenAccess, Subject: "user-1", KeyID: "key-2026-11",
+		Kind: TokenAccess, Subject: "user-1",
 		Issuer: "custom-iss", Audience: "custom-aud", IssuedAt: now, ExpiresAt: expires,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	claims, err := VerifyJWTWithIssuerAudienceKeys([][]byte{newSecret, oldSecret}, token, TokenAccess, "custom-iss", "custom-aud", now)
-	if err != nil || claims.KeyID != "key-2026-11" || claims.Subject != "user-1" {
+	if err != nil || claims.Subject != "user-1" {
 		t.Fatalf("rotation verify failed: claims=%+v err=%v", claims, err)
 	}
 
@@ -194,5 +194,20 @@ func TestJWTKeyRotationAndIngestIssuerAudience(t *testing.T) {
 	}
 	if _, err := AuthenticateIngestTokenWithOptions(context.Background(), [][]byte{newSecret, oldSecret}, rows, ingestJWT, "other-iss", "custom-aud", now); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("mismatched ingest issuer accepted: %v", err)
+	}
+}
+
+func TestVerifyIgnoresClaimsItDoesNotKnow(t *testing.T) {
+	now := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
+	signed := func(payload string) string {
+		input := jwtHeader + "." + base64.RawURLEncoding.EncodeToString([]byte(payload))
+		return input + "." + base64.RawURLEncoding.EncodeToString(sign(testSecret, input))
+	}
+	const claims = `"iss":"tracepilot","aud":"tracepilot","sub":"user-1","jti":"","tp":"access","iat":1793448000,"exp":1793458000`
+	if got, err := VerifyJWT(testSecret, signed(`{`+claims+`,"added_later":true}`), TokenAccess, now); err != nil || got.Subject != "user-1" {
+		t.Fatalf("claims = %+v, error = %v; a claim added by a later release must not end sessions", got, err)
+	}
+	if _, err := VerifyJWT(testSecret, signed(`{`+claims+`}{}`), TokenAccess, now); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("trailing data: error = %v, want ErrInvalidToken", err)
 	}
 }

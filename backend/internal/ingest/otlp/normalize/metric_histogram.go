@@ -3,7 +3,6 @@ package normalize
 import (
 	"errors"
 	"math"
-	"time"
 
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
@@ -11,9 +10,9 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
-func (n *Normalizer) histogramPoints(base telemetry.MetricDataPoint, raw []*metricspb.HistogramDataPoint, resource *resourcepb.Resource, limit int) ([]telemetry.MetricDataPoint, int) {
+func (normalizer *Normalizer) histogramPoints(base telemetry.MetricDataPoint, raw []*metricspb.HistogramDataPoint, resource *resourcepb.Resource, limit int) ([]telemetry.MetricDataPoint, int) {
 	return collectMetricPoints(raw, limit, func(dp *metricspb.HistogramDataPoint) (telemetry.MetricDataPoint, error) {
-		point, err := n.metricPoint(base, resource, dp.GetAttributes(), dp.GetStartTimeUnixNano(), dp.GetTimeUnixNano(), dp.GetFlags(), dp.GetExemplars())
+		point, err := normalizer.metricPoint(base, resource, dp.GetAttributes(), dp.GetStartTimeUnixNano(), dp.GetTimeUnixNano(), dp.GetFlags(), dp.GetExemplars())
 		if err != nil {
 			return point, err
 		}
@@ -40,9 +39,9 @@ func (n *Normalizer) histogramPoints(base telemetry.MetricDataPoint, raw []*metr
 	})
 }
 
-func (n *Normalizer) expHistogramPoints(base telemetry.MetricDataPoint, raw []*metricspb.ExponentialHistogramDataPoint, resource *resourcepb.Resource, limit int) ([]telemetry.MetricDataPoint, int) {
+func (normalizer *Normalizer) expHistogramPoints(base telemetry.MetricDataPoint, raw []*metricspb.ExponentialHistogramDataPoint, resource *resourcepb.Resource, limit int) ([]telemetry.MetricDataPoint, int) {
 	return collectMetricPoints(raw, limit, func(dp *metricspb.ExponentialHistogramDataPoint) (telemetry.MetricDataPoint, error) {
-		point, err := n.metricPoint(base, resource, dp.GetAttributes(), dp.GetStartTimeUnixNano(), dp.GetTimeUnixNano(), dp.GetFlags(), dp.GetExemplars())
+		point, err := normalizer.metricPoint(base, resource, dp.GetAttributes(), dp.GetStartTimeUnixNano(), dp.GetTimeUnixNano(), dp.GetFlags(), dp.GetExemplars())
 		if err != nil {
 			return point, err
 		}
@@ -84,9 +83,9 @@ func exponentialBuckets(dp *metricspb.ExponentialHistogramDataPoint) ([]telemetr
 	return append(buckets, telemetry.HistogramBucket{UpperBound: math.Inf(1), Count: 0}), nil
 }
 
-func (n *Normalizer) summaryPoints(base telemetry.MetricDataPoint, raw []*metricspb.SummaryDataPoint, resource *resourcepb.Resource, limit int) ([]telemetry.MetricDataPoint, int) {
+func (normalizer *Normalizer) summaryPoints(base telemetry.MetricDataPoint, raw []*metricspb.SummaryDataPoint, resource *resourcepb.Resource, limit int) ([]telemetry.MetricDataPoint, int) {
 	return collectMetricPoints(raw, limit, func(dp *metricspb.SummaryDataPoint) (telemetry.MetricDataPoint, error) {
-		point, err := n.metricPoint(base, resource, dp.GetAttributes(), dp.GetStartTimeUnixNano(), dp.GetTimeUnixNano(), dp.GetFlags(), nil)
+		point, err := normalizer.metricPoint(base, resource, dp.GetAttributes(), dp.GetStartTimeUnixNano(), dp.GetTimeUnixNano(), dp.GetFlags(), nil)
 		if err != nil {
 			return point, err
 		}
@@ -115,11 +114,4 @@ func buildBuckets(bounds []float64, counts []uint64) []telemetry.HistogramBucket
 		buckets = append(buckets, telemetry.HistogramBucket{UpperBound: bound, Count: count})
 	}
 	return buckets
-}
-
-func metricTimestamp(nanos uint64) time.Time {
-	if nanos == 0 || nanos > maxSignedNanoseconds {
-		return time.Time{}
-	}
-	return time.Unix(0, int64(nanos)).UTC()
 }

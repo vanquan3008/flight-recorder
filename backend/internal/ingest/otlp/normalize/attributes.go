@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"math"
 	"strings"
 
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -22,11 +21,14 @@ func newAttributeBuilder(normalizer *Normalizer) *attributeBuilder {
 	return &attributeBuilder{normalizer: normalizer, values: make(map[string]any)}
 }
 
-func (builder *attributeBuilder) addAll(attributes []*commonpb.KeyValue) error {
-	for _, attribute := range attributes {
-		key := strings.TrimSpace(attribute.GetKey())
-		if addError := builder.add(key, attribute.GetValue()); addError != nil {
-			return addError
+// addAll adds every group in order, so an earlier group wins a key it shares with a later one.
+func (builder *attributeBuilder) addAll(groups ...[]*commonpb.KeyValue) error {
+	for _, attributes := range groups {
+		for _, attribute := range attributes {
+			key := strings.TrimSpace(attribute.GetKey())
+			if addError := builder.add(key, attribute.GetValue()); addError != nil {
+				return addError
+			}
 		}
 	}
 	return nil
@@ -37,7 +39,7 @@ func (builder *attributeBuilder) add(key string, value *commonpb.AnyValue) error
 		return builder.put(key, counter)
 	}
 	if builder.normalizer.redacts(key) {
-		return builder.addSynthetic(key, "[REDACTED]")
+		return builder.put(key, redacted)
 	}
 	text, truncated, textError := builder.truncatedText(key, value)
 	if textError != nil {
@@ -50,12 +52,13 @@ func (builder *attributeBuilder) add(key string, value *commonpb.AnyValue) error
 	if convertError != nil {
 		return convertError
 	}
-	return builder.addSynthetic(key, converted)
+	return builder.put(key, converted)
 }
 
+// addSynthetic adds a value the receiver derived itself, such as the instrumentation scope's name.
 func (builder *attributeBuilder) addSynthetic(key string, value any) error {
 	if builder.normalizer.redacts(key) {
-		value = "[REDACTED]"
+		value = redacted
 	}
 	return builder.put(key, value)
 }
@@ -110,7 +113,7 @@ func (builder *attributeBuilder) value(value *commonpb.AnyValue, depth int) (any
 	case *commonpb.AnyValue_IntValue:
 		return typedValue.IntValue, nil
 	case *commonpb.AnyValue_DoubleValue:
-		if math.IsNaN(typedValue.DoubleValue) || math.IsInf(typedValue.DoubleValue, 0) {
+		if !finite(typedValue.DoubleValue) {
 			return nil, errors.New("attribute number is not finite")
 		}
 		return typedValue.DoubleValue, nil
@@ -141,7 +144,7 @@ func (builder *attributeBuilder) value(value *commonpb.AnyValue, depth int) (any
 				return nil, err
 			}
 			if builder.normalizer.redacts(key) {
-				result[key] = "[REDACTED]"
+				result[key] = redacted
 				continue
 			}
 			converted, convertError := builder.value(nested.GetValue(), depth+1)

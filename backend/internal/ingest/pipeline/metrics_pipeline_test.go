@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -159,17 +160,84 @@ func TestInvalidMetricRequestDoesNotFailRequestsMergedWithIt(t *testing.T) {
 	names := []string{"first", "bad", "last"}
 	batches := make([]metricBatch, len(names))
 	for index, name := range names {
-		batches[index] = metricBatch{points: []telemetry.MetricDataPoint{{MetricName: name}}, ack: make(chan error, 1)}
+		batches[index] = metricBatch{points: []telemetry.MetricDataPoint{{MetricName: name}}, ack: make(chan metricResult, 1), releaseProject: func() {}}
 	}
 	pipe.queued.Store(int64(len(names)))
 	pipe.flush(context.Background(), batches)
 	for index, wantInvalid := range []bool{false, true, false} {
-		if got := errors.Is(<-batches[index].ack, telemetry.ErrInvalidEvent); got != wantInvalid {
-			t.Fatalf("request %q invalid = %t, want %t", names[index], got, wantInvalid)
+		result := <-batches[index].ack
+		if invalid := result.rejected == 1; result.err != nil || invalid != wantInvalid {
+			t.Fatalf("request %q = %+v, want invalid %t", names[index], result, wantInvalid)
 		}
 	}
 	if len(writes) != 2 || pipe.queued.Load() != 0 {
 		t.Fatalf("writes = %v, queued = %d; valid requests must still commit", writes, pipe.queued.Load())
+	}
+}
+
+func TestInvalidMetricPointIsIsolatedFromItsRequest(t *testing.T) {
+	stored := 0
+	pipe := NewMetricsPipeline(MetricsPipelineConfig{QueueSize: 4, BatchSize: 64, Workers: 1}, func(_ context.Context, points []telemetry.MetricDataPoint) error {
+		for _, point := range points {
+			if point.MetricName == "bad" {
+				return telemetry.ErrInvalidEvent
+			}
+		}
+		stored += len(points)
+		return nil
+	})
+	pipe.Start()
+	points := make([]telemetry.MetricDataPoint, 100)
+	points[0].MetricName, points[57].MetricName = "bad", "bad"
+	persisted, rejected, err := pipe.SubmitMetrics(context.Background(), points)
+	if err != nil || persisted != 98 || rejected != 2 {
+		t.Fatalf("persisted=%d rejected=%d error=%v, want 98, 2 and no retryable error", persisted, rejected, err)
+	}
+	if err := pipe.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 98 {
+		t.Fatalf("stored %d points, want the 98 valid ones", stored)
+	}
+}
+
+func TestMetricsOutageDuringIsolationIsRetryable(t *testing.T) {
+	calls := 0
+	pipe := NewMetricsPipeline(MetricsPipelineConfig{QueueSize: 4, BatchSize: 64, Workers: 1}, func(context.Context, []telemetry.MetricDataPoint) error {
+		if calls++; calls == 1 {
+			return telemetry.ErrInvalidEvent
+		}
+		return errors.New("database unavailable")
+	})
+	pipe.Start()
+	defer func() { _ = pipe.Shutdown(context.Background()) }()
+	if persisted, rejected, err := pipe.SubmitMetrics(context.Background(), make([]telemetry.MetricDataPoint, 4)); err == nil || persisted != 0 || rejected != 0 {
+		t.Fatalf("persisted=%d rejected=%d error=%v; the client must be told to retry", persisted, rejected, err)
+	}
+}
+
+func TestMetricsRequestLargerThanTheBudgetIsStoredInParts(t *testing.T) {
+	point := telemetry.MetricDataPoint{ProjectID: "project", MetricName: "requests"}
+	huge := point
+	huge.Attributes = map[string]any{"label": strings.Repeat("x", 64<<10)}
+	var writes []int
+	pipe := NewMetricsPipeline(MetricsPipelineConfig{
+		QueueSize: 4, BatchSize: 64, Workers: 1,
+		QueueMaxBytes: 2 * 3 * estimateMetricBytes(point), // A project may hold half: three points.
+	}, func(_ context.Context, points []telemetry.MetricDataPoint) error {
+		writes = append(writes, len(points))
+		return nil
+	})
+	pipe.Start()
+	persisted, rejected, err := pipe.SubmitMetrics(context.Background(), []telemetry.MetricDataPoint{point, point, point, point, huge, point, point, point, point})
+	if err != nil || persisted != 8 || rejected != 1 {
+		t.Fatalf("persisted=%d rejected=%d error=%v, want 8, 1 and no retryable error", persisted, rejected, err)
+	}
+	if err := pipe.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(writes, []int{3, 1, 3, 1}) || pipe.queued.Load() != 0 {
+		t.Fatalf("writes = %v, still queued = %d", writes, pipe.queued.Load())
 	}
 }
 

@@ -11,7 +11,8 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
-// Normalize each point independently and apply admission before doing its work.
+// collectMetricPoints normalizes each point independently. Points past the limit are rejected before
+// any work is done on them.
 func collectMetricPoints[T any](raw []*T, limit int, normalize func(*T) (telemetry.MetricDataPoint, error)) ([]telemetry.MetricDataPoint, int) {
 	points := make([]telemetry.MetricDataPoint, 0, min(len(raw), max(limit, 0)))
 	rejected := 0
@@ -25,7 +26,10 @@ func collectMetricPoints[T any](raw []*T, limit int, normalize func(*T) (telemet
 			rejected++
 			continue
 		}
-		point.ID = metricPointID(point)
+		if point.ID, err = metricPointID(point); err != nil {
+			rejected++
+			continue
+		}
 		if err := point.Validate(); err != nil {
 			rejected++
 			continue
@@ -52,20 +56,20 @@ func metricPointCount(metric *metricspb.Metric) int {
 	}
 }
 
-func (n *Normalizer) metricPoint(base telemetry.MetricDataPoint, resource *resourcepb.Resource, attributes []*commonpb.KeyValue, start, end uint64, flags uint32, exemplars []*metricspb.Exemplar) (telemetry.MetricDataPoint, error) {
+func (normalizer *Normalizer) metricPoint(base telemetry.MetricDataPoint, resource *resourcepb.Resource, attributes []*commonpb.KeyValue, start, end uint64, flags uint32, exemplars []*metricspb.Exemplar) (telemetry.MetricDataPoint, error) {
 	if end == 0 || end > maxSignedNanoseconds || start > end || flags&1 != 0 {
 		return telemetry.MetricDataPoint{}, errors.New("metric timestamp or recorded-value flag is invalid")
 	}
 	point := base
-	point.OccurredAt = metricTimestamp(end)
-	point.StartedAt = metricTimestamp(start)
+	point.OccurredAt = unixNanos(end)
+	point.StartedAt = unixNanos(start)
 	point.Flags = flags
 	var err error
-	point.Attributes, err = n.attributeValues(mergeAttributes(resource.GetAttributes(), attributes))
+	point.Attributes, err = normalizer.attributeValues(mergeAttributes(resource.GetAttributes(), attributes))
 	if err != nil {
 		return telemetry.MetricDataPoint{}, err
 	}
-	point.Exemplars, err = n.metricExemplars(exemplars, point.OccurredAt)
+	point.Exemplars, err = normalizer.metricExemplars(exemplars, point.OccurredAt)
 	return point, err
 }
 

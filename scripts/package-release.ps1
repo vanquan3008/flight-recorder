@@ -75,7 +75,6 @@ try {
         TRACEPILOT_AUTH_INGEST_JWT_SECRET = 'changeme-generate-a-different-random-secret'
         TRACEPILOT_HTTP_ALLOWED_ORIGINS = 'https://tracepilot.example.com'
         TRACEPILOT_HTTP_TRUSTED_PROXIES = '172.30.90.1/32,172.30.90.3/32'
-        TRACEPILOT_AUTH_ALLOW_REGISTRATION = 'false'
         TRACEPILOT_HTTP_METRICS_TOKEN = 'changeme-generate-a-separate-metrics-secret'
         TRACEPILOT_QUEUE_WORKERS = '8'
         TRACEPILOT_CLICKHOUSE_MAX_CONNECTIONS = '32'

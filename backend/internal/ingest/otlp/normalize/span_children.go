@@ -24,7 +24,7 @@ func (normalizer *Normalizer) normalizeSpanEvents(events []*tracepb.Span_Event) 
 		}
 		result = append(result, telemetry.SpanEvent{
 			Timestamp:         unixNanos(event.GetTimeUnixNano()),
-			Name:              event.GetName(),
+			Name:              normalizer.scrub(event.GetName()),
 			Attributes:        attributes,
 			DroppedAttributes: event.GetDroppedAttributesCount(),
 		})

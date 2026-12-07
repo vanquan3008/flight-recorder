@@ -248,3 +248,27 @@ func TestForgetClearsTheCachedEntries(t *testing.T) {
 		t.Fatal("environments still cached")
 	}
 }
+
+// impostorStore holds a project whose slug is the ID of the test project.
+type impostorStore struct{ *store }
+
+const impostorID = "01900000-0000-7000-8000-0000000000ff"
+
+func (impostorStore) GetProject(_ context.Context, reference string) (auth.Project, error) {
+	if reference == impostorID {
+		return auth.Project{ID: impostorID, Slug: testProjectID}, nil
+	}
+	return auth.Project{ID: testProjectID, Slug: "project"}, nil
+}
+
+func TestAProjectsSlugCannotTakeOverAnotherProjectsID(t *testing.T) {
+	configuration := testConfig()
+	configuration.IdentityCacheTTL, configuration.IdentityCacheLimit = time.Minute, 16
+	guard := New(configuration, impostorStore{newStore()}, nil, nil)
+	for _, reference := range []string{impostorID, testProjectID} {
+		project, found := guard.projectFor(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), reference, time.Now())
+		if !found || project.ID != reference {
+			t.Fatalf("project %s resolved to %s", reference, project.ID)
+		}
+	}
+}

@@ -12,6 +12,7 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
+	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/ingest/otlp/normalize/normalizetest"
 )
 
@@ -118,6 +119,34 @@ func TestLastExceptionDescribesTheSpanWithoutAnEscapedOne(t *testing.T) {
 	}
 	if event.ErrorType != "LastError" || event.ErrorMessage != "last" {
 		t.Fatalf("error = %q %q, want the last exception", event.ErrorType, event.ErrorMessage)
+	}
+}
+
+func TestExceptionKeysOnTheSpanDescribeItWithoutAnEvent(t *testing.T) {
+	span := exceptionSpan()
+	span.Attributes = exceptionEvent("SpanError", "failed", javaStack(3), false).GetAttributes()
+	event, err := New(normalizetest.Config()).span(checkoutResource, "", nil, "", span)
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if event.Type != telemetry.EventException || event.ErrorType != "SpanError" || event.Stacktrace != javaStack(3) {
+		t.Fatalf("type=%q error=%q stack=%q", event.Type, event.ErrorType, event.Stacktrace)
+	}
+}
+
+func TestLinkedSpanDoesNotDescribeTheSpan(t *testing.T) {
+	span := exceptionSpan()
+	span.Status = nil
+	span.Links = []*tracepb.Span_Link{{
+		TraceId: bytes.Repeat([]byte{5}, 16), SpanId: bytes.Repeat([]byte{6}, 8),
+		Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("exception.type", "Elsewhere"), normalizetest.IntKeyValue("http.response.status_code", 503)},
+	}}
+	event, err := New(normalizetest.Config()).span(checkoutResource, "", nil, "", span)
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if event.Type == telemetry.EventException || event.ErrorType != "" || event.HTTPStatus != 0 {
+		t.Fatalf("type=%q error=%q http=%d, want nothing from the link", event.Type, event.ErrorType, event.HTTPStatus)
 	}
 }
 

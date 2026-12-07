@@ -112,22 +112,18 @@ func (server *Server) Ready() bool {
 	return server.ready.Load()
 }
 
+// shutdown drains both listeners together, then cuts off whatever is still open at the timeout.
 func (server *Server) shutdown() error {
 	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), server.shutdownTimeout)
 	defer cancelShutdown()
-	httpResult := make(chan error, 1)
-	go func() { httpResult <- server.httpServer.Shutdown(shutdownContext) }()
 	grpcDone := make(chan struct{})
 	go func() {
 		server.grpcServer.GracefulStop()
 		close(grpcDone)
 	}()
 
-	var shutdownError error
-	select {
-	case shutdownError = <-httpResult:
-	case <-shutdownContext.Done():
-		shutdownError = shutdownContext.Err()
+	shutdownError := server.httpServer.Shutdown(shutdownContext)
+	if shutdownError != nil {
 		_ = server.httpServer.Close()
 	}
 	select {

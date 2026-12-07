@@ -222,29 +222,6 @@ Stop the demo with Ctrl+C, then run `docker stop tracepilot-ai-demo-db` to disca
 
 From Log explorer, **Open trace** selects the producing span when its ID is available. Use **Back to trace** to restore that selection after filtering the logs. [Console investigation flow](docs/FLOW.md#11-live-telemetry-and-trace-waterfall)
 
-### Send the demo trace to both TracePilot and Langfuse
-
-Use a sandbox Langfuse project and the demo fixture above. In `backend/.env`, replace the demo's direct trace endpoint by setting `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:14318/v1/traces`. Remove `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and any `OTEL_EXPORTER_OTLP_HEADERS` used to authenticate direct trace exports. Supply the trace credentials on the Collector. When keeping direct log delivery, set `OTEL_EXPORTER_OTLP_LOGS_HEADERS` with the TracePilot ingest token and environment.
-
-```dotenv
-TRACEPILOT_AI_COLLECTOR_INGEST_TOKEN=<TracePilot ingest token>
-TRACEPILOT_AI_COLLECTOR_ENVIRONMENT=development
-TRACEPILOT_AI_COLLECTOR_LANGFUSE_ENDPOINT=https://cloud.langfuse.com/api/public/otel/v1/traces
-TRACEPILOT_AI_COLLECTOR_LANGFUSE_AUTH=<base64 of public key:secret key>
-TRACEPILOT_AI_DEMO_CAPTURE_CONTENT=false
-```
-
-Use the Langfuse host for your project and base64-encode the two keys joined with a colon. Set `TRACEPILOT_AI_COLLECTOR_TRACEPILOT_ENDPOINT` if the Collector needs a different URL to reach TracePilot. The default is `http://host.docker.internal:4318/v1/traces`. [Langfuse OTLP endpoint and authentication](https://langfuse.com/integrations/native/opentelemetry)
-
-```powershell
-docker compose --env-file backend/.env -f deploy/aidemo/compose.yaml up -d
-go -C backend run ./cmd/aidemo
-```
-
-Send the stale-policy request and look up the response's `trace_id` in both systems. The five spans retain the same IDs and parent relationships. To see the synthetic model input and output in Langfuse, change `TRACEPILOT_AI_DEMO_CAPTURE_CONTENT` to `true`, restart `aidemo`, and send a new request. The `chat refund-demo` observation shows the stub input and output. `response.assemble` shows the separate final answer. TracePilot receives operational attributes in either capture mode. The Collector configuration is scoped to the demo's synthetic data and accepts OTLP/HTTP traces on the host's loopback interface.
-
-If Langfuse is unavailable, check the Collector logs for exporter retries. A full destination queue can return an OTLP `503` even when TracePilot accepts its copy. Trace export runs asynchronously from the demo request. Stop the Collector with `docker compose --env-file backend/.env -f deploy/aidemo/compose.yaml down`. [Collector flow](docs/FLOW.md#ai-demo-collector)
-
 ### Run the demo with an OpenAI sandbox model
 
 Add a model available to your OpenAI sandbox project and its API key to `backend/.env`, then restart `aidemo`. Leave the model unset to use the deterministic stub.

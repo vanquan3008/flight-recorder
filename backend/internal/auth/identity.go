@@ -6,6 +6,10 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
 var (
@@ -149,19 +153,44 @@ type AuditFilter struct {
 
 // NormalizeEmail lowercases and validates an address; it does not verify delivery.
 func NormalizeEmail(email string) (string, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
-	if len(email) > 254 || !emailPattern.MatchString(email) {
+	email = strings.TrimSpace(email)
+	storable := storableText(email) // before ToLower, which hides invalid UTF-8
+	email = strings.ToLower(email)
+	if !storable || len(email) > 254 || !emailPattern.MatchString(email) {
 		return "", fmt.Errorf("%w: email is not valid", ErrInvalidIdentity)
 	}
 	return email, nil
 }
 
 func NormalizeDisplayName(name string) (string, error) {
+	return normalizeName("display name", name, 100)
+}
+
+func NormalizeProjectName(name string) (string, error) {
+	return normalizeName("project name", name, 100)
+}
+
+func NormalizeEnvironmentName(name string) (string, error) {
+	return normalizeName("environment name", name, 63)
+}
+
+// normalizeName trims a name people read, and checks that it is neither empty nor too long and
+// that it can be stored.
+func normalizeName(label, name string, limit int) (string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || len([]rune(name)) > 100 {
-		return "", fmt.Errorf("%w: display name must be 1-100 characters", ErrInvalidIdentity)
+	if name == "" || utf8.RuneCountInString(name) > limit {
+		return "", fmt.Errorf("%w: %s must be 1-%d characters", ErrInvalidIdentity, label, limit)
+	}
+	if !storableText(name) {
+		return "", fmt.Errorf("%w: %s must not contain control characters", ErrInvalidIdentity, label)
 	}
 	return name, nil
+}
+
+// storableText refuses what PostgreSQL cannot hold as text (a NUL, or invalid UTF-8) along with the
+// other control characters, which have no place in a name or an address.
+func storableText(value string) bool {
+	return utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
 }
 
 func NormalizeCreateUserParams(params CreateUserParams) (CreateUserParams, error) {
@@ -173,7 +202,7 @@ func NormalizeCreateUserParams(params CreateUserParams) (CreateUserParams, error
 		return CreateUserParams{}, validationError
 	}
 	if validationError = ValidatePassword(params.Password); validationError != nil {
-		return CreateUserParams{}, fmt.Errorf("%w: %v", ErrInvalidIdentity, validationError)
+		return CreateUserParams{}, fmt.Errorf("%w: %w", ErrInvalidIdentity, validationError)
 	}
 	return params, nil
 }
@@ -183,30 +212,25 @@ func NormalizeCreateProjectParams(params CreateProjectParams) (CreateProjectPara
 	if !projectSlugPattern.MatchString(params.Slug) {
 		return CreateProjectParams{}, fmt.Errorf("%w: slug must be 1-63 lowercase letters, digits or hyphens", ErrInvalidIdentity)
 	}
-	params.Name = strings.TrimSpace(params.Name)
-	if params.Name == "" || len([]rune(params.Name)) > 100 {
-		return CreateProjectParams{}, fmt.Errorf("%w: project name must be 1-100 characters", ErrInvalidIdentity)
+	// A project is addressed by its ID or its slug, so a slug must never read as another project's ID.
+	if telemetry.ValidUUID(params.Slug) {
+		return CreateProjectParams{}, fmt.Errorf("%w: slug must not be a UUID", ErrInvalidIdentity)
 	}
-	params.EnvironmentName = strings.TrimSpace(params.EnvironmentName)
-	if params.EnvironmentName == "" {
-		params.EnvironmentName = "production"
+	var validationError error
+	if params.Name, validationError = NormalizeProjectName(params.Name); validationError != nil {
+		return CreateProjectParams{}, validationError
 	}
-	if len([]rune(params.EnvironmentName)) > 63 {
-		return CreateProjectParams{}, fmt.Errorf("%w: environment name must be at most 63 characters", ErrInvalidIdentity)
+	if strings.TrimSpace(params.EnvironmentName) == "" {
+		params.EnvironmentName = defaultEnvironmentName
+	}
+	if params.EnvironmentName, validationError = NormalizeEnvironmentName(params.EnvironmentName); validationError != nil {
+		return CreateProjectParams{}, validationError
 	}
 	return params, nil
 }
 
-// NormalizeEnvironmentName trims and bounds an environment name.
-func NormalizeEnvironmentName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || len([]rune(name)) > 63 {
-		return "", fmt.Errorf("%w: environment name must be 1-63 characters", ErrInvalidIdentity)
-	}
-	return name, nil
-}
-
 const (
+	defaultEnvironmentName = "production"
 	maxIngestTokenLifetime = 3 * 365 * 24 * time.Hour
 	// MaxOwnedProjects bounds how many projects an ordinary account may own; super administrators are not limited.
 	MaxOwnedProjects = 10

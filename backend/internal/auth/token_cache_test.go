@@ -292,3 +292,63 @@ func TestCachedTokenSourcePreservesOriginalTTLAcrossSharedCache(t *testing.T) {
 		t.Fatalf("expected replica to reload after original 30s TTL elapsed, got %d DB calls", calls)
 	}
 }
+
+// unreliableCache keeps what it is given and cannot delete it, like Redis during an outage.
+type unreliableCache struct{ mockByteCache }
+
+func (*unreliableCache) Delete(context.Context, string) error { return errors.New("redis is down") }
+
+func TestRevocationHoldsWhenTheSharedCacheCannotBeCleared(t *testing.T) {
+	source := &mockTokenSource{tokens: map[string]IngestToken{"tok-1": {ID: "tok-1", ProjectID: "proj-1"}}}
+	cache := NewCachedTokenSource(source, time.Minute, 8).WithByteCache(&unreliableCache{mockByteCache{data: make(map[string][]byte)}})
+	now := time.Now()
+	cache.now = func() time.Time { return now }
+	if _, err := cache.GetIngestToken(t.Context(), "tok-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	revokedAt := now
+	source.tokens["tok-1"] = IngestToken{ID: "tok-1", ProjectID: "proj-1", RevokedAt: &revokedAt}
+	cache.Invalidate("tok-1")
+	if token, err := cache.GetIngestToken(t.Context(), "tok-1"); err != nil || token.RevokedAt == nil {
+		t.Fatalf("token = %+v, error = %v; a revoked token must not come back from the shared cache", token, err)
+	}
+
+	now = now.Add(time.Minute)
+	cache.Invalidate("tok-2")
+	if _, kept := cache.invalidated["tok-1"]; kept || len(cache.invalidated) != 1 {
+		t.Fatalf("invalidations = %v; they must be forgotten after one TTL", cache.invalidated)
+	}
+}
+
+func TestSharedCacheEntriesAreCheckedBeforeUse(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	for name, shared := range map[string]string{
+		"another token":   `{"token":{"id":"tok-2","project_id":"proj-2"},"loaded_at":"2023-11-14T22:13:20Z"}`,
+		"no load time":    `{"token":{"id":"tok-1","project_id":"proj-2"}}`,
+		"a bare token":    `{"id":"tok-1","project_id":"proj-2"}`,
+		"past its TTL":    `{"token":{"id":"tok-1","project_id":"proj-2"},"loaded_at":"2023-11-14T22:12:50Z"}`,
+		"not JSON at all": `garbage`,
+	} {
+		source := &mockTokenSource{tokens: map[string]IngestToken{"tok-1": {ID: "tok-1", ProjectID: "proj-1"}}}
+		cache := NewCachedTokenSource(source, 30*time.Second, 8).
+			WithByteCache(&mockByteCache{data: map[string][]byte{sharedTokenKey("tok-1"): []byte(shared)}})
+		cache.now = func() time.Time { return now }
+		if token, err := cache.GetIngestToken(t.Context(), "tok-1"); err != nil || token.ProjectID != "proj-1" {
+			t.Errorf("%s: token = %+v, error = %v; it must come from the source", name, token, err)
+		}
+	}
+}
+
+func TestSharedCacheEntryFromAFastClockStillExpires(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	source := &mockTokenSource{tokens: map[string]IngestToken{"tok-1": {ID: "tok-1"}}}
+	cache := NewCachedTokenSource(source, 30*time.Second, 8).WithByteCache(&mockByteCache{data: map[string][]byte{
+		sharedTokenKey("tok-1"): []byte(`{"token":{"id":"tok-1"},"loaded_at":"2023-11-14T23:13:20Z"}`), // an hour ahead
+	}})
+	cache.now = func() time.Time { return now }
+	_, _ = cache.GetIngestToken(t.Context(), "tok-1")
+	if cached, fresh, _ := cache.lookup("tok-1"); !fresh || !cached.loadedAt.Equal(now) {
+		t.Fatalf("loaded at %s, want %s", cached.loadedAt, now)
+	}
+}

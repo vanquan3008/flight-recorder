@@ -131,7 +131,8 @@ func (guard *Guard) projectFor(responseWriter http.ResponseWriter, request *http
 		guard.errors.Internal(responseWriter, request, "get project", projectError)
 		return auth.Project{}, false
 	}
-	guard.projects.put(project, now, reference, project.ID, project.Slug)
+	// Not under the slug: one that reads as another project's ID would answer for that project.
+	guard.projects.put(project, now, reference, project.ID)
 	return project, true
 }
 

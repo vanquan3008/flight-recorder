@@ -21,6 +21,8 @@ const (
 	sessionIdleTTL = 7 * 24 * time.Hour
 	sessionMaxTTL  = 30 * 24 * time.Hour
 
+	maxSessionUserAgentBytes = 256
+
 	singlePlatformAdminIndex = "users_single_platform_admin"
 )
 

@@ -2,12 +2,11 @@ package auth
 
 import (
 	"errors"
+	"slices"
 	"time"
 )
 
-var (
-	ErrUnauthorized = errors.New("unauthorized")
-)
+var ErrUnauthorized = errors.New("unauthorized")
 
 // Scopes name what a route needs. A signed-in person gets them from their role in a project; a
 // telemetry sender holds only ScopeIngest.
@@ -37,12 +36,7 @@ type Principal struct {
 }
 
 func (principal Principal) HasScope(wanted string) bool {
-	for _, scope := range principal.Scopes {
-		if scope == wanted {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(principal.Scopes, wanted)
 }
 
 // Actor names who performed an audited change. It is empty when TracePilot acted itself,

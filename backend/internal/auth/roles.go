@@ -1,5 +1,7 @@
 package auth
 
+import "slices"
+
 // Account-level scopes never granted to ingest senders.
 const (
 	ScopeSession  = "session"
@@ -17,12 +19,7 @@ var Roles = []string{RoleOwner, RoleUser}
 
 // ValidRole reports whether role is a known project member role.
 func ValidRole(role string) bool {
-	for _, known := range Roles {
-		if role == known {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Roles, role)
 }
 
 // ScopesForRole maps a project role to its allowed scopes (replay stays owner-only for SSRF safety).
