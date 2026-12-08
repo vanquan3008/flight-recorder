@@ -48,6 +48,26 @@ func TestLogRejectionReasonsDistinguishLimitsFromInvalidContent(t *testing.T) {
 	}
 }
 
+func TestErrorLogMessageDescribesItsBody(t *testing.T) {
+	structured := &commonpb.AnyValue{Value: &commonpb.AnyValue_KvlistValue{KvlistValue: &commonpb.KeyValueList{
+		Values: []*commonpb.KeyValue{normalizetest.StringKeyValue("message", "job failed")},
+	}}}
+	for name, test := range map[string]struct {
+		body *commonpb.AnyValue
+		want string
+	}{
+		"no body":    {nil, ""},
+		"text":       {&commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "job failed"}}, "job failed"},
+		"structured": {structured, `{"message":"job failed"}`},
+	} {
+		record := &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano()), SeverityText: "ERROR", Body: test.body}
+		event, err := New(normalizetest.Config()).logRecord(serviceResource(), "", nil, "", record)
+		if err != nil || event.ErrorMessage != test.want {
+			t.Errorf("%s: error message = %q, %v; want %q", name, event.ErrorMessage, err, test.want)
+		}
+	}
+}
+
 func TestLogIDsIncludeEnvironment(t *testing.T) {
 	configuration := normalizetest.Config()
 	first := New(configuration)
@@ -242,7 +262,7 @@ func TestLogsWithNULTextAreRejectedIndividually(t *testing.T) {
 	events, rejected := normalizer.Logs([]*logspb.ResourceLogs{{
 		Resource:  &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "worker")}},
 		ScopeLogs: []*logspb.ScopeLogs{{LogRecords: records}},
-	}})
+	}}, nil)
 	if len(events) != 1 || rejected != 4 {
 		t.Fatalf("kept %d and rejected %d records, want 1 and 4", len(events), rejected)
 	}

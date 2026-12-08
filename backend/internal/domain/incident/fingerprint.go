@@ -29,18 +29,26 @@ var (
 	numberToken = regexp.MustCompile(`\b\d+(\.\d+)?`)
 )
 
-// Fingerprint groups occurrences of one failure. The message is normalized so
-// "user 123 not found" and "user 456 not found" open a single incident.
+const stackIdentity = "stack-v2"
+
+// Fingerprint groups occurrences of one failure: by stack frames when the
+// stack trace is recognized, otherwise by the normalized message.
 func Fingerprint(event telemetry.Event) string {
-	identity := strings.Join([]string{
+	if frames := stackFrames(event.Stacktrace); len(frames) > 0 {
+		return digest(stackIdentity, event.ServiceName, event.ErrorType, strings.Join(frames, "\n"))
+	}
+	return digest(
 		event.ServiceName,
 		event.Operation,
 		event.ErrorType,
 		normalizeMessage(event.ErrorMessage),
 		strconv.Itoa(event.HTTPStatus),
-	}, "\x00")
-	digest := sha256.Sum256([]byte(identity))
-	return hex.EncodeToString(digest[:])
+	)
+}
+
+func digest(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])
 }
 
 func normalizeMessage(message string) string {

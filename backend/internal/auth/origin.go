@@ -19,9 +19,9 @@ type Origin struct {
 
 type originKey struct{}
 
-// WithOrigin attaches origin to ctx, trimming the user agent to a bounded, valid UTF-8 prefix.
+// WithOrigin attaches origin to ctx with its user agent made safe to store.
 func WithOrigin(ctx context.Context, origin Origin) context.Context {
-	origin.UserAgent = truncateUTF8(strings.TrimSpace(origin.UserAgent), maxUserAgentBytes)
+	origin.UserAgent = CleanUserAgent(origin.UserAgent, maxUserAgentBytes)
 	return context.WithValue(ctx, originKey{}, origin)
 }
 
@@ -32,13 +32,12 @@ func OriginFrom(ctx context.Context) Origin {
 	return origin
 }
 
-func truncateUTF8(value string, limit int) string {
-	if len(value) <= limit {
-		return value
+// CleanUserAgent makes a client's user agent safe to store: at most limit bytes of valid UTF-8. HTTP
+// allows any byte above 0x7F in a header, while PostgreSQL refuses text that is not valid UTF-8.
+func CleanUserAgent(userAgent string, limit int) string {
+	userAgent = strings.TrimSpace(strings.ToValidUTF8(userAgent, string(utf8.RuneError)))
+	if len(userAgent) <= limit {
+		return userAgent
 	}
-	value = value[:limit]
-	for !utf8.ValidString(value) {
-		value = value[:len(value)-1]
-	}
-	return value
+	return strings.ToValidUTF8(userAgent[:limit], "") // drops a character cut in half
 }

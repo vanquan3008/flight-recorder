@@ -59,7 +59,7 @@ func TestPasswordChangePreservesConfiguredTokenPolicy(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	claims, err := auth.VerifyJWTWithIssuerAudience(configuration.TokenSecret, view.AccessToken, auth.TokenAccess, configuration.TokenIssuer, configuration.TokenAudience, time.Now())
+	claims, err := auth.VerifyJWTWithIssuerAudienceKeys([][]byte{configuration.TokenSecret}, view.AccessToken, auth.TokenAccess, configuration.TokenIssuer, configuration.TokenAudience, time.Now())
 	if err != nil {
 		t.Fatalf("new access token rejected: %v", err)
 	}

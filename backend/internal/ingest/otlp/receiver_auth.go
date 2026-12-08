@@ -23,6 +23,11 @@ func withScope(ctx context.Context, scope config.IngestionConfig) context.Contex
 	return context.WithValue(ctx, scopeContextKey{}, scope)
 }
 
+func scopeFrom(ctx context.Context) (config.IngestionConfig, bool) {
+	scope, scoped := ctx.Value(scopeContextKey{}).(config.IngestionConfig)
+	return scope, scoped
+}
+
 // WithScopes enables multi-project routing using the ingest token's project and sender's environment.
 func (receiver *Receiver) WithScopes(resolve ScopeResolver) *Receiver {
 	receiver.scopes = resolve
@@ -30,7 +35,7 @@ func (receiver *Receiver) WithScopes(resolve ScopeResolver) *Receiver {
 }
 
 func (receiver *Receiver) normalizerFor(ctx context.Context) *normalize.Normalizer {
-	if scope, scoped := ctx.Value(scopeContextKey{}).(config.IngestionConfig); scoped {
+	if scope, scoped := scopeFrom(ctx); scoped {
 		return normalize.New(scope)
 	}
 	return receiver.normalizer

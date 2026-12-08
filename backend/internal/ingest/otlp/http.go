@@ -2,6 +2,7 @@ package otlp
 
 import (
 	"compress/gzip"
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -22,12 +23,19 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/middleware"
 )
 
+const (
+	contentTypeProtobuf = "application/x-protobuf"
+	contentTypeJSON     = "application/json"
+)
+
 func newHTTPServer(configuration config.Config, server *Server) *http.Server {
 	router := http.NewServeMux()
 	router.HandleFunc("POST /v1/traces", handleHTTP(server, "traces", func() *collectortracepb.ExportTraceServiceRequest {
 		return &collectortracepb.ExportTraceServiceRequest{}
 	}, server.receiver.exportTraces))
-	router.HandleFunc("POST /v1/logs", handleHTTP(server, "logs", func() *collectorlogspb.ExportLogsServiceRequest { return &collectorlogspb.ExportLogsServiceRequest{} }, server.receiver.exportLogs))
+	router.HandleFunc("POST /v1/logs", handleHTTP(server, "logs", func() *collectorlogspb.ExportLogsServiceRequest {
+		return &collectorlogspb.ExportLogsServiceRequest{}
+	}, server.receiver.exportLogs))
 	router.HandleFunc("POST /v1/metrics", handleHTTP(server, "metrics", func() *collectormetricspb.ExportMetricsServiceRequest {
 		return &collectormetricspb.ExportMetricsServiceRequest{}
 	}, server.receiver.exportMetrics))
@@ -42,14 +50,47 @@ func newHTTPServer(configuration config.Config, server *Server) *http.Server {
 	}
 }
 
-func (server *Server) observeHTTPRequest(signal, outcome string, duration time.Duration) {
-	if server.receiver != nil && server.receiver.metrics != nil {
-		server.receiver.metrics.ObserveOTLPRequest("http", signal, outcome, duration)
+// handleHTTP serves one OTLP/HTTP signal: it authenticates, takes a slot, decodes the request,
+// exports it, and writes the response, recording the outcome of every step.
+func handleHTTP[Request, Response proto.Message](server *Server, signal string, newRequest func() Request, export func(context.Context, Request) (Response, error)) http.HandlerFunc {
+	return func(responseWriter http.ResponseWriter, request *http.Request) {
+		startedAt, outcome := time.Now(), "ok"
+		defer func() {
+			server.receiver.metrics.ObserveOTLPRequest("http", signal, outcome, time.Since(startedAt))
+		}()
+		authorized, authOutcome := server.authorizeHTTP(responseWriter, request)
+		if authOutcome != "" {
+			outcome = authOutcome
+			return
+		}
+		request = authorized
+		release, admitOutcome := server.admitHTTP(responseWriter, request)
+		if admitOutcome != "" {
+			outcome = admitOutcome
+			return
+		}
+		defer release()
+		message := newRequest()
+		encoding, decodeError := server.decodeHTTP(responseWriter, request, message)
+		if decodeError != nil {
+			outcome = "rejected"
+			return
+		}
+		response, exportError := export(request.Context(), message)
+		if exportError != nil {
+			outcome = "unavailable"
+		} else if hasPartialSuccess(response) {
+			outcome = "partial"
+		}
+		server.writeHTTP(responseWriter, encoding, response, exportError)
 	}
 }
 
+// authorizeHTTP returns the request carrying its resolved scope, or answers it and names the outcome.
 func (server *Server) authorizeHTTP(responseWriter http.ResponseWriter, request *http.Request) (*http.Request, string) {
-	scoped, err := server.receiver.authorizeScope(request.Context(), httpToken(request), strings.TrimSpace(request.Header.Get("X-Environment")), server.receiver.clientAddress(request.RemoteAddr, request.Header.Values("X-Forwarded-For")))
+	environment := strings.TrimSpace(request.Header.Get("X-Environment"))
+	client := server.receiver.clientAddress(request.RemoteAddr, request.Header.Values("X-Forwarded-For"))
+	scoped, err := server.receiver.authorizeScope(request.Context(), httpToken(request), environment, client)
 	if err == nil {
 		return request.WithContext(scoped), ""
 	}
@@ -78,7 +119,7 @@ func (server *Server) admitHTTP(responseWriter http.ResponseWriter, request *htt
 	if admitted {
 		return release, ""
 	}
-	server.writeHTTPError(responseWriter, responseEncoding(request), http.StatusServiceUnavailable, "OTLP receiver is at its concurrent request limit")
+	server.writeHTTPError(responseWriter, responseEncoding(request), http.StatusServiceUnavailable, overloadedMessage)
 	return nil, "overloaded"
 }
 
@@ -87,9 +128,11 @@ var gzipReaderPool sync.Pool
 func getGzipReader(reader io.Reader) (*gzip.Reader, error) {
 	if cached := gzipReaderPool.Get(); cached != nil {
 		gzipReader := cached.(*gzip.Reader)
-		if resetError := gzipReader.Reset(reader); resetError == nil {
-			return gzipReader, nil
+		// A failed reset has already consumed part of the body, so it cannot be retried.
+		if resetError := gzipReader.Reset(reader); resetError != nil {
+			return nil, resetError
 		}
+		return gzipReader, nil
 	}
 	return gzip.NewReader(reader)
 }
@@ -102,7 +145,7 @@ func putGzipReader(gzipReader *gzip.Reader) {
 func (server *Server) decodeHTTP(responseWriter http.ResponseWriter, request *http.Request, message proto.Message) (string, error) {
 	encoding := responseEncoding(request)
 	mediaType, _, parseError := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if parseError != nil || (mediaType != "application/x-protobuf" && mediaType != "application/json") {
+	if parseError != nil || (mediaType != contentTypeProtobuf && mediaType != contentTypeJSON) {
 		server.writeHTTPError(responseWriter, encoding, http.StatusUnsupportedMediaType, "unsupported OTLP content type")
 		return encoding, errors.New("unsupported content type")
 	}
@@ -136,7 +179,7 @@ func (server *Server) decodeHTTP(responseWriter http.ResponseWriter, request *ht
 		server.writeHTTPError(responseWriter, encoding, http.StatusRequestEntityTooLarge, "OTLP request body too large")
 		return encoding, errors.New("request body too large")
 	}
-	if mediaType == "application/json" {
+	if mediaType == contentTypeJSON {
 		if unmarshalError := unmarshalOTLPJSON(body, message); unmarshalError != nil {
 			server.writeHTTPError(responseWriter, encoding, http.StatusBadRequest, "invalid OTLP JSON")
 			return encoding, unmarshalError
@@ -179,10 +222,10 @@ func (server *Server) writeHTTPError(responseWriter http.ResponseWriter, encodin
 
 func responseEncoding(request *http.Request) string {
 	mediaType, _, parseError := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if parseError == nil && mediaType == "application/json" {
-		return "application/json"
+	if parseError == nil && mediaType == contentTypeJSON {
+		return contentTypeJSON
 	}
-	return "application/x-protobuf"
+	return contentTypeProtobuf
 }
 
 // httpToken returns the ingest token a sender presents as a bearer credential.
@@ -199,7 +242,7 @@ func bearerToken(authorization string) string {
 }
 
 func marshalHTTPMessage(encoding string, message proto.Message) ([]byte, error) {
-	if encoding == "application/json" {
+	if encoding == contentTypeJSON {
 		return protojson.Marshal(message)
 	}
 	return proto.Marshal(message)

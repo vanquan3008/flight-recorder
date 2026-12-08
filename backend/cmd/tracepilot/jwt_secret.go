@@ -10,9 +10,6 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/config"
 )
 
-// ensureJWTSecret fills in the token signing secrets that were not configured. Production must
-// configure the account secret; development gets a random one that lasts until the process
-// restarts. A missing ingest secret falls back to the account secret.
 func ensureJWTSecret(cfg *config.Config, logger *slog.Logger) error {
 	log := logger.With("component", "authentication")
 	if cfg.Auth.JWTSecret == "" {

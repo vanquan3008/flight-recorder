@@ -58,14 +58,15 @@ func (normalizer *Normalizer) Traces(resourceSpans []*tracepb.ResourceSpans) ([]
 	return events, rejected
 }
 
-// Logs normalizes every log record of the request and counts the ones it rejected.
-func (normalizer *Normalizer) Logs(resourceLogs []*logspb.ResourceLogs, onReject ...func(string)) ([]telemetry.Event, int) {
+// Logs normalizes every log record of the request and counts the ones it rejected, reporting the
+// reason for each to onReject when it is not nil.
+func (normalizer *Normalizer) Logs(resourceLogs []*logspb.ResourceLogs, onReject func(reason string)) ([]telemetry.Event, int) {
 	events := make([]telemetry.Event, 0)
 	rejected := 0
 	reject := func(reason string) {
 		rejected++
-		if len(onReject) > 0 && onReject[0] != nil {
-			onReject[0](reason)
+		if onReject != nil {
+			onReject(reason)
 		}
 	}
 	sequence := 0
@@ -101,8 +102,9 @@ func (normalizer *Normalizer) attributeValues(attributes []*commonpb.KeyValue) (
 	return builder.values, nil
 }
 
+// unixNanos returns the zero time for an unset or unrepresentable timestamp.
 func unixNanos(value uint64) time.Time {
-	if value == 0 {
+	if value == 0 || value > maxSignedNanoseconds {
 		return time.Time{}
 	}
 	return time.Unix(0, int64(value)).UTC()
@@ -133,6 +135,12 @@ func (normalizer *Normalizer) usageCounter(key string, value *commonpb.AnyValue)
 	return integer.IntValue, true
 }
 
+// sensitiveKeyPatterns are matched anywhere in an attribute key.
+var sensitiveKeyPatterns = append([]string{
+	"api/key", "access/key", "private/key",
+	"credit_card", "credit.card", "credit-card", "credit/card",
+}, sensitiveWords...)
+
 // redacts matches built-in patterns anywhere in the key. GenAI usage counters
 // are exempted earlier by usageCounter.
 func (normalizer *Normalizer) redacts(key string) bool {
@@ -140,16 +148,7 @@ func (normalizer *Normalizer) redacts(key string) bool {
 	if _, found := normalizer.redactedKeys[normalized]; found {
 		return true
 	}
-	for _, sensitivePattern := range []string{
-		"authorization", "cookie", "password", "passwd", "secret", "token", "apikey",
-		"api_key", "api.key", "api-key", "api/key",
-		"credit_card", "credit.card", "credit-card", "credit/card",
-	} {
-		if strings.Contains(normalized, sensitivePattern) {
-			return true
-		}
-	}
-	return false
+	return containsAny(normalized, sensitiveKeyPatterns)
 }
 
 func (normalizer *Normalizer) validateText(values ...string) error {
@@ -191,9 +190,9 @@ func stringAttribute(attributes map[string]any, keys ...string) string {
 	return ""
 }
 
-// intAttribute rejects the record when the first present key is not an int64
-// HTTP status.
-func intAttribute(attributes map[string]any, keys ...string) (int, error) {
+// httpStatusAttribute rejects the record when the first present key is not an
+// int64 HTTP status.
+func httpStatusAttribute(attributes map[string]any, keys ...string) (int, error) {
 	for _, key := range keys {
 		value, found := attributes[key]
 		if !found {

@@ -62,7 +62,7 @@ func TestTelemetryIngestionPreservesIncidentsAndRetry(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		defer pool.Close()
-		for _, table := range []string{"incidents", "projects"} {
+		for _, table := range []string{"incidents", "issues", "projects"} {
 			column := "project_id"
 			if table == "projects" {
 				column = "id"

@@ -2,7 +2,7 @@ package pipeline
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -10,12 +10,9 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/vanquan3008/tracepilot/internal/admission"
-
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 )
-
-var errOversizedBatch = errors.New("metrics request exceeds the pipeline byte budget")
 
 const defaultMetricBatchTimeout = 5 * time.Second
 
@@ -25,7 +22,6 @@ type MetricsPipeline struct {
 	queue         chan metricBatch
 	byteBudget    *semaphore.Weighted
 	projectBytes  *admission.Projects
-	maxBytes      int64
 	store         MetricsStoreFunc
 	batchSize     int
 	batchTimeout  time.Duration
@@ -52,11 +48,19 @@ type MetricsPipelineConfig struct {
 	Metrics       *metrics.Registry
 }
 
+// metricBatch is one request's points, or the part of them that fits its project's budget.
 type metricBatch struct {
 	points         []telemetry.MetricDataPoint
 	bytes          int64
-	ack            chan error
+	ack            chan metricResult
 	releaseProject func()
+}
+
+// metricResult is what became of a batch: how many points can never be stored, or a failure that makes
+// all of them worth retrying.
+type metricResult struct {
+	rejected int
+	err      error
 }
 
 func NewMetricsPipeline(cfg MetricsPipelineConfig, store MetricsStoreFunc) *MetricsPipeline {
@@ -79,7 +83,6 @@ func NewMetricsPipeline(cfg MetricsPipelineConfig, store MetricsStoreFunc) *Metr
 		queue:        make(chan metricBatch, cfg.QueueSize),
 		byteBudget:   semaphore.NewWeighted(cfg.QueueMaxBytes),
 		projectBytes: admission.NewProjects(cfg.QueueMaxBytes),
-		maxBytes:     cfg.QueueMaxBytes,
 		store:        store,
 		batchSize:    cfg.BatchSize,
 		batchTimeout: cfg.BatchTimeout,
@@ -89,142 +92,159 @@ func NewMetricsPipeline(cfg MetricsPipelineConfig, store MetricsStoreFunc) *Metr
 	}
 }
 
-func (p *MetricsPipeline) Start() {
-	p.startOnce.Do(func() {
+func (pipeline *MetricsPipeline) Start() {
+	pipeline.startOnce.Do(func() {
 		workerCtx, cancel := context.WithCancel(context.Background())
-		p.stateMu.Lock()
-		defer p.stateMu.Unlock()
-		if p.closed {
+		pipeline.stateMu.Lock()
+		defer pipeline.stateMu.Unlock()
+		if pipeline.closed {
 			cancel()
 			return
 		}
-		p.cancelWorkers = cancel
-		p.ready.Store(true)
-		for i := 0; i < p.workers; i++ {
-			p.waitGroup.Add(1)
-			go p.worker(workerCtx)
+		pipeline.cancelWorkers = cancel
+		pipeline.ready.Store(true)
+		for range pipeline.workers {
+			pipeline.waitGroup.Go(func() { pipeline.worker(workerCtx) })
 		}
 	})
 }
 
-func (p *MetricsPipeline) SubmitMetrics(ctx context.Context, points []telemetry.MetricDataPoint) (persisted, rejected int, err error) {
-	if len(points) == 0 {
-		return 0, 0, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return 0, 0, err
-	}
-	batch, admitError := p.admit(points)
-	if errors.Is(admitError, errOversizedBatch) {
-		return 0, len(points), nil
-	}
-	if admitError != nil {
-		return 0, 0, admitError
-	}
-	select {
-	case writeError := <-batch.ack:
-		switch {
-		case writeError == nil:
-			return len(points), 0, nil
-		case errors.Is(writeError, telemetry.ErrInvalidEvent):
-			return 0, len(points), nil
-		default:
-			return 0, 0, writeError
+// SubmitMetrics queues points and waits until storage has settled them. A request over its project's
+// budget goes in parts, each stored before the next is queued. rejected counts the points that can
+// never be stored; err means the rest is worth retrying.
+func (pipeline *MetricsPipeline) SubmitMetrics(ctx context.Context, points []telemetry.MetricDataPoint) (persisted, rejected int, err error) {
+	batches, rejected := pipeline.split(points)
+	for _, batch := range batches {
+		result := pipeline.submit(ctx, batch)
+		if result.err != nil {
+			return persisted, rejected, result.err
 		}
-	case <-ctx.Done():
-		return 0, 0, ctx.Err()
+		persisted += len(batch.points) - result.rejected
+		rejected += result.rejected
 	}
+	return persisted, rejected, nil
 }
 
-func (p *MetricsPipeline) admit(points []telemetry.MetricDataPoint) (metricBatch, error) {
-	p.stateMu.RLock()
-	defer p.stateMu.RUnlock()
-	if !p.ready.Load() {
-		return metricBatch{}, ErrUnavailable
+// split cuts points into batches that each fit their project's budget, leaving out and counting any
+// point too large to ever fit.
+func (pipeline *MetricsPipeline) split(points []telemetry.MetricDataPoint) (batches []metricBatch, oversized int) {
+	start, bytes := 0, int64(0)
+	cut := func(end int) {
+		if end > start {
+			batches = append(batches, metricBatch{points: points[start:end], bytes: bytes, ack: make(chan metricResult, 1)})
+		}
+		start, bytes = end, 0
 	}
-	count := int64(len(points))
-	if !p.reservePoints(count) {
-		return metricBatch{}, p.reject(len(points), "queue_full", errors.New("metrics pipeline queue is full"))
+	for index, point := range points {
+		pointBytes, limit := estimateMetricBytes(point), pipeline.projectBytes.Limit(point.ProjectID)
+		if pointBytes > limit {
+			cut(index)
+			start = index + 1
+			oversized++
+			continue
+		}
+		if bytes+pointBytes > limit || int64(index-start) == pipeline.maxQueued {
+			cut(index)
+		}
+		bytes += pointBytes
 	}
-	var bytes int64
-	for _, point := range points {
-		bytes += estimateMetricBytes(point)
+	cut(len(points))
+	return batches, oversized
+}
+
+func (pipeline *MetricsPipeline) submit(ctx context.Context, batch metricBatch) metricResult {
+	if err := ctx.Err(); err != nil {
+		return metricResult{err: err}
 	}
-	if bytes > p.projectBytes.Limit(points[0].ProjectID) {
-		p.queued.Add(-count)
-		return metricBatch{}, errOversizedBatch
+	if err := pipeline.admit(batch); err != nil {
+		return metricResult{err: err}
 	}
-	releaseProject, allowed := p.projectBytes.TryAcquire(points[0].ProjectID, bytes)
-	if !allowed {
-		p.queued.Add(-count)
-		return metricBatch{}, p.reject(len(points), "project_bytes", ErrUnavailable)
-	}
-	if !p.byteBudget.TryAcquire(bytes) {
-		releaseProject()
-		p.queued.Add(-count)
-		return metricBatch{}, p.reject(len(points), "queue_bytes", errors.New("metrics pipeline byte budget is full"))
-	}
-	batch := metricBatch{points: points, bytes: bytes, ack: make(chan error, 1), releaseProject: releaseProject}
 	select {
-	case p.queue <- batch:
-		return batch, nil
-	default:
-		releaseProject()
-		p.byteBudget.Release(bytes)
-		p.queued.Add(-count)
-		return metricBatch{}, p.reject(len(points), "queue_full", errors.New("metrics pipeline queue is full"))
+	case result := <-batch.ack:
+		return result
+	case <-ctx.Done():
+		return metricResult{err: ctx.Err()}
 	}
 }
 
-func (p *MetricsPipeline) reservePoints(count int64) bool {
+// admit reserves space for a batch and queues it, or does neither. It never waits: the sender retries.
+func (pipeline *MetricsPipeline) admit(batch metricBatch) error {
+	pipeline.stateMu.RLock()
+	defer pipeline.stateMu.RUnlock()
+	if !pipeline.ready.Load() {
+		return ErrUnavailable
+	}
+	count := len(batch.points)
+	if !pipeline.reservePoints(int64(count)) {
+		return pipeline.refuse(count, "queue_full")
+	}
+	releaseProject, allowed := pipeline.projectBytes.TryAcquire(batch.points[0].ProjectID, batch.bytes)
+	if !allowed {
+		pipeline.queued.Add(-int64(count))
+		return pipeline.refuse(count, "project_bytes")
+	}
+	batch.releaseProject = releaseProject
+	if !pipeline.byteBudget.TryAcquire(batch.bytes) {
+		releaseProject()
+		pipeline.queued.Add(-int64(count))
+		return pipeline.refuse(count, "queue_bytes")
+	}
+	select {
+	case pipeline.queue <- batch:
+		return nil
+	default:
+		pipeline.release(batch)
+		return pipeline.refuse(count, "queue_full")
+	}
+}
+
+func (pipeline *MetricsPipeline) reservePoints(count int64) bool {
 	for {
-		queued := p.queued.Load()
-		if queued+count > p.maxQueued {
+		queued := pipeline.queued.Load()
+		if queued+count > pipeline.maxQueued {
 			return false
 		}
-		if p.queued.CompareAndSwap(queued, queued+count) {
+		if pipeline.queued.CompareAndSwap(queued, queued+count) {
 			return true
 		}
 	}
 }
 
-func (p *MetricsPipeline) reject(count int, reason string, cause error) error {
-	p.dropped.Add(int64(count))
-	if p.metrics != nil {
-		p.metrics.ObserveRejected("metrics", reason, count)
-	}
-	return cause
+// refuse counts points turned away because the pipeline is full.
+func (pipeline *MetricsPipeline) refuse(count int, reason string) error {
+	pipeline.dropped.Add(int64(count))
+	pipeline.metrics.ObserveRejected("metrics", reason, count)
+	return fmt.Errorf("%w: metrics %s", ErrUnavailable, reason)
 }
 
-func (p *MetricsPipeline) Ready() bool { return p.ready.Load() }
+func (pipeline *MetricsPipeline) Ready() bool { return pipeline.ready.Load() }
 
-func (p *MetricsPipeline) DroppedTotal() int64 { return p.dropped.Load() }
+// DroppedTotal counts the points refused because the pipeline was full.
+func (pipeline *MetricsPipeline) DroppedTotal() int64 { return pipeline.dropped.Load() }
 
-func (p *MetricsPipeline) Shutdown(ctx context.Context) error {
-	p.shutdownOnce.Do(func() {
-		p.stateMu.Lock()
-		p.closed = true
-		p.ready.Store(false)
-		close(p.queue)
-		p.stateMu.Unlock()
+// Shutdown stops admission and stores what is queued. When ctx ends first, the requests left over are
+// failed so that their senders retry them.
+func (pipeline *MetricsPipeline) Shutdown(ctx context.Context) error {
+	pipeline.shutdownOnce.Do(func() {
+		pipeline.stateMu.Lock()
+		defer pipeline.stateMu.Unlock()
+		pipeline.closed = true
+		pipeline.ready.Store(false)
+		close(pipeline.queue)
 	})
 
 	done := make(chan struct{})
 	go func() {
-		p.waitGroup.Wait()
+		pipeline.waitGroup.Wait()
 		close(done)
 	}()
-
+	if pipeline.cancelWorkers != nil {
+		defer pipeline.cancelWorkers()
+	}
 	select {
 	case <-done:
-		if p.cancelWorkers != nil {
-			p.cancelWorkers()
-		}
 		return nil
 	case <-ctx.Done():
-		if p.cancelWorkers != nil {
-			p.cancelWorkers()
-		}
-		return ctx.Err()
+		return fmt.Errorf("drain %d metric point(s): %w", pipeline.queued.Load(), ctx.Err())
 	}
 }

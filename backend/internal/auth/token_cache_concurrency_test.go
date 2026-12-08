@@ -80,3 +80,46 @@ func TestCachedTokenSourceLRUEvictsOldestWithoutFlushingAll(t *testing.T) {
 		t.Fatalf("expected tok-1 eviction to require reload (4 source calls), got %d", calls)
 	}
 }
+
+// stuckCache hangs on every write and delete until it is released, like Redis behind a dead network.
+type stuckCache struct {
+	stuck   chan string
+	release chan struct{}
+}
+
+func (stuckCache) Get(context.Context, string) ([]byte, bool, error) { return nil, false, nil }
+
+func (cache stuckCache) Set(_ context.Context, key string, _ []byte, _ time.Duration) error {
+	return cache.Delete(context.Background(), key)
+}
+
+func (cache stuckCache) Delete(_ context.Context, key string) error {
+	cache.stuck <- key
+	<-cache.release
+	return nil
+}
+
+func TestAStuckSharedCacheDelaysOnlyTheTokenItHolds(t *testing.T) {
+	source := &mockTokenSource{tokens: map[string]IngestToken{"tok-1": {ID: "tok-1"}, "tok-2": {ID: "tok-2"}}}
+	shared := stuckCache{stuck: make(chan string, 3), release: make(chan struct{})}
+	cache := NewCachedTokenSource(source, time.Minute, 8).WithByteCache(shared)
+
+	var pending sync.WaitGroup
+	defer pending.Wait()
+	defer close(shared.release)
+	for _, start := range []func(){
+		func() { cache.Invalidate("revoked") },
+		func() { _, _ = cache.GetIngestToken(context.Background(), "tok-1") },
+		func() { _, _ = cache.GetIngestToken(context.Background(), "tok-2") },
+	} {
+		pending.Go(start)
+		select {
+		case <-shared.stuck:
+		case <-time.After(5 * time.Second):
+			t.Fatal("waiting for another token's write to the shared cache")
+		}
+	}
+	if _, fresh, _ := cache.lookup("tok-1"); !fresh {
+		t.Fatal("a token must be usable locally before it reaches the shared cache")
+	}
+}

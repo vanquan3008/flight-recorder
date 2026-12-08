@@ -14,6 +14,7 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/detection"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/identity"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/incidents"
+	"github.com/vanquan3008/tracepilot/internal/storage/postgres/issues"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/maintenance"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/outbox"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/replays"
@@ -28,6 +29,7 @@ type Database struct {
 	*schema.SchemaStore
 	*signals.SignalStore
 	*incidents.IncidentStore
+	*issues.IssueStore
 	*outbox.OutboxStore
 	*webhooks.WebhookStore
 	*identity.IdentityStore
@@ -79,6 +81,7 @@ func New(databasePool *pgxpool.Pool, webhookEncryptionKey string) (*Database, er
 		SchemaStore:      schema.New(databasePool),
 		SignalStore:      signals.New(databasePool),
 		IncidentStore:    incidents.New(databasePool),
+		IssueStore:       issues.New(databasePool),
 		OutboxStore:      outbox.New(databasePool, webhookKey),
 		WebhookStore:     webhooks.New(databasePool, webhookKey),
 		IdentityStore:    identity.New(databasePool),

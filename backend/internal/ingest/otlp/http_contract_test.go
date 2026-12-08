@@ -181,7 +181,7 @@ func TestOTLPRejectsRequestsBeyondConcurrencyLimitBeforeReadingBody(t *testing.T
 		return auth.Principal{ProjectID: configuration.ProjectID, Scopes: []string{"ingest"}}, nil
 	})
 	server := NewServer(config.Config{Ingestion: configuration}, receiver)
-	release, admitted := receiver.admit()
+	release, admitted := receiver.admit(context.Background())
 	if !admitted {
 		t.Fatal("first request was not admitted")
 	}
@@ -198,7 +198,7 @@ func TestOTLPRejectsRequestsBeyondConcurrencyLimitBeforeReadingBody(t *testing.T
 	}
 
 	release()
-	if again, admittedAgain := receiver.admit(); !admittedAgain {
+	if again, admittedAgain := receiver.admit(context.Background()); !admittedAgain {
 		t.Fatal("slot was not released")
 	} else {
 		again()

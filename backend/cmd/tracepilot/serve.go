@@ -12,8 +12,6 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/observability/logging"
 )
 
-// runServer runs the API, the OTLP receiver and the background workers until SIGINT or
-// SIGTERM, then drains the ingestion pipelines.
 func runServer(arguments []string) int {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)

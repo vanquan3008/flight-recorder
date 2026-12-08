@@ -40,7 +40,7 @@ func (cache *ttlCache[V]) get(key string, now time.Time) (V, bool) {
 }
 
 // put stores one value under every non-empty key, so a project is found by the reference the caller
-// used as well as by its ID and slug.
+// used as well as by its ID.
 func (cache *ttlCache[V]) put(value V, now time.Time, keys ...string) {
 	if cache == nil {
 		return

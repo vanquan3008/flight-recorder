@@ -12,8 +12,8 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 )
 
-// Columns is what a failure reads back as; the schema check selects it.
-const Columns = `event_id, occurred_at, service_name, trace_id, event_type, operation, error_type, error_message, http_status`
+// Columns are the stored failure columns; the schema check selects them.
+const Columns = `event_id, occurred_at, service_name, trace_id, event_type, operation, error_type, error_message, http_status, fingerprint, stacktrace`
 
 type storedFailure struct {
 	ProjectID     string    `ch:"project_id"`
@@ -27,6 +27,8 @@ type storedFailure struct {
 	ErrorType     string    `ch:"error_type"`
 	ErrorMessage  string    `ch:"error_message"`
 	HTTPStatus    uint16    `ch:"http_status"`
+	Fingerprint   string    `ch:"fingerprint"`
+	Stacktrace    string    `ch:"stacktrace"`
 }
 
 // StoreFailures records the failing events of one scope. The caller has already chosen them
@@ -58,6 +60,7 @@ func failureRow(event telemetry.Event) storedFailure {
 		OccurredAt: event.Timestamp.UTC(), ServiceName: event.ServiceName, TraceID: event.TraceID,
 		EventType: string(event.Type), Operation: event.Operation, ErrorType: event.ErrorType,
 		ErrorMessage: event.ErrorMessage, HTTPStatus: status,
+		Fingerprint: incident.Fingerprint(event), Stacktrace: event.Stacktrace,
 	}
 }
 

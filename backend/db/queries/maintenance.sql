@@ -61,6 +61,22 @@ WHERE id IN (
     LIMIT @batch_size::integer
 );
 
+-- Issues expire on the same predicate, once no incident points at them.
+-- name: DeleteExpiredIssues :execrows
+DELETE FROM issues
+WHERE id IN (
+    SELECT expired.id FROM issues AS expired
+    WHERE expired.status IN ('RESOLVED', 'IGNORED')
+      AND expired.last_seen_at < @before::timestamptz
+      AND expired.updated_at < @before::timestamptz
+      AND NOT EXISTS (
+          SELECT 1 FROM incidents
+          WHERE incidents.project_id = expired.project_id AND incidents.issue_id = expired.id
+      )
+    ORDER BY expired.last_seen_at
+    LIMIT @batch_size::integer
+);
+
 -- name: DeleteExpiredAuditEvents :execrows
 DELETE FROM audit_events
 WHERE id IN (

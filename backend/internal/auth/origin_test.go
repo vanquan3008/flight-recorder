@@ -24,3 +24,14 @@ func TestOriginBoundsTheUserAgentOnACharacterBoundary(t *testing.T) {
 		t.Fatalf("user agent kept %d bytes, valid=%t", len(stored), utf8.ValidString(stored))
 	}
 }
+
+func TestOriginStoresOnlyValidUTF8(t *testing.T) {
+	for agent, want := range map[string]string{
+		"caf\xe9 browser": "caf\uFFFD browser", // Latin-1, short enough not to be cut
+		"\xff" + strings.Repeat("a", 2*maxUserAgentBytes): "\uFFFD" + strings.Repeat("a", maxUserAgentBytes-len("\uFFFD")),
+	} {
+		if stored := OriginFrom(WithOrigin(context.Background(), Origin{UserAgent: agent})).UserAgent; stored != want {
+			t.Errorf("user agent %q stored as %q, want %q", agent, stored, want)
+		}
+	}
+}

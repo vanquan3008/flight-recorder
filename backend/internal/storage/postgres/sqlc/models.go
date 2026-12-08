@@ -71,6 +71,7 @@ type Incident struct {
 	OccurrenceCount int64
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	IssueID         *string
 }
 
 type IncidentEvidence struct {
@@ -121,6 +122,27 @@ type IngestToken struct {
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	RevokedAt *time.Time
+}
+
+type Issue struct {
+	ID              string
+	ProjectID       string
+	EnvironmentID   string
+	Fingerprint     string
+	PrimaryService  string
+	Title           string
+	ErrorType       *string
+	ErrorMessage    *string
+	Status          string
+	FirstSeenAt     time.Time
+	LastSeenAt      time.Time
+	OccurrenceCount int64
+	FirstRelease    *string
+	LastRelease     *string
+	ResolvedAt      *time.Time
+	RegressedAt     *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 type Project struct {

@@ -16,13 +16,11 @@ import (
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
-	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/vanquan3008/tracepilot/internal/config"
@@ -112,11 +110,13 @@ func TestOTLPGRPCTracesPersistBeforeSuccess(t *testing.T) {
 			EndTimeUnixNano:   uint64(startedAt.Add(time.Millisecond).UnixNano()),
 		}}}},
 	}}}
-	if _, exportError := collectortracepb.NewTraceServiceClient(connection).Export(context.Background(), request); exportError != nil {
-		t.Fatal(exportError)
-	}
-	if event := <-stored; event.ServiceName != "api" {
-		t.Fatalf("stored event = %+v", event)
+	for name, options := range map[string][]grpc.CallOption{"plain": nil, "gzip": {grpc.UseCompressor("gzip")}} {
+		if _, exportError := collectortracepb.NewTraceServiceClient(connection).Export(context.Background(), request, options...); exportError != nil {
+			t.Fatalf("%s export: %v", name, exportError)
+		}
+		if event := <-stored; event.ServiceName != "api" {
+			t.Fatalf("%s export stored event = %+v", name, event)
+		}
 	}
 
 	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), time.Second)
@@ -126,47 +126,35 @@ func TestOTLPGRPCTracesPersistBeforeSuccess(t *testing.T) {
 	}
 }
 
-func TestOTLPHTTPRejectsOversizedBody(t *testing.T) {
+func TestShutdownClosesHTTPConnectionsThatOutliveTheTimeout(t *testing.T) {
 	server := NewServer(config.Config{
-		Ingestion: config.IngestionConfig{MaxRequestBytes: 4},
+		Ingestion: config.IngestionConfig{MaxRequestBytes: 1024},
+		App:       config.AppConfig{ShutdownTimeout: 20 * time.Millisecond},
 	}, nil)
-	httpRequest := httptest.NewRequest(http.MethodPost, "/v1/traces", bytes.NewReader([]byte("12345")))
-	httpRequest.Header.Set("Content-Type", "application/x-protobuf")
-	responseRecorder := httptest.NewRecorder()
-	_, _ = server.decodeHTTP(responseRecorder, httpRequest, &collectortracepb.ExportTraceServiceRequest{})
-	if responseRecorder.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("status = %d", responseRecorder.Code)
+	entered, stopped := make(chan struct{}), make(chan struct{})
+	server.httpServer.Handler = http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		close(entered)
+		<-request.Context().Done()
+		close(stopped)
+	})
+	listener, listenError := net.Listen("tcp", "127.0.0.1:0")
+	if listenError != nil {
+		t.Fatal(listenError)
 	}
-	if responseRecorder.Header().Get("Content-Type") != "application/x-protobuf" {
-		t.Fatalf("content type = %q", responseRecorder.Header().Get("Content-Type"))
+	go func() { _ = server.httpServer.Serve(listener) }()
+	go func() {
+		if response, requestError := http.Get("http://" + listener.Addr().String()); requestError == nil {
+			_ = response.Body.Close()
+		}
+	}()
+	<-entered
+	if shutdownError := server.shutdown(); !errors.Is(shutdownError, context.DeadlineExceeded) {
+		t.Fatalf("shutdown error = %v", shutdownError)
 	}
-	responseStatus := &statuspb.Status{}
-	if unmarshalError := proto.Unmarshal(responseRecorder.Body.Bytes(), responseStatus); unmarshalError != nil {
-		t.Fatal(unmarshalError)
-	}
-	if responseStatus.GetMessage() != "OTLP request body too large" {
-		t.Fatalf("status message = %q", responseStatus.GetMessage())
-	}
-}
-
-func TestOTLPHTTPJSONErrorsUseJSONStatus(t *testing.T) {
-	server := NewServer(config.Config{Ingestion: config.IngestionConfig{MaxRequestBytes: 1024}}, nil)
-	httpRequest := httptest.NewRequest(http.MethodPost, "/v1/traces", bytes.NewBufferString("not JSON"))
-	httpRequest.Header.Set("Content-Type", "application/json")
-	responseRecorder := httptest.NewRecorder()
-	_, _ = server.decodeHTTP(responseRecorder, httpRequest, &collectortracepb.ExportTraceServiceRequest{})
-	if responseRecorder.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d", responseRecorder.Code)
-	}
-	if responseRecorder.Header().Get("Content-Type") != "application/json" {
-		t.Fatalf("content type = %q", responseRecorder.Header().Get("Content-Type"))
-	}
-	responseStatus := &statuspb.Status{}
-	if unmarshalError := protojson.Unmarshal(responseRecorder.Body.Bytes(), responseStatus); unmarshalError != nil {
-		t.Fatal(unmarshalError)
-	}
-	if responseStatus.GetMessage() != "invalid OTLP JSON" {
-		t.Fatalf("status message = %q", responseStatus.GetMessage())
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a request kept running after shutdown gave up on it")
 	}
 }
 

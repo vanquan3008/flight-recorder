@@ -153,3 +153,44 @@ func TestNormalizeIdentityInput(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeRefusesTextPostgresCannotStore(t *testing.T) {
+	const password = "a-long-enough-passphrase"
+	for _, bad := range []string{"a\x00b", "a\xffb", "a\nb", "a\x1b[31mb"} {
+		if _, err := NormalizeEmail(bad + "@example.com"); !errors.Is(err, ErrInvalidIdentity) {
+			t.Errorf("email with %q: error = %v, want ErrInvalidIdentity", bad, err)
+		}
+		if _, err := NormalizeDisplayName(bad); !errors.Is(err, ErrInvalidIdentity) {
+			t.Errorf("display name %q: error = %v, want ErrInvalidIdentity", bad, err)
+		}
+		if _, err := NormalizeProjectName(bad); !errors.Is(err, ErrInvalidIdentity) {
+			t.Errorf("project name %q: error = %v, want ErrInvalidIdentity", bad, err)
+		}
+		if _, err := NormalizeEnvironmentName(bad); !errors.Is(err, ErrInvalidIdentity) {
+			t.Errorf("environment name %q: error = %v, want ErrInvalidIdentity", bad, err)
+		}
+		if _, err := NormalizeCreateProjectParams(CreateProjectParams{Slug: "ok", Name: "ok", EnvironmentName: bad}); !errors.Is(err, ErrInvalidIdentity) {
+			t.Errorf("first environment %q: error = %v, want ErrInvalidIdentity", bad, err)
+		}
+	}
+	user, err := NormalizeCreateUserParams(CreateUserParams{Email: "quân@example.com", DisplayName: "Nguyễn Văn Quân 🚀", Password: password})
+	if err != nil || user.DisplayName != "Nguyễn Văn Quân 🚀" {
+		t.Fatalf("user = %+v, error = %v; names in any script are fine", user, err)
+	}
+}
+
+func TestProjectSlugCannotPassForAnotherProjectsID(t *testing.T) {
+	const otherProjectID = "01900000-0000-7000-8000-000000000001"
+	for _, slug := range []string{otherProjectID, " " + strings.ToUpper("abcdef00-0000-7000-8000-000000000001") + " "} {
+		if _, err := NormalizeCreateProjectParams(CreateProjectParams{Slug: slug, Name: "n"}); !errors.Is(err, ErrInvalidIdentity) {
+			t.Errorf("slug %q: error = %v, want ErrInvalidIdentity", slug, err)
+		}
+	}
+}
+
+func TestWeakPasswordIsRecognisable(t *testing.T) {
+	_, err := NormalizeCreateUserParams(CreateUserParams{Email: "a@b.c", DisplayName: "A", Password: "short"})
+	if !errors.Is(err, ErrInvalidIdentity) || !errors.Is(err, ErrWeakPassword) {
+		t.Fatalf("error = %v, want both ErrInvalidIdentity and ErrWeakPassword", err)
+	}
+}

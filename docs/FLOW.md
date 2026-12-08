@@ -309,7 +309,8 @@ The router enforces the **scope** declared in the route table.
 1. Accept an HTTP or gRPC request. Read `Authorization: Bearer <ingest token>` and `X-Environment` (gRPC
    metadata `x-environment`).
 2. Check the authentication failure tracker. A client past `AUTH_FAILURE_LIMIT` for the window receives
-   429 before any database lookup.
+   429 before any database lookup. gRPC answers `RESOURCE_EXHAUSTED` with a `RetryInfo` delay, so
+   exporters retry instead of dropping the data.
 3. Verify the token signature, issuer, audience, `ingest` type, and expiration. Look up `ingest_tokens`
    through a 30-second memory cache that is invalidated on revocation. An invalid token returns 401. A
    database error returns 503 so the exporter can retry.
@@ -317,7 +318,7 @@ The router enforces the **scope** declared in the route table.
    environment is rejected.
 5. gRPC allows up to `MAX_CONCURRENT_REQUESTS` streams per connection. Additional streams wait on the
    client. It uses a 10-second handshake, keepalive, and a 30-minute connection lifetime to rebalance
-   across replicas. A transport tap reserves a shared slot before gRPC protobuf decoding; HTTP reserves before reading the body. Handler admission applies the project quota without taking a second gRPC slot. An exhausted receiver returns 503/Unavailable. Decode within the compressed and
+   across replicas. A transport tap reserves a shared slot before gRPC protobuf decoding; HTTP reserves before reading the body. Handler admission applies the project quota without taking a second gRPC slot. An exhausted receiver returns 503/Unavailable. Both transports accept gzip. Decode within the compressed and
    decompressed body limits. Normalize records, redact sensitive keys, and scrub secret patterns from
    free text. The top-level `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` counters keep
    nonnegative integer values unless `TRACEPILOT_INGESTION_REDACTED_KEYS` lists them; other types and
@@ -326,16 +327,24 @@ The router enforces the **scope** declared in the route table.
    ClickHouse writers apply the same rules before encoding. Trace records require nonzero hexadecimal
    trace/span IDs and a supported kind/status; log severity numbers range from 0 to 24. Span operation
    types use the span's own protocol attributes, including `db.system.name`; SERVER/CLIENT alone do
-   not imply HTTP. Exception details still mark exception events. Numeric metrics require finite
+   not imply HTTP. Exception details still mark exception events. A span's error type, message, and
+   stack trace come from its last escaped `exception` event, otherwise its last one; exception keys
+   set on the span itself apply only without such an event. Links, other events, and the resource do
+   not set a span's error or HTTP status. An error log without `exception.message` uses its body, as
+   JSON when structured. An `exception.message` or
+   `exception.stacktrace` over the attribute limit is cut to it, ending in `…[truncated]`, instead of
+   rejecting the record. The event keeps the stack trace up to `MAX_LOG_BODY_BYTES` for grouping and
+   failure storage, and a redacted stack trace is not kept. Numeric metrics require finite
    values and type-specific metadata. Histogram buckets, when present, have increasing bounds, end
    at positive infinity, and sum to the recorded count. Aggregate-only histograms remain supported.
    Invalid content wraps `telemetry.ErrInvalidEvent`, so workers isolate it without transient retries.
    Series identity encoding errors are returned rather than hashed as an empty payload.
 6. Reserve slots and bytes for each admitted request part before putting events in the pipeline. A named project may use at most half of the event slots and byte budget. If space stays
    unavailable during `TRACEPILOT_QUEUE_ENQUEUE_TIMEOUT`, return 503 with `Retry-After`. Rejecting before any event is
-   written lets exporters retry safely. Requests larger than the project budget are admitted in parts. After the first part, admission may wait up to three batch timeouts plus the flush interval, bounded by the caller deadline; shutdown cancels pending reservations.
+   written lets exporters retry safely. Requests with more events than the project's slots are admitted in parts of at most `QUEUE_BATCH_SIZE`, so they do not wait for the project to be idle. After the first part, admission may wait up to three batch timeouts plus the flush interval, bounded by the caller deadline; shutdown cancels pending reservations.
    Capacity is `QUEUE_SIZE` + `WORKERS` × `BATCH_SIZE`. Slots remain reserved until events are
-   acknowledged.
+   acknowledged. The metrics pipeline never waits for space: a full queue returns 503 at once, and a
+   request over its project's byte budget is stored one part after another.
 7. Workers batch up to `QUEUE_BATCH_SIZE` events (1,024 by default), then isolate each project/environment before storage and retry. At most two scope groups run concurrently per event worker; each group receives its own ACK and retry outcome.
    `application/logs.Persist` writes raw logs to `tracepilot_log_records` and spans to
    `tracepilot_spans` at the same time, as one native protocol batch each, LZ4 compressed, with
@@ -356,7 +365,8 @@ The router enforces the **scope** declared in the route table.
    later failure can leave data written by an earlier step. The exporter retries with the same IDs.
    ClickHouse deduplicates with `ReplacingMergeTree` and `FINAL` reads, and PostgreSQL keeps its
    idempotent writes. A transient storage failure returns 503 or Unavailable. The worker bisects batches
-   with unstorable content to isolate the invalid record, commits the rest, and returns partial success.
+   with unstorable content, events and metric points alike, to isolate the invalid record, commits the
+   rest, and returns partial success.
    Each event batch gets up to three write attempts, with backoff only between attempts. Cancellation
    during backoff stops further storage calls. Retry metrics count retries that actually start.
 
@@ -372,7 +382,7 @@ follow the same rules. Exporters resend only when the response is retryable.
 | Invalid body, unknown environment, unsupported content type or encoding | 400 or 415 | `InvalidArgument` for an unknown environment | Do not resend | `tracepilot_otlp_requests_total{outcome}` |
 | Body above the request limit | 413 | `ResourceExhausted` from gRPC's message limit | Do not resend | `tracepilot_otlp_requests_total{outcome}` |
 | Authentication failed | 401 | `Unauthenticated` | Fix the token | `tracepilot_otlp_requests_total{outcome}` |
-| Too many failed authentications | 429 with `Retry-After` | `ResourceExhausted` without retry information | HTTP exporters resend after the delay; gRPC exporters drop the request | `tracepilot_otlp_requests_total{outcome}` |
+| Too many failed authentications | 429 with `Retry-After` | `ResourceExhausted` with a `RetryInfo` delay | Resend after the delay | `tracepilot_otlp_requests_total{outcome}` |
 | Receiver request slots full | 503 with `Retry-After: 1` | `Unavailable` | Resend | `tracepilot_otlp_requests_total{outcome}`. Nothing was decoded |
 | Pipeline capacity full | 503 with `Retry-After: 1` | `Unavailable` | Resend the whole request | `tracepilot_retryable_records_total{reason="overload"}` |
 | Storage failed after retries | 503 with `Retry-After: 1` | `Unavailable` | Resend the whole request | `tracepilot_retryable_records_total{reason="storage"}` |
@@ -396,10 +406,10 @@ the whole scope batch commits. `TestTelemetryIngestionPreservesIncidentsAndRetry
 PostgreSQL failure, and `TestInterruptedRequestStillCommitsAdmittedEventsAndCountsThem` covers an
 interrupted client.
 
-**Metrics differences.** A metrics request is admitted whole, so its points commit or fail together.
-The metrics pipeline does not wait for queue space. A full queue returns 503 immediately. Each
-batch gets one write attempt with a fixed 5-second timeout and no PostgreSQL step. A request larger
-than the project byte budget is rejected with partial success.
+**Metrics differences.** The metrics pipeline does not wait for queue space. A full queue returns 503
+immediately. Each batch gets one write attempt, bounded by `TRACEPILOT_QUEUE_BATCH_TIMEOUT`, and no PostgreSQL step. A
+request larger than the project byte budget is stored one part after another, so a failure can leave
+earlier parts committed. A single point larger than that budget is rejected with partial success.
 
 `ListLogs`, `GetLog`, and log counts in `TelemetryQuality` read directly from ClickHouse. They preserve
 the project, environment, filters, cursor, and trace/span correlation. Log pagination uses ClickHouse
@@ -457,14 +467,35 @@ the HTTP caller receives the refund answer. [Run the demo](../README.md#try-the-
 
 ## 6. Incident lifecycle [6]
 
-- Each direct error records an occurrence. The **fingerprint** combines service, operation, error type,
-  HTTP status, and a normalized message. Normalization replaces UUIDs, timestamps, emails, IP addresses,
-  and numbers with placeholders. Matching fingerprints are grouped into the same incident.
+- Each direct error records an occurrence. When its stack trace has recognizable frames (Java, Kotlin,
+  Scala, .NET, Node.js, Python, Go, Ruby, or PHP), the **fingerprint** combines service, error type,
+  and the five frames nearest the crash site of the reported exception, without line numbers,
+  directories, addresses, generated lambda indexes, or bundle hashes. Runtime, standard library, and
+  dependency frames count only when the trace has no others. The same code path then groups across
+  routes, status codes, and message values. Without such a stack trace, the fingerprint combines
+  service, operation, error type, HTTP status, and a normalized message. Normalization replaces UUIDs,
+  timestamps, emails, IP addresses, and numbers with placeholders. Matching fingerprints are grouped
+  into the same incident, and `tracepilot_failure_events` stores each failure's fingerprint and stack
+  trace.
+- Each fingerprint also has one **issue** per environment, with no time window: first and last seen,
+  occurrence count, and the first and last `service.version` (release) that reported it. Incidents
+  point at their issue. A new issue is `UNRESOLVED`; a `RESOLVED` issue becomes `REGRESSED` when a
+  failure newer than its resolution arrives, and an `IGNORED` issue stays ignored. Detector findings
+  open incidents without an issue. Retention removes a resolved or ignored issue after the incidents
+  that point at it.
+- `GET /api/v1/issues` pages issues by last seen, filtered by service and status. A user with the
+  `write` scope changes status with `PATCH /api/v1/issues/{id}`: an unresolved or regressed issue can be
+  resolved or ignored, and a resolved or ignored one reopened; only ingest marks an issue regressed.
+  `GET /api/v1/issues/{id}/latest-event` reads the newest stored failure of the fingerprint, with its
+  stack trace, from `tracepilot_failure_events` in the day before the issue's last seen, within the
+  project's retention. The console's Issues page lists issues; the issue page shows the release range,
+  the status actions, and the latest stack trace with a link to its trace.
 - An ingest batch records its failures in one transaction with a fixed number of round trips, however
   many fingerprints it holds: it locks the hash of every fingerprint at once, each hash once and in
   hash order, so concurrent batches cannot deadlock even when two fingerprints share a hash; reads the
-  events already recorded, which a retry skips; looks up each event's incident within the one-hour
-  window; reopens resolved incidents; and sends every write together. Assigning events to incidents
+  events already recorded, which a retry skips; upserts the batch's issues in one statement; looks up
+  each event's incident within the one-hour window; reopens resolved incidents; and sends every write
+  together. Assigning events to incidents
   happens in memory, oldest first. Each event becomes one occurrence and one evidence row.
   Late events still extend the occurrence count and first-seen time, but optional details and severity
   cannot replace values from newer events. Mixed batches also exclude stale optional details before
@@ -554,8 +585,9 @@ value in `OTEL_EXPORTER_OTLP_HEADERS`. With the default environment selected, it
 the receiver uses the project's default.
 
 The receiver looks up token metadata in a cache with a configured TTL. When the owner revokes a token
-through the API, the replica handling the request clears its local entry and the shared cache entry.
-Other replicas may retain local entries until TTL expiry. Separate signing keys let operators rotate
+through the API, the replica handling the request clears its local entry and the shared cache entry,
+and reads that token only from PostgreSQL for one TTL, so revocation there does not depend on reaching
+the shared cache. Other replicas may retain local entries until TTL expiry. Separate signing keys let operators rotate
 user account keys without interrupting OTLP exporters.
 
 ## 9. Webhooks and the outbox [9]

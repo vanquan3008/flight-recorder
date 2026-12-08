@@ -13,6 +13,7 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/analysis"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/incidents"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/ingesttokens"
+	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/issues"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/logs"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/members"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/projects"
@@ -42,6 +43,8 @@ type Backends struct {
 	Incidents        incidents.Backend
 	IncidentTimeline incidents.TimelineBackend
 	IncidentAnalysis incidents.AnalysisBackend
+	Issues           issues.Backend
+	IssueEvents      issues.EventBackend
 	Webhooks         webhooks.Backend
 }
 
@@ -64,6 +67,7 @@ func (server *Server) featureRoutes(configuration config.Config, dependencies De
 		logs.New(backends.Logs, logger),
 		analysis.New(backends.Services, backends.Insights, backends.Performance, logger),
 		incidents.New(backends.Incidents, backends.IncidentTimeline, backends.IncidentAnalysis, dependencies.Replay, configuration.Replay.MaxRequestBytes, logger),
+		issues.New(backends.Issues, backends.IssueEvents, logger),
 		session.New(session.Config{
 			TokenSecret:     []byte(configuration.Auth.JWTSecret),
 			TokenIssuer:     configuration.Auth.EffectiveIssuer(),

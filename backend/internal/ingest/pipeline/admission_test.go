@@ -92,3 +92,39 @@ func TestRequestLargerThanTheQueueIsAdmittedInParts(t *testing.T) {
 		t.Fatalf("stored %d events, want %d", stored, len(events))
 	}
 }
+
+func TestRequestLargerThanTheBudgetIsAdmittedWhileItsProjectIsBusy(t *testing.T) {
+	releaseHeld := make(chan struct{})
+	started := make(chan struct{}, 1)
+	// Eight slots in all, so four for the project.
+	ingestionPipeline := New(Config{QueueSize: 4, QueueMaxBytes: 1 << 20, BatchSize: 2, Workers: 2, EnqueueTimeout: 50 * time.Millisecond, BatchTimeout: 10 * time.Second, FlushInterval: time.Millisecond}, func(_ context.Context, events []telemetry.Event) error {
+		if events[0].ID == "held" {
+			started <- struct{}{}
+			<-releaseHeld
+		}
+		return nil
+	}, nil)
+	ingestionPipeline.Start()
+	held := make(chan error, 1)
+	go func() {
+		_, _, err := ingestionPipeline.Submit(context.Background(), []telemetry.Event{{ID: "held", ProjectID: "project"}})
+		held <- err
+	}()
+	<-started
+
+	events := make([]telemetry.Event, 6)
+	for index := range events {
+		events[index].ProjectID = "project"
+	}
+	persisted, rejected, err := ingestionPipeline.Submit(context.Background(), events)
+	if err != nil || persisted != len(events) || rejected != 0 {
+		t.Errorf("large request = (%d, %d, %v); it waited for its project to be idle", persisted, rejected, err)
+	}
+	close(releaseHeld)
+	if err := <-held; err != nil {
+		t.Error(err)
+	}
+	if err := ingestionPipeline.Shutdown(context.Background()); err != nil {
+		t.Error(err)
+	}
+}

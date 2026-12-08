@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/incident"
+	"github.com/vanquan3008/tracepilot/internal/domain/issue"
 )
 
 type linkProbe struct {
@@ -34,6 +35,11 @@ type failureProbe struct {
 func (probe *failureProbe) FailureEvents(_ context.Context, _, _ string, ids []string, from, to time.Time) ([]incident.Event, error) {
 	probe.ids, probe.from, probe.to = ids, from, to
 	return probe.stored, probe.err
+}
+
+func (probe *failureProbe) LatestFailure(_ context.Context, _, _, fingerprint string, from, to time.Time) (issue.Event, bool, error) {
+	probe.ids, probe.from, probe.to = []string{fingerprint}, from, to
+	return issue.Event{EventID: "latest"}, probe.err == nil, probe.err
 }
 
 var timelineCutoff = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)

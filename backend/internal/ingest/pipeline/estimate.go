@@ -1,172 +1,96 @@
 package pipeline
 
-import (
-	"math"
+import "github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 
-	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
-)
-
+// Estimates charge records against the byte budgets. They approximate memory rather than measure it:
+// the length of every text that senders control, plus a fixed cost per record and per entry.
 const (
-	eventBaseBytes  int64 = 256
-	mapEntryBytes   int64 = 16
-	sliceEntryBytes int64 = 16
-	spanEntryBytes  int64 = 32
+	eventBaseBytes       int64 = 256
+	metricBaseBytes      int64 = 1024
+	exemplarBytes        int64 = 128
+	histogramBucketBytes int64 = 16
+	spanEntryBytes       int64 = 32
+	mapEntryBytes        int64 = 16
+	sliceEntryBytes      int64 = 16
+	numberBytes          int64 = 8
+	unknownValueBytes    int64 = 32
 
-	unknownValueBytes int64 = 32
-	maxEstimateDepth        = 32
-	maxEstimatedBytes       = int64(math.MaxInt64)
+	maxEstimateDepth = 32
 )
 
 func estimateEventBytes(event telemetry.Event) int64 {
-	total := eventBaseBytes
-
-	total = addEstimatedBytes(total, int64(
-		len(event.ID)+len(event.ProjectID)+len(event.Environment)+
-			len(event.ServiceName)+len(event.ServiceVersion)+
-			len(event.TraceID)+len(event.SpanID)+len(event.ParentSpanID)+
-			len(event.RequestID)+len(event.Type)+len(event.Severity)+
-			len(event.Status)+len(event.Operation)+len(event.ErrorType)+
-			len(event.ErrorMessage)+len(event.ResourceSchemaURL)+
-			len(event.ScopeName)+len(event.ScopeVersion)+
-			len(event.ScopeSchemaURL)+len(event.TraceState)+
-			len(event.StatusMessage)+len(event.LogEventName),
-	))
-
-	total = addEstimatedBytes(total, estimateMapBytes(event.Attributes))
-	total = addEstimatedBytes(total, estimateMapBytes(event.ResourceAttributes))
-	total = addEstimatedBytes(total, estimateMapBytes(event.ScopeAttributes))
-	total = addEstimatedBytes(total, estimateMapBytes(event.RecordAttributes))
-
-	for _, item := range event.SpanEvents {
-		total = addEstimatedBytes(total, spanEntryBytes)
-		total = addEstimatedBytes(total, int64(len(item.Name)))
-		total = addEstimatedBytes(total, estimateMapBytes(item.Attributes))
-		if total == maxEstimatedBytes {
-			return total
-		}
+	total := eventBaseBytes + textBytes(
+		event.ID, event.ProjectID, event.EnvironmentID, event.Environment,
+		event.ServiceName, event.ServiceVersion,
+		event.TraceID, event.SpanID, event.ParentSpanID, event.RequestID,
+		string(event.Type), event.Severity, event.Status, event.Operation,
+		event.ErrorType, event.ErrorMessage, event.Stacktrace,
+		event.ResourceSchemaURL, event.ScopeName, event.ScopeVersion, event.ScopeSchemaURL,
+		event.TraceState, event.StatusMessage, event.LogEventName,
+	)
+	total += estimateValueBytes(event.Attributes, 0)
+	total += estimateValueBytes(event.ResourceAttributes, 0)
+	total += estimateValueBytes(event.ScopeAttributes, 0)
+	total += estimateValueBytes(event.RecordAttributes, 0)
+	total += estimateValueBytes(event.LogBody, 0)
+	for _, child := range event.SpanEvents {
+		total += spanEntryBytes + textBytes(child.Name) + estimateValueBytes(child.Attributes, 0)
 	}
-
-	for _, item := range event.SpanLinks {
-		total = addEstimatedBytes(total, spanEntryBytes)
-		total = addEstimatedBytes(total, int64(len(item.TraceID)+len(item.SpanID)+len(item.TraceState)))
-		total = addEstimatedBytes(total, estimateMapBytes(item.Attributes))
-		if total == maxEstimatedBytes {
-			return total
-		}
+	for _, link := range event.SpanLinks {
+		total += spanEntryBytes + textBytes(link.TraceID, link.SpanID, link.TraceState) + estimateValueBytes(link.Attributes, 0)
 	}
-
-	if event.LogBody != nil {
-		total = addEstimatedBytes(total, estimateValueBytes(event.LogBody, 0))
-	}
-
 	return total
 }
 
-func estimateMapBytes(attributes map[string]any) int64 {
-	return estimateMapDepth(attributes, 0)
-}
-func estimateMapDepth(attributes map[string]any, depth int) int64 {
-	if len(attributes) == 0 {
-		return 0
+func estimateMetricBytes(point telemetry.MetricDataPoint) int64 {
+	total := metricBaseBytes + textBytes(
+		point.ID, point.ProjectID, point.EnvironmentID, point.MetricName, point.MetricUnit,
+		string(point.MetricType), point.ServiceName, point.ServiceVersion, point.Temporality,
+		point.ScopeName, point.ScopeVersion,
+	)
+	total += int64(len(point.HistBuckets)) * histogramBucketBytes
+	total += estimateValueBytes(point.Attributes, 0)
+	total += estimateValueBytes(point.ResourceAttributes, 0)
+	total += estimateValueBytes(point.ScopeAttributes, 0)
+	for _, exemplar := range point.Exemplars {
+		total += exemplarBytes + textBytes(exemplar.TraceID, exemplar.SpanID) + estimateValueBytes(exemplar.Attributes, 0)
 	}
+	return total
+}
+
+func textBytes(values ...string) int64 {
+	var total int64
+	for _, value := range values {
+		total += int64(len(value))
+	}
+	return total
+}
+
+// estimateValueBytes covers the types ingest normalizes attributes and log bodies to.
+func estimateValueBytes(value any, depth int) int64 {
 	if depth >= maxEstimateDepth {
 		return unknownValueBytes
 	}
-
-	var total int64
-
-	for key, value := range attributes {
-		total = addEstimatedBytes(total, int64(len(key)))
-		total = addEstimatedBytes(total, mapEntryBytes)
-		total = addEstimatedBytes(total, estimateValueBytes(value, depth+1))
-		if total == maxEstimatedBytes {
-			return total
-		}
-	}
-
-	return total
-}
-func estimateValueBytes(value any, depth int) int64 {
-	switch v := value.(type) {
+	switch typed := value.(type) {
 	case nil:
 		return 0
-
 	case string:
-		return int64(len(v))
-
-	case []byte:
-		return int64(len(v))
-
-	case bool, int, int8, int16, int32, int64,
-		uint, uint8, uint16, uint32, uint64,
-		float32, float64:
-		return 8
-
+		return int64(len(typed))
+	case bool, int, int64, float64:
+		return numberBytes
 	case map[string]any:
-		return estimateMapDepth(v, depth)
-
+		var total int64
+		for key, nested := range typed {
+			total += mapEntryBytes + int64(len(key)) + estimateValueBytes(nested, depth+1)
+		}
+		return total
 	case []any:
-		if len(v) == 0 {
-			return 0
-		}
-		if depth >= maxEstimateDepth {
-			return unknownValueBytes
-		}
-
-		total := multiplyEstimatedBytes(int64(len(v)), sliceEntryBytes)
-		for _, item := range v {
-			total = addEstimatedBytes(total, estimateValueBytes(item, depth+1))
-			if total == maxEstimatedBytes {
-				return total
-			}
+		var total int64
+		for _, nested := range typed {
+			total += sliceEntryBytes + estimateValueBytes(nested, depth+1)
 		}
 		return total
-
-	case []string:
-		total := multiplyEstimatedBytes(int64(len(v)), sliceEntryBytes)
-		for _, item := range v {
-			total = addEstimatedBytes(total, int64(len(item)))
-		}
-		return total
-
-	case [][]byte:
-		total := multiplyEstimatedBytes(int64(len(v)), sliceEntryBytes)
-		for _, item := range v {
-			total = addEstimatedBytes(total, int64(len(item)))
-		}
-		return total
-
-	case []map[string]any:
-		if len(v) == 0 {
-			return 0
-		}
-		if depth >= maxEstimateDepth {
-			return unknownValueBytes
-		}
-
-		total := multiplyEstimatedBytes(int64(len(v)), sliceEntryBytes)
-		for _, item := range v {
-			total = addEstimatedBytes(total, estimateMapDepth(item, depth+1))
-			if total == maxEstimatedBytes {
-				return total
-			}
-		}
-		return total
-
 	default:
 		return unknownValueBytes
 	}
-}
-
-func addEstimatedBytes(a, b int64) int64 {
-	if a >= maxEstimatedBytes-b {
-		return maxEstimatedBytes
-	}
-	return a + b
-}
-func multiplyEstimatedBytes(a, b int64) int64 {
-	if a > maxEstimatedBytes/b {
-		return maxEstimatedBytes
-	}
-	return a * b
 }

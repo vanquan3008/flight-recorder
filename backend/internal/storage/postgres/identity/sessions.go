@@ -19,14 +19,11 @@ func (store *IdentityStore) CreateSession(ctx context.Context, userID, userAgent
 	if tokenError != nil {
 		return "", auth.Session{}, tokenError
 	}
-	if len(userAgent) > 256 {
-		userAgent = userAgent[:256]
-	}
 	now := time.Now().UTC()
 	session := auth.Session{UserID: userID, ExpiresAt: now.Add(sessionIdleTTL)}
 	if insertError := store.queries.InsertSession(ctx, sqlcstore.InsertSessionParams{
 		TokenHash: hashToken(token), UserID: userID, CreatedAt: now,
-		ExpiresAt: session.ExpiresAt, MaxExpiresAt: now.Add(sessionMaxTTL), UserAgent: userAgent,
+		ExpiresAt: session.ExpiresAt, MaxExpiresAt: now.Add(sessionMaxTTL), UserAgent: auth.CleanUserAgent(userAgent, maxSessionUserAgentBytes),
 	}); insertError != nil {
 		return "", auth.Session{}, fmt.Errorf("create session: %w", insertError)
 	}

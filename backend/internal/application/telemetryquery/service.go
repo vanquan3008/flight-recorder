@@ -8,6 +8,7 @@ import (
 
 	"github.com/vanquan3008/tracepilot/internal/domain/analysis"
 	"github.com/vanquan3008/tracepilot/internal/domain/incident"
+	"github.com/vanquan3008/tracepilot/internal/domain/issue"
 	"github.com/vanquan3008/tracepilot/internal/query"
 )
 
@@ -39,9 +40,10 @@ type incidentReader interface {
 	ListIncidentEventLinks(context.Context, string, string, string, int, time.Time, string) ([]incident.Event, error)
 }
 
-// failureReader reads the failing spans and logs that incidents link to.
+// failureReader reads the failing spans and logs that incidents and issues point to.
 type failureReader interface {
 	FailureEvents(context.Context, string, string, []string, time.Time, time.Time) ([]incident.Event, error)
+	LatestFailure(context.Context, string, string, string, time.Time, time.Time) (issue.Event, bool, error)
 }
 
 type cutoffReader interface {

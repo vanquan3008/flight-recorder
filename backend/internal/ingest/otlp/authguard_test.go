@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -196,8 +197,19 @@ func TestOTLPGRPCReportsResourceExhaustedWhenThrottled(t *testing.T) {
 	if code := status.Code(grpcAuthError(fixture.receiver)); code != codes.Unauthenticated {
 		t.Fatalf("first failure = %v", code)
 	}
-	if code := status.Code(grpcAuthError(fixture.receiver)); code != codes.ResourceExhausted {
-		t.Fatalf("throttled call = %v", code)
+	throttled := status.Convert(grpcAuthError(fixture.receiver))
+	if throttled.Code() != codes.ResourceExhausted {
+		t.Fatalf("throttled call = %v", throttled.Code())
+	}
+	// Without a delay, exporters treat the code as permanent and drop their data.
+	var delay time.Duration
+	for _, detail := range throttled.Details() {
+		if retry, ok := detail.(*errdetails.RetryInfo); ok {
+			delay = retry.GetRetryDelay().AsDuration()
+		}
+	}
+	if delay <= 0 {
+		t.Fatalf("throttled call names no retry delay: %v", throttled.Details())
 	}
 }
 

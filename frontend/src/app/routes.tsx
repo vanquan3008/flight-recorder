@@ -4,6 +4,8 @@ import { ErrorBoundary } from "../shared/ui";
 import { Welcome } from "./access/welcome";
 
 const FlowPage = lazy(() => import("../features/flow/page").then((m) => ({ default: m.FlowPage })));
+const IssuePage = lazy(() => import("../features/issues/page").then((m) => ({ default: m.IssuePage })));
+const IssuesPage = lazy(() => import("../features/issues/page").then((m) => ({ default: m.IssuesPage })));
 const IncidentPage = lazy(() => import("../features/operations/page").then((m) => ({ default: m.IncidentPage })));
 const OperationsPage = lazy(() => import("../features/operations/page").then((m) => ({ default: m.OperationsPage })));
 const LogsPage = lazy(() => import("../features/logs/page").then((m) => ({ default: m.LogsPage })));
@@ -54,6 +56,8 @@ export function AppRoutes({ isAuthenticated }: { isAuthenticated: boolean }) {
           <Route path="/topology" element={<TopologyPage />} />
           <Route path="/incidents" element={<OperationsPage />} />
           <Route path="/incidents/:incidentID" element={<IncidentPage />} />
+          <Route path="/issues" element={<IssuesPage />} />
+          <Route path="/issues/:issueID" element={<IssuePage />} />
           <Route path="*" element={<Navigate replace to="/overview" />} />
         </Routes>
       </Suspense>

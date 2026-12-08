@@ -199,9 +199,9 @@ func TestTwoProjectsKeepTheirTelemetryApartIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		defer cleanup.Close()
-		// Incidents reference the project without a cascading foreign key, so they are cleared first.
+		// Incidents and issues reference the project without a cascading foreign key, so they are cleared first.
 		for _, id := range []string{one.ID, two.ID, base.ProjectID} {
-			for _, table := range []string{"incidents"} {
+			for _, table := range []string{"incidents", "issues"} {
 				if _, err := cleanup.Exec(ctx, "DELETE FROM "+table+" WHERE project_id = $1", id); err != nil {
 					t.Error(err)
 				}

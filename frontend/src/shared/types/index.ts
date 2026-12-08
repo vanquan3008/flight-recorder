@@ -97,6 +97,36 @@ export type Incident = {
   occurrence_count: number;
 };
 
+export type Issue = {
+  id: string;
+  fingerprint: string;
+  primary_service: string;
+  title: string;
+  error_type?: string;
+  error_message?: string;
+  status: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  occurrence_count: number;
+  first_release?: string;
+  last_release?: string;
+  resolved_at?: string;
+  regressed_at?: string;
+};
+
+/** The latest retained failure of an issue. */
+export type IssueEvent = {
+  event_id: string;
+  occurred_at: string;
+  service_name: string;
+  trace_id?: string;
+  operation?: string;
+  error_type?: string;
+  error_message?: string;
+  http_status?: number;
+  stacktrace?: string;
+};
+
 export type IncidentOccurrence = {
   id: string;
   occurred_at: string;

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vanquan3008/tracepilot/internal/domain/incident"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
@@ -17,6 +18,13 @@ func TestFailureRowKeepsTheNormalizedFields(t *testing.T) {
 	row := failureRow(event)
 	if row.OccurredAt.Location() != time.UTC || !row.OccurredAt.Equal(at) || row.EventType != "HTTP_SERVER" || row.HTTPStatus != 503 {
 		t.Fatalf("row = %+v", row)
+	}
+	if row.Fingerprint != incident.Fingerprint(event) || row.Stacktrace != "" {
+		t.Fatalf("grouping = %q / %q, want the incident fingerprint and no stack", row.Fingerprint, row.Stacktrace)
+	}
+	event.Stacktrace = "Error: declined\n    at charge (/app/pay.js:3:9)"
+	if row := failureRow(event); row.Stacktrace != event.Stacktrace || row.Fingerprint != incident.Fingerprint(event) {
+		t.Fatalf("stack row = %+v", row)
 	}
 	for _, status := range []int{-1, 70000} {
 		event.HTTPStatus = status

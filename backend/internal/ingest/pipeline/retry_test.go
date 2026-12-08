@@ -22,7 +22,7 @@ func TestStoreFailureCountsOnlyActualRetries(t *testing.T) {
 			calls++
 			return errors.New("storage unavailable")
 		}}
-		if err := pipeline.storeWithRetry(context.Background(), []item{{}}); err == nil || calls != 3 {
+		if err := pipeline.storeWithRetry(context.Background(), []telemetry.Event{{}}); err == nil || calls != 3 {
 			t.Fatalf("store calls=%d error=%v, want three failed attempts", calls, err)
 		}
 		response := httptest.NewRecorder()
@@ -43,7 +43,7 @@ func TestStoreRetryStopsDuringCancelledBackoff(t *testing.T) {
 			return errors.New("storage unavailable")
 		}}
 		done := make(chan error, 1)
-		go func() { done <- pipeline.storeWithRetry(ctx, []item{{}}) }()
+		go func() { done <- pipeline.storeWithRetry(ctx, []telemetry.Event{{}}) }()
 		synctest.Wait()
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) || calls != 1 {

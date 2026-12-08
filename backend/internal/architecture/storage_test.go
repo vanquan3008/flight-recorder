@@ -26,6 +26,7 @@ var storageFeatureImports = map[string][]string{
 	"integration": {".", "client", "migrations"},
 	"outbox":      {"pgvalue", "pgbatch", "sqlc"},
 	"incidents":   {"pgvalue", "pgbatch", "outbox", "sqlc"},
+	"issues":      {"pgvalue", "sqlc"},
 	"signals":     {"pgvalue", "pgbatch", "incidents", "sqlc"},
 	"analytics":   {"pgvalue", "pgbatch", "incidents", "sqlc"},
 	"identity":    {"audit", "pglock", "pgvalue", "sqlc"},

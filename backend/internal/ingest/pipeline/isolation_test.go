@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
@@ -65,6 +67,50 @@ func TestLargeRequestContinuesAfterTheInitialAdmissionDeadline(t *testing.T) {
 	persisted, rejected, err := pipe.Submit(context.Background(), events)
 	if err != nil || persisted != 7 || rejected != 0 {
 		t.Fatalf("large request could not make progress: %d, %d, %v", persisted, rejected, err)
+	}
+}
+
+func TestSplitRequestGetsItsLongerWindowAfterWaitingForTheFirstPart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// The first part waits 100ms for space, longer than the whole window of the parts after it.
+		pipe := New(Config{QueueSize: 2, QueueMaxBytes: 1 << 20, BatchSize: 1, Workers: 1, EnqueueTimeout: time.Second, BatchTimeout: 20 * time.Millisecond, FlushInterval: time.Millisecond},
+			func(_ context.Context, events []telemetry.Event) error {
+				if events[0].ID == "slow" {
+					time.Sleep(100 * time.Millisecond)
+				} else {
+					time.Sleep(15 * time.Millisecond)
+				}
+				return nil
+			}, nil)
+		pipe.Start()
+		blocking := make(chan error, 1)
+		go func() {
+			_, _, err := pipe.Submit(context.Background(), []telemetry.Event{{ID: "slow"}, {}, {}})
+			blocking <- err
+		}()
+		synctest.Wait()
+		persisted, _, err := pipe.Submit(context.Background(), make([]telemetry.Event, 4))
+		if err != nil || persisted != 4 {
+			t.Errorf("split request = %d, %v; want all 4 persisted", persisted, err)
+		}
+		if err := <-blocking; err != nil {
+			t.Error(err)
+		}
+		if err := pipe.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestStorageOutageIsReportedOnce(t *testing.T) {
+	outage := errors.New("storage down")
+	pipe := New(Config{QueueSize: 1024, QueueMaxBytes: 1 << 20, BatchSize: 64, Workers: 1, EnqueueTimeout: time.Second, BatchTimeout: time.Second, FlushInterval: time.Millisecond},
+		func(context.Context, []telemetry.Event) error { return outage }, nil)
+	pipe.Start()
+	defer func() { _ = pipe.Shutdown(context.Background()) }()
+	_, _, err := pipe.Submit(context.Background(), make([]telemetry.Event, 64))
+	if !errors.Is(err, outage) || strings.Count(err.Error(), outage.Error()) != 1 {
+		t.Fatalf("64 events failing together reported %d errors", strings.Count(err.Error(), outage.Error()))
 	}
 }
 
@@ -167,6 +213,13 @@ func TestEstimateEventBytesProducesProportionalEstimates(t *testing.T) {
 	}
 	if largeSize <= smallSize+4096 {
 		t.Fatalf("large size estimate %d should account for 4KB payload", largeSize)
+	}
+}
+
+func TestEstimateEventBytesCountsTheStacktrace(t *testing.T) {
+	without := estimateEventBytes(telemetry.Event{})
+	if with := estimateEventBytes(telemetry.Event{Stacktrace: strings.Repeat("x", 64<<10)}); with != without+(64<<10) {
+		t.Fatalf("a 64 KiB stack trace added %d bytes", with-without)
 	}
 }
 

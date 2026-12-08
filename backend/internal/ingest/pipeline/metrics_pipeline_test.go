@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -143,33 +144,28 @@ func TestMetricsStorageFailureIsRetryableNotAcknowledged(t *testing.T) {
 	_ = pipe.Shutdown(shutdown)
 }
 
-func TestInvalidMetricRequestDoesNotFailRequestsMergedWithIt(t *testing.T) {
-	var writes [][]string
-	pipe := NewMetricsPipeline(MetricsPipelineConfig{QueueSize: 4, BatchSize: 8}, func(_ context.Context, points []telemetry.MetricDataPoint) error {
-		names := make([]string, len(points))
-		for index, point := range points {
-			names[index] = point.MetricName
-			if point.MetricName == "bad" {
-				return telemetry.ErrInvalidEvent
-			}
-		}
-		writes = append(writes, names)
+func TestMetricsRequestLargerThanTheBudgetIsStoredInParts(t *testing.T) {
+	point := telemetry.MetricDataPoint{ProjectID: "project", MetricName: "requests"}
+	huge := point
+	huge.Attributes = map[string]any{"label": strings.Repeat("x", 64<<10)}
+	var writes []int
+	pipe := NewMetricsPipeline(MetricsPipelineConfig{
+		QueueSize: 4, BatchSize: 64, Workers: 1,
+		QueueMaxBytes: 2 * 3 * estimateMetricBytes(point), // A project may hold half: three points.
+	}, func(_ context.Context, points []telemetry.MetricDataPoint) error {
+		writes = append(writes, len(points))
 		return nil
 	})
-	names := []string{"first", "bad", "last"}
-	batches := make([]metricBatch, len(names))
-	for index, name := range names {
-		batches[index] = metricBatch{points: []telemetry.MetricDataPoint{{MetricName: name}}, ack: make(chan error, 1)}
+	pipe.Start()
+	persisted, rejected, err := pipe.SubmitMetrics(context.Background(), []telemetry.MetricDataPoint{point, point, point, point, huge, point, point, point, point})
+	if err != nil || persisted != 8 || rejected != 1 {
+		t.Fatalf("persisted=%d rejected=%d error=%v, want 8, 1 and no retryable error", persisted, rejected, err)
 	}
-	pipe.queued.Store(int64(len(names)))
-	pipe.flush(context.Background(), batches)
-	for index, wantInvalid := range []bool{false, true, false} {
-		if got := errors.Is(<-batches[index].ack, telemetry.ErrInvalidEvent); got != wantInvalid {
-			t.Fatalf("request %q invalid = %t, want %t", names[index], got, wantInvalid)
-		}
+	if err := pipe.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	if len(writes) != 2 || pipe.queued.Load() != 0 {
-		t.Fatalf("writes = %v, queued = %d; valid requests must still commit", writes, pipe.queued.Load())
+	if !slices.Equal(writes, []int{3, 1, 3, 1}) || pipe.queued.Load() != 0 {
+		t.Fatalf("writes = %v, still queued = %d", writes, pipe.queued.Load())
 	}
 }
 

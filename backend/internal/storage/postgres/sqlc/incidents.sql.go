@@ -21,8 +21,9 @@ SET first_seen_at = LEAST(first_seen_at, $1::timestamptz),
     error_message = CASE WHEN $2::timestamptz >= last_seen_at THEN COALESCE($7, error_message) ELSE error_message END,
     http_status = CASE WHEN $2::timestamptz >= last_seen_at THEN COALESCE($8, http_status) ELSE http_status END,
     severity = CASE WHEN $2::timestamptz >= last_seen_at THEN $9 ELSE severity END,
+    issue_id = COALESCE(issue_id, $10),
     updated_at = now()
-WHERE project_id = $10 AND id = $11
+WHERE project_id = $11 AND id = $12
 `
 
 type AddIncidentOccurrencesParams struct {
@@ -35,12 +36,14 @@ type AddIncidentOccurrencesParams struct {
 	ErrorMessage    *string
 	HTTPStatus      *int32
 	Severity        string
+	IssueID         *string
 	ProjectID       string
 	ID              string
 }
 
 // Late batches still extend the time range and count, but cannot replace newer details.
 // The caller omits optional values from events older than the stored last_seen_at.
+// Incidents opened before issues existed get theirs from the next occurrence.
 func (q *Queries) AddIncidentOccurrences(ctx context.Context, arg AddIncidentOccurrencesParams) error {
 	_, err := q.db.Exec(ctx, addIncidentOccurrences,
 		arg.FirstSeenAt,
@@ -52,6 +55,7 @@ func (q *Queries) AddIncidentOccurrences(ctx context.Context, arg AddIncidentOcc
 		arg.ErrorMessage,
 		arg.HTTPStatus,
 		arg.Severity,
+		arg.IssueID,
 		arg.ProjectID,
 		arg.ID,
 	)
@@ -209,11 +213,11 @@ const insertIncident = `-- name: InsertIncident :exec
 INSERT INTO incidents (
     id, project_id, environment_id, primary_service, trace_id, request_id, fingerprint,
     title, error_type, error_message, http_status, severity, status,
-    first_seen_at, last_seen_at, occurrence_count
+    first_seen_at, last_seen_at, occurrence_count, issue_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, 'OPEN',
-    $13, $14, $15
+    $13, $14, $15, $16
 )
 `
 
@@ -233,6 +237,7 @@ type InsertIncidentParams struct {
 	FirstSeenAt     time.Time
 	LastSeenAt      time.Time
 	OccurrenceCount int64
+	IssueID         *string
 }
 
 func (q *Queries) InsertIncident(ctx context.Context, arg InsertIncidentParams) error {
@@ -252,6 +257,7 @@ func (q *Queries) InsertIncident(ctx context.Context, arg InsertIncidentParams) 
 		arg.FirstSeenAt,
 		arg.LastSeenAt,
 		arg.OccurrenceCount,
+		arg.IssueID,
 	)
 	return err
 }

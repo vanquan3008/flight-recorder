@@ -1,3 +1,5 @@
+// Package pipeline queues normalized telemetry within fixed budgets and stores it in batches. A request
+// is acknowledged only after storage has committed its records.
 package pipeline
 
 import (
@@ -11,7 +13,6 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/vanquan3008/tracepilot/internal/admission"
-
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 )
@@ -45,7 +46,6 @@ type Pipeline struct {
 	byteBudget         *semaphore.Weighted
 	projectBytes       *admission.Projects
 	projectSlots       *admission.Projects
-	maxBytes           int64
 	inflightBytes      atomic.Int64
 	inflightEvents     atomic.Int64
 	enqueueTimeout     time.Duration
@@ -81,7 +81,6 @@ func New(configuration Config, store StoreFunc, metricRegistry *metrics.Registry
 		byteBudget:       semaphore.NewWeighted(configuration.QueueMaxBytes),
 		projectBytes:     admission.NewProjects(configuration.QueueMaxBytes),
 		projectSlots:     admission.NewProjects(slotCapacity),
-		maxBytes:         configuration.QueueMaxBytes,
 		enqueueTimeout:   configuration.EnqueueTimeout,
 		batchSize:        configuration.BatchSize,
 		batchTimeout:     configuration.BatchTimeout,
@@ -98,18 +97,16 @@ func (pipeline *Pipeline) Start() {
 	pipeline.startOnce.Do(func() {
 		workerContext, cancelWorkers := context.WithCancel(context.Background())
 		pipeline.submitMutex.Lock()
+		defer pipeline.submitMutex.Unlock()
 		if pipeline.closed {
-			pipeline.submitMutex.Unlock()
 			cancelWorkers()
 			return
 		}
 		pipeline.cancelWorkers = cancelWorkers
 		pipeline.accepting = true
 		for range pipeline.workers {
-			pipeline.waitGroup.Add(1)
-			go pipeline.worker(workerContext)
+			pipeline.waitGroup.Go(func() { pipeline.worker(workerContext) })
 		}
-		pipeline.submitMutex.Unlock()
 	})
 }
 
@@ -119,14 +116,16 @@ func (pipeline *Pipeline) Ready() bool {
 	return pipeline.accepting
 }
 
+// Shutdown stops admission and stores what is queued. When ctx ends first, the events left over are
+// failed so that their senders retry them.
 func (pipeline *Pipeline) Shutdown(ctx context.Context) error {
 	pipeline.shutdownOnce.Do(func() {
 		pipeline.submitMutex.Lock()
+		defer pipeline.submitMutex.Unlock()
 		pipeline.accepting = false
-		pipeline.cancelAdmissions()
 		pipeline.closed = true
+		pipeline.cancelAdmissions()
 		close(pipeline.queue)
-		pipeline.submitMutex.Unlock()
 	})
 
 	done := make(chan struct{})
@@ -134,27 +133,28 @@ func (pipeline *Pipeline) Shutdown(ctx context.Context) error {
 		pipeline.waitGroup.Wait()
 		close(done)
 	}()
+	if pipeline.cancelWorkers != nil {
+		defer pipeline.cancelWorkers()
+	}
 	select {
 	case <-done:
-		if pipeline.cancelWorkers != nil {
-			pipeline.cancelWorkers()
-		}
-		pipeline.setQueueDepth(0)
-		pipeline.setIngestionBytes(0)
-		pipeline.setIngestionInflight(0)
+		pipeline.metrics.SetIngestionQueueDepth(0)
+		pipeline.metrics.SetIngestionBytes(0)
+		pipeline.metrics.SetIngestionInflight(0)
 		pipeline.observeShutdown("completed")
 		return nil
 	case <-ctx.Done():
-		if pipeline.cancelWorkers != nil {
-			pipeline.cancelWorkers()
-		}
 		pipeline.observeShutdown("timeout")
 		return fmt.Errorf("drain %d event(s): %w", pipeline.inflightEvents.Load(), ctx.Err())
 	}
 }
 
+func (pipeline *Pipeline) observeShutdown(outcome string) {
+	pipeline.shutdownMetricOnce.Do(func() { pipeline.metrics.ObserveIngestionShutdown(outcome) })
+}
+
 // SetOnPersist registers an optional listener that receives batches of events after
-// storage commits them successfully.
+// storage commits them successfully. It must be called before Start.
 func (pipeline *Pipeline) SetOnPersist(listener func([]telemetry.Event)) {
 	pipeline.onPersist = listener
 }
