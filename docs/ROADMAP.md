@@ -1,8 +1,199 @@
-# TracePilot Development Roadmap
+# TracePilot roadmap
+
+## Product roadmap and delivery checklist
+
+TracePilot helps an operator follow a request across services, recover the evidence behind its result, and investigate failures. For an AI request, the operator should be able to start with the trace ID from a customer report and identify the retrieved data, prompt version, model, tool results, and final response available under the project's capture policy. This includes incorrect answers returned with HTTP `200`.
+
+### Current product
+
+Checked items identify capabilities already present in the repository. Release verification is tracked separately below.
+
+- [x] Receive OpenTelemetry traces, logs, and metrics over OTLP/HTTP and OTLP/gRPC. Scope ingestion with project tokens and environments.
+- [x] Browse and filter traces and logs, follow the span waterfall and service flow, inspect attributes and events, and correlate logs by trace or span ID.
+- [x] Show service dependencies, request performance, telemetry quality, and incident evidence. Stream scoped logs and incidents through Live Tail.
+- [x] Manage users, project memberships and roles, environments, ingest tokens, project retention, and audit events.
+- [x] Investigate incidents, deliver signed webhooks when enabled, and replay eligible HTTP requests when enabled.
+- [x] Store telemetry in ClickHouse and application records in PostgreSQL. Provide health endpoints, database integration tests against disposable stores, Playwright browser tests, and the `loadgen` synthetic load tool.
+
+See the [current application flow](FLOW.md), [application structure](DETAILS.md#application-structure), and [setup and release checks](../README.md#mvp-scope-and-release-criteria).
+
+The refund policy pilot runs `POST /ask` against disposable PostgreSQL and returns the answer with a trace ID. It defaults to the deterministic stub and can call OpenAI Responses in sandbox mode. The OpenTelemetry SDK sends spans, and a Go standard-library sender exports correlated logs to TracePilot over OTLP/HTTP. [Current pilot diagram](FLOW.md#refund-policy-demo) · [Pilot setup](../README.md#try-the-refund-policy-ai-tracing-demo)
+
+### Delivery scope
+
+Develop TracePilot into a platform that detects incidents, gathers evidence, routes ownership, and runs controlled response workflows. SSO, OIDC, SAML, and SCIM are outside this delivery scope. Use the existing local accounts and project roles throughout these milestones.
+
+This is the product delivery checklist. [ROADMAP.md](ROADMAP.md) contains the supporting capacity and replica qualification work. Use the item IDs below in implementation issues and pull requests. Check an item only when its behavior and the applicable verification have passed; the current capabilities above do not establish release readiness.
+
+| Order | Milestone | Depends on | Suggested implementation owner | Completion gate |
+| --- | --- | --- | --- | --- |
+| M0 | Reliability and recovery | Current application | Backend and operations | Repeatable load, failure, and restore evidence |
+| M1 | Local account and data controls | M0 | Backend and frontend | Scoped access and bounded revocation verified |
+| M2 | Alerting and incident operations | M0, M1 | Backend and frontend | Detect, route, acknowledge, escalate, and recover |
+| M3 | Investigation and onboarding | M0, M1; incident view uses M2 | Frontend and backend | Reproducible investigation across related signals |
+| M4 | Controlled response workflows | M2, M3 | Backend and operations | Durable execution and safe handling of uncertain outcomes |
+| M5 | AI evidence and assistance | M1, M3; summaries use M2 | Backend and frontend | Evidence-linked output within access and cost policies |
+
+M0 through M3 form the first enterprise pilot. M4 and M5 are subsequent releases. Assign a named owner, a target release, and an evidence link to each issue before scheduling it. Estimate dates after the M0 workload and available staffing are defined.
+
+### Existing AI traces and logs work
+
+Apply the demo's direct OTLP trace and log flow to one real AI endpoint. The pilot records operational metadata. Later work can add approved model inputs and outputs to the trace inspector. [AI traces and logs implementation plan](TRACEPILOT_TRACES_AND_LOGS_PLAN.md#3-apply-the-flow-to-an-existing-ai-service)
+
+### Source architecture
+
+Keep the Go backend as one modular application and the React console organized by feature. PostgreSQL owns application state and ClickHouse owns telemetry. Reuse existing persistence, authorization, and read paths when a feature fits their contracts. Create an additional process when a requirement or a repeatable measurement justifies it. [Application structure](DETAILS.md#application-structure) · [Application flow](FLOW.md)
+
+| Source area | Responsibility |
+| --- | --- |
+| `backend/cmd/tracepilot` | Configuration, dependency wiring, and server lifecycle |
+| `backend/cmd/aidemo` and `backend/cmd/loadgen` | The reproducible AI producer and the synthetic load tool |
+| `backend/internal/application` and `backend/internal/domain` | Use cases and small interfaces in application, pure models and rules in domain |
+| `backend/internal/ingest` | OTLP transport, validation, redaction, normalization, and bounded queues |
+| `backend/internal/transport/httpapi` | Scoped authorization, REST endpoints, and response contracts |
+| `backend/internal/storage` | PostgreSQL and ClickHouse queries, migrations, retention, and persistence |
+| `frontend/src/features` and `frontend/src/shared` | Feature workflows and shared API, session, and UI utilities |
+
+Use `backend/.env` and `frontend/.env` as documented for development and production. Update their example files when configuration changes. Use the existing Go, Vite, and container entry points for builds and deployments. [Setup](../README.md#quick-start) · [Production deployment](../README.md#production-deployment)
+
+### M0 Reliability and recovery
+
+Priority: P0. Follow the technical qualification steps in [ROADMAP.md](ROADMAP.md).
+
+- [ ] **BASE-01** Define projects, environments, traffic skew, signal rates, event sizes, series cardinality, retention volume, query windows, and concurrent console users for the pilot.
+- [ ] **BASE-02** Reconcile the ACK, rejection, retry, and visibility contracts for traces, logs, and metrics across code, tests, exported metrics, and documentation. Include a ClickHouse success followed by a PostgreSQL failure and an interrupted client request. [Ingestion contract](FLOW.md#ingestion-contract)
+- [ ] **BASE-03** On the candidate revision, run the backend and frontend checks, the database integration tests against disposable PostgreSQL and ClickHouse, and the Playwright browser tests. Preserve the results with the build ID and configuration. Reproduce project creation, token creation, ingestion, and investigation.
+- [ ] **BASE-04** Seed representative retained volume; run the 60-minute mixed workload twice, then burst and hot-project scenarios. Record offered, persisted, rejected, retryable, and duplicate counts, API p95/p99, visibility delay, queue drain, database waits, CPU, memory, and disk use.
+- [ ] **BASE-05** Exercise both database outages, exporter retry, replica restart, worker lease takeover, and shutdown under load. Verify acknowledged data remains readable and incident occurrences are not duplicated.
+- [ ] **BASE-06** Build an operator dashboard and actionable alerts for ingest failures, queue saturation, storage/query latency, rollup lag, retention failures, and notification backlog. Keep metric labels bounded and document scrape access.
+- [ ] **BASE-07** Define recovery point and recovery time objectives. Automate backup procedures for both databases, state their consistency limits, and restore a fresh disposable stack; compare scoped telemetry, accounts, incidents, audit history, and pending deliveries.
+- [ ] **BASE-08** Rehearse fresh install, migration failure recovery, and application rollback. Use the documented stopped upgrade until previous/new binary schema compatibility is tested; account for the combined connection pools of all replicas.
+
+**Exit criterion.** Two representative load runs meet the recorded budgets, failure scenarios preserve the declared contracts, and a timed restore meets the agreed recovery objectives. Proposed initial read budgets are p95 <= 1 second for trace/log lists and <= 2 seconds for 24-hour topology/performance; confirm these against the pilot workload. Record skipped checks and unresolved limits in [RELEASE_VALIDATION.md](RELEASE_VALIDATION.md).
+
+### M1 Local accounts and data controls
+
+Priority: P0. Depends on M0. Retain the current single-super-administrator account model.
+
+- [ ] **ACCESS-01** Document and test a role-to-action matrix for telemetry reads, sensitive content, exports, membership, tokens, rules, incident transitions, replay, and automation. Enforce it at the API boundary and mirror it in the console.
+- [ ] **ACCESS-02** Complete administrator-assisted account recovery with expiring, single-use credentials and forced password replacement. Test expiry, replay, unauthorized reset, and secret leakage in logs or audit details.
+- [ ] **ACCESS-03** Define a maximum revocation interval for accounts, sessions, memberships, and ingest tokens. Warm caches on replica B, revoke on A, and test reads, mutations, OTLP, and existing SSE connections on B against that interval.
+- [ ] **ACCESS-04** Add token rotation with a bounded overlap period and safe usage metadata. Verify old-token expiry, immediate revocation, and continuity for exporters using the replacement.
+- [ ] **ACCESS-05** Verify every supported signal, object lookup, export, and background operation stays within its authorized project/environment. Include regular users, guessed object IDs, and a second project.
+- [ ] **ACCESS-06** Extend audit coverage to security and operational configuration changes; add scoped filtering and export with actor, action, target, timestamp, and outcome. Exclude credentials and captured sensitive content.
+- [ ] **ACCESS-07** Apply redaction, retention, and content access rules consistently to reads, Live Tail, exports, notification payloads, replay capture, and later AI context. Prove the policy with synthetic sensitive fixtures.
+
+**Exit criterion.** Recovery credentials cannot be reused, revocation meets the agreed bound across replicas, cross-project access is rejected, and protected actions have an audit trail.
+
+### M2 Alerting and incident operations
+
+Priority: P1. Depends on M0 and M1. Extend the existing detection, incident, notification, and outbox use cases.
+
+- [ ] **ALERT-01** Add versioned rule CRUD scoped by project/environment/service, with validated thresholds, severity, evaluation windows, pending duration, recovery thresholds, and enable/disable controls. Start with error rate, latency, and missing telemetry.
+- [ ] **ALERT-02** Define and test rule states for pending, firing, recovered, insufficient data, and evaluation error. Specify minimum samples, counter resets, late data, evaluation checkpoints, and restart behavior; missing data must not imply recovery.
+- [ ] **ALERT-03** Preview a rule over retained history before activation. Show the evaluated scope, sample coverage, firing periods, and estimated alert volume; cap preview cost and isolate it from ingestion.
+- [ ] **ALERT-04** Add deduplication, grouping, cooldown, expiring silences, and maintenance windows with timezone behavior. Verify overlapping rules, repeat evaluations, lease takeover, and reopen behavior.
+- [ ] **INC-01** Add assignment, severity, acknowledge, resolution notes, and a persistent timeline. Define allowed transitions, concurrent update behavior, and the boundary between alert recovery and incident resolution.
+- [ ] **INC-02** Add scoped routing and timed escalation when an incident remains unacknowledged. Integrate one pilot-selected chat channel and one on-call destination using the existing delivery path; test cancellation and reassignment races.
+- [ ] **INC-03** Add delivery history, next retry time, terminal failure visibility, and authorized redelivery. Preserve signed payloads and stable delivery identifiers so downstream consumers can deduplicate at-least-once delivery.
+- [ ] **SLO-01** Define availability and latency SLIs from a qualified source, including sampling and missing-data limits. Add SLO targets, error budgets, and multiwindow burn-rate alerts only after source accuracy is verified.
+
+**Exit criterion.** A scripted failure opens the expected incident, routes to its owner, escalates only when needed, records acknowledgement, and handles recovery without duplicate occurrences or outbox records. Repeat with two replicas, missing telemetry, and a temporarily unavailable destination.
+
+### M3 Investigation and onboarding
+
+Priority: P1. Depends on M0 and M1; the unified incident view also depends on M2.
+
+- [ ] **UX-01** Build a unified incident view with impact, owner, timeline, correlated traces/logs/metrics, and evidence-linked hypotheses. Label absent, stale, sampled, and truncated evidence; heuristic RCA scores must remain distinguishable from causal probabilities.
+- [ ] **UX-02** Add a service catalog with responsible owners, environment, dependencies, runbook links, and SLO references. Distinguish discovered metadata from operator-maintained ownership.
+- [ ] **UX-03** Add saved searches and shareable investigation URLs that preserve scope, filters, time range, and span selection. A shared URL must still enforce the recipient's permissions.
+- [ ] **UX-04** Add time histograms and useful facets to log/trace exploration. Bound query cost, distinguish sampled/approximate counts, and cover empty, loading, error, and large-result states.
+- [ ] **UX-05** Measure large-trace rendering. If needed, render the first span page while later pages load, retain selection, show correlated logs promptly, and label incomplete counts and stream gaps.
+- [ ] **UX-06** Add an authenticated deployment-event contract and timeline markers. Compare error rate and latency before/after a release with sample counts and workload context; a nearby deployment is a correlation.
+- [ ] **UX-07** Export a deterministic postmortem draft from incident facts, timeline, evidence links, and actions. Preserve author review and redact protected content.
+- [ ] **ONBOARD-01** Provide runnable onboarding and support procedures for exporter failures, token rotation, retained-data lookup, and project recovery. Instrument an outbound HTTP call and receiving service with W3C context and prove both services' logs/spans share a trace.
+
+**Exit criterion.** An operator completes a scripted alert-to-evidence investigation and a two-service trace investigation. Record elapsed time and interaction count against the current console, and verify keyboard access, narrow-screen layout, and permission-aware sharing.
+
+### M4 Controlled response workflows
+
+Priority: P2. Depends on M2 and M3. Start with incident-triggered evidence collection, ticket creation, and a configured response endpoint.
+
+- [ ] **AUTO-01** Define a small versioned workflow model with trigger, scoped conditions, steps, timeouts, retry limits, cooldown, and concurrency limits. Store configuration and run state in PostgreSQL; use existing application workers and small adapter interfaces.
+- [ ] **AUTO-02** Add a preview/dry-run mode that shows matched conditions and proposed actions without side effects. Record the evaluated workflow version and sanitized inputs.
+- [ ] **AUTO-03** Persist step attempts and claim work with leases. Test competing workers, lease expiry, crash recovery, duplicate triggers, and cancellation; freeze the configuration version for each run.
+- [ ] **AUTO-04** Define idempotency and reconciliation for every action. A timeout after an external side effect must become an explicit uncertain result; retry automatically only when the destination contract makes it safe.
+- [ ] **AUTO-05** Require configured approval for state-changing actions, bind approval to the exact action/version, expire it, and recheck actor permissions and scope before execution. Audit approval, execution, cancellation, and denial.
+- [ ] **AUTO-06** Add destination allowlists, controlled credential references, bounded payloads, and post-action health verification. Define a compensation step or manual recovery procedure where applicable; preserve replay restrictions for requests with side effects.
+- [ ] **AUTO-07** Provide run history, per-step evidence, sanitized failures, pause/disable controls, and an audited stop mechanism for future steps. Explain which already-running external actions cannot be cancelled.
+
+**Exit criterion.** A workflow survives a worker restart and handles an ambiguous external timeout without blindly repeating an action. Unauthorized execution is rejected, and operators can inspect each decision and stop subsequent steps.
+
+### M5 AI evidence and investigation assistance
+
+Priority: P2. Depends on M1 and M3; incident summaries also depend on M2. Continue the [AI traces and logs implementation plan](TRACEPILOT_TRACES_AND_LOGS_PLAN.md).
+
+- [x] Add the standard-library log sender within `cmd/aidemo`, using existing trace context and `/v1/logs`, with bounded queuing, partial acceptance, retry, and shutdown handling.
+- [ ] **AI-01** Verify sanitized request, retrieval, and model logs correlate to the right span without changing incident counts unexpectedly. Exercise policy versions `1` and `2`, database failure, model timeout, and export outage; retain a support procedure.
+- [ ] **AI-02** Preserve typed input/output usage counters, configured and built-in credential redaction, prompt version, and both configured and provider-reported model identities. Represent missing usage and prices as unknown; use an explicit versioned price table for cost estimates.
+- [ ] **AI-03** Define opt-in prompt/output capture by project, role, and environment. Test masking, retention, exports, and disabled-capture behavior on synthetic fixtures before accepting customer content; keep ordinary request logs metadata-only.
+- [ ] **AI-04** Instrument one real AI workflow's retrieval, tools, retries, and model fallback. Cover parallel calls, timeout, cancellation, and streaming when present, using the existing trace inspector.
+- [ ] **AI-05** Attach scoped answer-quality feedback to the originating trace, including incorrect answers returned with HTTP `200`. Build deterministic known-good/bad fixtures to compare prompt and model revisions.
+- [ ] **AI-06** Generate incident summaries, investigation suggestions, and postmortem drafts with evidence references. Distinguish observed facts from hypotheses and state when evidence is insufficient.
+- [ ] **AI-07** Enforce context scope, redaction, provider data policy, timeouts, and request/token/cost budgets. Treat telemetry and runbook text as untrusted input; AI output cannot authorize workflow execution.
+- [ ] **AI-08** Evaluate summaries and suggestions on representative fixtures for supported claims, useful evidence, unsupported conclusions, sensitive-data leakage, latency, and cost. Keep a usable investigation flow during provider failure.
+
+**Exit criterion.** An operator follows the trace ID of an incorrect successful answer to the selected policy and model evidence. AI-generated claims link to accessible evidence and pass the recorded quality, privacy, and cost criteria.
+
+### Release gates
+
+Apply these gates to the first M0-M3 pilot and again to releases that enable M4 or M5.
+
+- [ ] **REL-01** Complete the milestone's applicable checks below, attach evidence to its issues, and document skipped checks and accepted limits in [RELEASE_VALIDATION.md](RELEASE_VALIDATION.md).
+- [ ] **REL-02** Rehearse install, upgrade, restart, and rollback using the release images and disposable stores. Verify production-mode TLS, listener exposure, readiness, scrape protection, persistent secrets, and the documented schema compatibility policy.
+- [ ] **REL-03** Verify retention, capacity limits, backup scheduling, restore procedures, and exporter buffering/retry budgets match the intended investigation and outage windows.
+- [ ] **REL-04** Run browser coverage for onboarding, scoped investigation, incident transitions, and any enabled automation/AI features, including error and permission-denied paths.
+- [ ] **REL-05** Prepare a one-project rollout plan with success metrics, stop conditions, support ownership, and rollback steps. Production migrations, deployments, commits, and pushes remain owner actions unless explicitly authorized.
+- [ ] **REL-06** Review the pilot's detection delay, notification delay, time to acknowledge, time to resolve, actionable-alert ratio, investigation completion time, resource use, and enabled automation/AI outcomes before expanding.
+
+### First implementation batch
+
+Start with BASE-01, BASE-02, and BASE-03. Use their results to schedule BASE-04 through BASE-08 and define the revocation acceptance bound in ACCESS-03. During baseline qualification, draft ACCESS-01 and ALERT-01/ALERT-02 contracts and the incident-screen flow. Enable incident automation after its access and reliability dependencies pass.
+
+### Checks for each change
+
+| Affected area | Required evidence |
+| --- | --- |
+| Go logic | A focused regression test, `make fmt`, `make fmt-check`, `go -C backend test ./...`, `go -C backend vet ./...`, and `go -C backend build ./...` |
+| Concurrent queue or worker | Tests for saturation, cancellation, and shutdown under the Go race detector |
+| PostgreSQL or ClickHouse behavior | Integration tests against disposable stores with the relevant flags enabled. Run `make sqlc-check` for PostgreSQL query/schema changes. Exercise migrations and recovery when the schema changes, and verify existing records and query callers. |
+| API and ingestion | Verify the existing route through authentication, validation, persistence, and reads. Update Postman for route or ingestion changes. |
+| React | `npm --prefix frontend run check`, `npm --prefix frontend run test`, and `npm --prefix frontend run build`, plus a browser check of the changed workflow |
+| Operating flow | Update `README.md`, `FLOW.md`, and the matching Mermaid diagram in `diagrams.html` when the flow changes. Record skipped checks and gaps. |
+
+#### Definition of done
+
+- [ ] Check callers, fixtures, configuration, API contracts, and existing data affected by the change. Keep PostgreSQL application SQL in `backend/db/queries` and multiline ClickHouse queries/fragments in storage-package `sql/*.sql` files embedded by `queries.go`; bind request values.
+- [ ] Cover the changed rules, authorization, failure behavior, and relevant concurrency with focused regression tests. Check the feature from input through persistence and reads when its flow changes.
+- [ ] Run the applicable checks above and required CI checks, including source-size, static analysis, and dependency vulnerability checks. Unit tests alone do not establish production readiness.
+- [ ] Update `backend/.env.example`, `frontend/.env.example`, and configuration documentation when settings change. Keep the established `.env` paths in development and production.
+- [ ] Update API/ingest examples and `tracepilot.postman_collection.json` when routes or ingestion behavior change. Update `FLOW.md` and `diagrams.html` when the implemented application flow changes.
+- [ ] Attach build ID, test configuration, observed outcome, and unresolved limits before marking the implementation issue complete. Preserve existing uncommitted changes and leave real database operations and publication to the owner.
+
+Database integration setup and browser harness commands are maintained in [Development](../README.md#development). Enable PostgreSQL integration with `TRACEPILOT_INTEGRATION_TEST=1` and ClickHouse integration with `TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1` against disposable stores. Run `npm --prefix frontend run test:e2e` against a running console (`TRACEPILOT_E2E_BASE_URL`, default `http://127.0.0.1:4173`) when the browser workflow changes; the CI workflow shows the setup. A plain `go test` run with skipped database tests does not complete a storage item.
+
+[Repository working rules](../AGENTS.md) · [Development checks](../README.md#development)
+
+
+---
+
+## Technical qualification roadmap
 
 TracePilot should qualify its current Go modular monolith and React console for a multi-project pilot. PostgreSQL owns management and incident data. ClickHouse owns telemetry. Ship the two-replica pilot before scaling the processes independently or expanding enterprise administration.
 
-## Current baseline
+Use the [product delivery checklist](ROADMAP.md#delivery-scope) for milestone dependencies, implementation IDs, and acceptance gates. This roadmap covers supporting technical qualification. SSO, OIDC, SAML, and SCIM are outside the current delivery scope; enterprise access work uses local accounts and existing project roles.
+
+### Current baseline
 
 - Query-time retention covers trace matches and summaries, parent and child spans in analytics, and the raw portion of a minute that crosses the Performance cutoff. Trace detail pages stop at a byte budget and keep cursor ordering.
 - The ClickHouse adapter streams metric detection one series at a time and uses native protocol structs across metrics, logs, retention, and buffered queries. Trace detail and log pages stream bounded results. Log lists use exact page IDs and preserve a continuation when the byte budget ends a page early.
@@ -10,7 +201,7 @@ TracePilot should qualify its current Go modular monolith and React console for 
 
 Core release controls include per-project admission/queue budgets, scope-isolated event retries, independent 64 KiB log-body limits, full live log payloads with explicit gaps and five-second shared-store reconciliation, and a PostgreSQL advisory lease for detection/rollup passes.
 
-## 1. Establish the pilot workload
+### 1. Establish the pilot workload
 
 - [ ] Define expected projects, traffic skew, spans/logs/metric points per second, event size, series cardinality, retention, and console concurrency. Record which read windows the pilot actually needs.
 - [ ] Populate a disposable stack with the expected retained record volume and timestamp distribution. Run the 60-minute mixed workload twice, then run a burst where one project consumes most of the offered traffic.
@@ -19,7 +210,7 @@ Core release controls include per-project admission/queue budgets, scope-isolate
 
 Initial thresholds to agree with the pilot owner are p95 at or below 1 second for trace and log lists, p95 at or below 2 seconds for 24-hour topology and performance reads, and at least 99.9% successful valid requests in steady state. Count client-side skipped starts, overload rejections, and partial OTLP failures separately so the offered rate is visible. [Load generator](../backend/cmd/loadgen/main.go), [Ingest write contract](../backend/internal/application/logs/persist.go)
 
-## 2. Qualify two backend replicas
+### 2. Qualify two backend replicas
 
 | Order | Work | Acceptance test |
 | --- | --- | --- |
@@ -30,7 +221,7 @@ Initial thresholds to agree with the pilot owner are p95 at or below 1 second fo
 
 The Compose deployment uses static addresses and host ports today. Exercise the pilot through a load balancer and a separate disposable configuration. [Runtime lifecycle](../backend/cmd/tracepilot/serve.go), [Live Tail](../backend/internal/application/live/hub.go), [Schema readiness](../backend/internal/storage/clickhouse/schema/ready.go)
 
-## 3. Reduce the measured bottlenecks
+### 3. Reduce the measured bottlenecks
 
 - [ ] Profile trace duration filtering, topology evidence, and Performance top endpoints with realistic history. Evaluate bounding explicit list `from` windows (aligned with the 30-day analytics cap) and adding a trace summary or projection if duration filters still miss latency budgets.
 - [ ] Enforce per-project metric series cardinality caps and mirror the event pipeline's transient retry and `rejectRemaining` shutdown handling in the metrics pipeline.
@@ -39,18 +230,18 @@ The Compose deployment uses static addresses and host ports today. Exercise the 
 
 Exit this phase when two repeated tests meet the pilot thresholds with the intended retained volume, and the results explain the cost and capacity of the chosen deployment. [Trace queries](../backend/internal/storage/clickhouse/traces/traces.go), [Topology queries](../backend/internal/storage/clickhouse/analytics/topology.go), [Overview queries](../frontend/src/features/overview/use-overview-data.ts)
 
-## 4. Expand AI tracing and operator workflows
+### 4. Expand AI tracing and operator workflows
 
 - [ ] Roll out direct correlated spans and logs (`aidemo` contract) to one real AI service with `WARN`-level failure context, multi-service W3C `traceparent` propagation, and retrieval/tool/fallback/streaming spans.
 - [ ] Define role/environment gating, retention, and masking rules before enabling opt-in AI prompt/output capture on span attributes; keep production defaults metadata-only, and attach trace-linked answer-quality feedback on known bad cases.
 - [ ] Render the first waterfall page progressively while remaining pages load if large-trace load times hinder investigations.
 - [ ] Add runnable onboarding examples and operator runbooks for exporter failures, token rotation, retained-data lookups, and project recovery.
 
-## 5. Deliver enterprise controls
+### 5. Deliver enterprise controls
 
-- [ ] Add OIDC sign-in and group-to-project role mapping, offboarding, emergency admin access, and multi-organization ownership when required.
-- [ ] Define token rotation and audit export workflows, and verify project/environment isolation across roles and signals.
-- [ ] Set RPO and RTO targets with the pilot owner; automate paired PostgreSQL and ClickHouse backups and rehearse restore, triage, rollback, and credential rotation.
-- [ ] Continue the onboarding and incident workflow backlog with expiring single-use account recovery, scoped incident rules, evaluation previews, and notification routing.
+- [ ] Complete local account recovery with expiring, single-use credentials and forced password replacement. Qualify account/session offboarding, cross-replica revocation, and emergency administrator recovery with the existing single-super-administrator model.
+- [ ] Define token rotation and audit export workflows. Test project and environment isolation with regular users, operators, and ingest tokens across each supported signal.
+- [ ] Set recovery point and recovery time objectives with the pilot owner. Automate paired database backups, rehearse restore, and document failure triage, rollback, and credential rotation.
+- [ ] Continue the onboarding and incident workflow backlog with expiring account recovery, scoped incident rules, evaluation previews, and notification routing.
 
-Release after the pilot passes its load, isolation, rollout, and recovery tests. Preserve the two-database ownership boundaries in [Application structure](STRUCTURE.md) and update the [flow diagrams](diagrams.html) when an application flow changes.
+Release after the pilot passes its load, isolation, rollout, and recovery tests. Preserve the two-database ownership boundaries in [Application structure](DETAILS.md#application-structure) and update the [flow diagrams](diagrams.html) when an application flow changes.

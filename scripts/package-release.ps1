@@ -28,7 +28,7 @@ function Source-Checksums {
 
 Push-Location $repoRoot
 try {
-    $bundleFiles = @('frontend/.env.example', 'LICENSE', 'docs/FLOW.md', 'docs/STRUCTURE.md',
+    $bundleFiles = @('frontend/.env.example', 'LICENSE', 'docs/FLOW.md', 'docs/DETAILS.md',
         'docs/diagrams.html', 'docs/tracepilot.postman_collection.json', 'deploy/nginx.conf.example', 'deploy/compose.yaml')
     $requiredFiles = $bundleFiles + @('backend/.env.example', 'README.md', 'backend/Dockerfile', 'frontend/Dockerfile')
     foreach ($path in $requiredFiles) {

@@ -49,7 +49,7 @@ if (-not (Test-Path backend/.env)) {
 }
 ```
 
-Set the following values in `backend/.env`. Variables already set in the shell take precedence over the file. See [the backend template](backend/.env.example) for every setting and its default, and [Configuration](docs/CONFIGURATION.md) for the groups and precedence rules.
+Set the following values in `backend/.env`. Variables already set in the shell take precedence over the file. See [the backend template](backend/.env.example) for every setting and its default, and [Configuration](docs/DETAILS.md#configuration) for the groups and precedence rules.
 
 | Setting | What to enter |
 | --- | --- |
@@ -233,7 +233,7 @@ TRACEPILOT_AI_DEMO_OPENAI_API_KEY=<sandbox-api-key>
 
 The demo sends its fixed instruction and the selected fixture policy to the Responses API. It sets `store=false` and limits output to 256 tokens. `POST /ask` returns `504` when the model call times out and `502` for other provider failures, including refusals or incomplete responses. These responses include the trace ID and selected policy version. [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
-Run the stale and current policy requests again. In TracePilot, open `chat openai` to see the requested model, the model reported by the provider when available, and the generation status. Through the Collector, the same observation in Langfuse also receives the reported input and output token counts. With content capture enabled, compare the fixture input and generation output against the answer on `response.assemble`. [Langfuse attribute mapping](https://langfuse.com/integrations/native/opentelemetry)
+Run the stale and current policy requests again. In TracePilot, open `chat openai` to see the requested model, the model reported by the provider when available, and the generation status.
 
 ## Production deployment
 
@@ -431,7 +431,7 @@ for PostgreSQL incident occurrence writes.
 
 ### Project structure
 
-The Go backend receives telemetry and serves the API. The React console lets you explore traces, logs, metrics, and incidents. ClickHouse stores logs, traces, and metrics and serves their queries, rollups, and anomaly signals. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. [Application structure](docs/STRUCTURE.md)
+The Go backend receives telemetry and serves the API. The React console lets you explore traces, logs, metrics, and incidents. ClickHouse stores logs, traces, and metrics and serves their queries, rollups, and anomaly signals. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. [Application structure](docs/DETAILS.md#application-structure)
 
 ### Schema migrations
 
@@ -536,8 +536,8 @@ The [development roadmap](docs/ROADMAP.md) defines the sustained workload test, 
 ## Reference
 
 - [Application flow](docs/FLOW.md)
-- [Configuration](docs/CONFIGURATION.md)
-- [HTTP API architecture](docs/architecture/httpapi.md)
+- [Configuration](docs/DETAILS.md#configuration)
+- [HTTP API architecture](docs/DETAILS.md#http-api-architecture)
 - [Diagrams and searchable source map](docs/diagrams.html) (open in a browser)
 - [Postman API collection](docs/tracepilot.postman_collection.json)
 - [MIT license](LICENSE)

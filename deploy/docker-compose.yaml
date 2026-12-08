@@ -42,6 +42,30 @@ services:
     networks:
       - backend
 
+  clickhouse-ui:
+    image: ghcr.io/caioricciuti/ch-ui:latest
+    container_name: tracepilot-clickhouse-ui
+    restart: unless-stopped
+    init: true
+
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CONNECTION_NAME: TracePilot ClickHouse
+      APP_SECRET_KEY: ${CH_UI_APP_SECRET_KEY:?CH_UI_APP_SECRET_KEY is required}
+
+    ports:
+      - "127.0.0.1:3488:3488"
+
+    volumes:
+      - ch_ui_data:/app/data
+
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+    networks:
+      - backend
+
 # ==============================================================================
 # PERSISTENT VOLUMES
 # ==============================================================================
@@ -50,6 +74,9 @@ volumes:
     driver: local
 
   clickhouse_logs:
+    driver: local
+
+  ch_ui_data:
     driver: local
 
 # ==============================================================================

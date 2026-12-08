@@ -34,7 +34,7 @@ limits, and query tracing. `postgres/identity` provisions ingestion scopes, `pos
 the worker lease, and `postgres/schema` checks readiness through the runtime pool. Feature tests use
 the shared `integration/pgtest` or `integration/chtest` fixtures. Each PostgreSQL feature suite creates
 its own migrated database so retention and partition tests can run alongside other features safely.
-See the [storage responsibilities](STRUCTURE.md) for the package map.
+See the [storage responsibilities](DETAILS.md#application-structure) for the package map.
 
 ## 1. Overview [1]
 
@@ -84,7 +84,7 @@ after the initial startup checks.
 
 For each setting, the process environment takes precedence over `backend/.env` and built-in defaults.
 `serve` loads and validates all groups. The event and metric pipelines use the same `TRACEPILOT_QUEUE_*`
-settings. See [Configuration](CONFIGURATION.md) for names and types.
+settings. See [Configuration](DETAILS.md#configuration) for names and types.
 
 ### Backend lifecycle
 
@@ -116,7 +116,7 @@ transfers are outside the migration CLI.
 
 The two migration managers run independently from `cmd/tracepilot` (`migrate postgres ...` and `migrate clickhouse ...`), each requiring only its own database credentials. All commands log JSON through `log/slog` with
 `service.name` and `service.version`. `serve` applies `TRACEPILOT_OBSERVABILITY_LOG_LEVEL`. The `config` package returns errors
-for the calling command to log once. [Configuration](CONFIGURATION.md) describes how settings load.
+for the calling command to log once. [Configuration](DETAILS.md#configuration) describes how settings load.
 
 The ClickHouse baseline targets fresh databases. `000001` creates `tracepilot_log_records`, `000002`
 `tracepilot_spans`, `000003` the `tracepilot_trace_index` table, `000004` the materialized view that
@@ -370,6 +370,47 @@ The router enforces the **scope** declared in the route table.
    Each event batch gets up to three write attempts, with backoff only between attempts. Cancellation
    during backoff stops further storage calls. Retry metrics count retries that actually start.
 
+### Ingestion contract
+
+An ACK means every record that was not reported as rejected has been committed. All three signals
+follow the same rules. Exporters resend only when the response is retryable.
+
+| Outcome | OTLP/HTTP | OTLP/gRPC | Exporter action | Metric |
+| --- | --- | --- | --- | --- |
+| Every record committed | 200 | `OK` | None | `tracepilot_ingested_records_total{signal}`, counted when each write commits |
+| Some records rejected | 200 with `partial_success` | `OK` with `partial_success` | Do not resend the rejected records | `tracepilot_rejected_records_total{signal,reason}` |
+| Invalid body, unknown environment, unsupported content type or encoding | 400 or 415 | `InvalidArgument` for an unknown environment | Do not resend | `tracepilot_otlp_requests_total{outcome}` |
+| Body above the request limit | 413 | `ResourceExhausted` from gRPC's message limit | Do not resend | `tracepilot_otlp_requests_total{outcome}` |
+| Authentication failed | 401 | `Unauthenticated` | Fix the token | `tracepilot_otlp_requests_total{outcome}` |
+| Too many failed authentications | 429 with `Retry-After` | `ResourceExhausted` with a `RetryInfo` delay | Resend after the delay | `tracepilot_otlp_requests_total{outcome}` |
+| Receiver request slots full | 503 with `Retry-After: 1` | `Unavailable` | Resend | `tracepilot_otlp_requests_total{outcome}`. Nothing was decoded |
+| Pipeline capacity full | 503 with `Retry-After: 1` | `Unavailable` | Resend the whole request | `tracepilot_retryable_records_total{reason="overload"}` |
+| Storage failed after retries | 503 with `Retry-After: 1` | `Unavailable` | Resend the whole request | `tracepilot_retryable_records_total{reason="storage"}` |
+| Pipeline shutting down | 503 with `Retry-After: 1` | `Unavailable` | Resend, preferably to another replica | `tracepilot_retryable_records_total{reason="unavailable"}` |
+| Client cancelled or timed out | No response | No response | Resend | `tracepilot_retryable_records_total{reason="cancelled"}` |
+
+Rejection reasons are `validation`, `body_limit`, and `record_limit` for normalizer limits, `invalid` for
+content storage refuses or a record larger than the project's queue byte budget, and `unconfigured`
+when a receiver has no metrics pipeline. Retryable counts include every normalized record in the
+failed request, because the exporter resends all of them. Counters record each attempt: a resent
+request counts its records again. A load test therefore compares its offered records with
+`ingested + rejected + retryable` and checks stored distinct IDs separately.
+
+**Visibility before ACK.** ClickHouse rows are readable when their insert returns. A request can fail
+after that point, for example when the PostgreSQL incident write fails, another part of the same request
+fails, or the client disconnects. Those rows stay readable without an ACK. Admitted events keep
+committing after the client disconnects, and they are counted when they commit. The resend uses the same
+event IDs. `FINAL` reads return one row per ID, and the incident write skips events it already recorded,
+so occurrences and outbox deliveries are not duplicated. Live Tail publishes a batch only after
+the whole scope batch commits. `TestTelemetryIngestionPreservesIncidentsAndRetry` covers the
+PostgreSQL failure, and `TestInterruptedRequestStillCommitsAdmittedEventsAndCountsThem` covers an
+interrupted client.
+
+**Metrics differences.** The metrics pipeline does not wait for queue space. A full queue returns 503
+immediately. Each batch gets one write attempt, bounded by `TRACEPILOT_QUEUE_BATCH_TIMEOUT`, and no PostgreSQL step. A
+request larger than the project byte budget is stored one part after another, so a failure can leave
+earlier parts committed. A single point larger than that budget is rejected with partial success.
+
 `ListLogs`, `GetLog`, and log counts in `TelemetryQuality` read directly from ClickHouse. They preserve
 the project, environment, filters, cursor, and trace/span correlation. Log pagination uses ClickHouse
 alone. `ListLogs` reads a page in two passes: the first selects the page's timestamps and IDs from
@@ -383,7 +424,7 @@ without copying their rows; spans, metrics, and logs stored only there are lost 
 
 ### Refund policy demo
 
-Follow the HTTP branch for request execution and the dotted arrow for asynchronous trace export. The SDK selects the direct or Collector route from its configured endpoint.
+Follow the HTTP branch for request execution and the dotted arrow for asynchronous trace export.
 
 ```mermaid
 flowchart TD
@@ -396,11 +437,6 @@ flowchart TD
 
   Ask -.->|Completed spans| SDK["OpenTelemetry SDK batches spans asynchronously"]
   SDK -->|Direct OTLP/HTTP, metadata only| Ingest["TracePilot OTLP ingest"]
-  SDK -->|OTLP/HTTP on port 14318| Collector["Collector filters the demo spans"]
-  Collector --> TPQueue["TracePilot export queue and retry"]
-  Collector --> LFQueue["Langfuse mapping, export queue and retry"]
-  TPQueue -->|Metadata only| Ingest
-  LFQueue -->|Metadata and optional demo content| Langfuse["Langfuse"]
   Retrieve -.->|Policy event| Logs["Go standard-library log worker"]
   Model -.->|Generation event| Logs
   Response -.->|Request event| Logs
@@ -428,23 +464,6 @@ configured, the Go standard-library worker also exports those events directly to
 bounded queue. Both signals use TracePilot's authenticated ingest and ClickHouse storage. The console
 can show correlated logs even when a trace has no stored spans. Direct export carries metadata, and
 the HTTP caller receives the refund answer. [Run the demo](../README.md#try-the-refund-policy-ai-tracing-demo)
-
-### AI demo Collector
-
-The optional loopback Collector under `deploy/aidemo` accepts the known sample service and span
-names. It keeps approved metadata and clears free-text status messages, events, links, and trace
-state. The TracePilot pipeline strips input, output, and token count fields before it exports with
-the ingest token and environment. The Langfuse pipeline keeps the same trace and span IDs, maps
-retrieval and generation types, and exports the reported model, prompt version, and available token
-counts. When the demo's content capture is enabled, it maps the fixture prompt and the model
-output onto the generation observation and maps the returned answer onto the response observation.
-String values are bounded and oversized generation input is omitted. A failed generation can
-carry the captured input with an empty output field.
-
-Both exporters have their own bounded queue and retry policy. Queue overflow can reject an
-OTLP request after the other exporter has accepted its copy. The demo's asynchronous SDK exporter
-keeps that retry path separate from `POST /ask`. This Collector runs the traces pipelines. The
-demo's log sender uses its own direct TracePilot endpoint when configured.
 
 ## 6. Incident lifecycle [6]
 
