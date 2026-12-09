@@ -14,6 +14,8 @@ func TestIngestionAndOTLPMetrics(t *testing.T) {
 	registry.ObserveIngested("", -1)
 	registry.ObserveRejected("metrics", "validation", 3)
 	registry.ObserveRejected("", "", -2)
+	registry.ObserveRetryable("traces", "overload", 6)
+	registry.ObserveRetryable("", "", -2)
 	registry.SetIngestionQueueDepth(5)
 	registry.SetIngestionBytes(2048)
 	registry.SetIngestionInflight(7)
@@ -31,6 +33,7 @@ func TestIngestionAndOTLPMetrics(t *testing.T) {
 		`tracepilot_otlp_request_duration_seconds_count{signal="traces",transport="http"} 1`,
 		`tracepilot_ingested_records_total{signal="logs"} 12`,
 		`tracepilot_rejected_records_total{reason="validation",signal="metrics"} 3`,
+		`tracepilot_retryable_records_total{reason="overload",signal="traces"} 6`,
 		`tracepilot_ingestion_queue_depth 5`,
 		`tracepilot_ingestion_inflight_bytes 2048`,
 		`tracepilot_ingestion_inflight_events 7`,

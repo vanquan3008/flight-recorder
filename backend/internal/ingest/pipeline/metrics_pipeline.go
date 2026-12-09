@@ -210,11 +210,10 @@ func (pipeline *MetricsPipeline) reservePoints(count int64) bool {
 	}
 }
 
-// refuse counts points turned away because the pipeline is full.
+// refuse counts points turned away because the pipeline is full. Their sender retries them.
 func (pipeline *MetricsPipeline) refuse(count int, reason string) error {
 	pipeline.dropped.Add(int64(count))
-	pipeline.metrics.ObserveRejected("metrics", reason, count)
-	return fmt.Errorf("%w: metrics %s", ErrUnavailable, reason)
+	return fmt.Errorf("%w: metrics %s", ErrOverloaded, reason)
 }
 
 func (pipeline *MetricsPipeline) Ready() bool { return pipeline.ready.Load() }
