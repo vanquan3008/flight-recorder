@@ -17,11 +17,14 @@ const parentLookback = time.Hour
 // dependencyWindow bounds the service dependency list, which takes no window.
 const dependencyWindow = 24 * time.Hour
 
-func parentStart(from time.Time) time.Time {
-	if from.IsZero() {
-		return from
+func parentStart(from time.Time) time.Time { return shift(from, -parentLookback) }
+
+// shift moves the bound of a window, leaving an open one open.
+func shift(bound time.Time, by time.Duration) time.Time {
+	if bound.IsZero() {
+		return bound
 	}
-	return from.Add(-parentLookback)
+	return bound.Add(by)
 }
 
 type serviceRow struct {

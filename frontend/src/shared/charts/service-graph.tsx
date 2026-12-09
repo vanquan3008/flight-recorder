@@ -5,31 +5,27 @@ import { edgeLabelPoint, edgePath, layoutTopology, nodeHeight, nodeWidth, trunca
 import { formatCount, formatDuration } from "../ui";
 import { kindClass, typeDotBg, typeStripeFill } from "./node-style";
 
-type Props = { nodes: TopologyNode[]; edges: TopologyEdge[]; selected: string; onSelect: (id: string) => void; label?: string };
+type Props = { nodes: TopologyNode[]; edges: TopologyEdge[]; selected: string; onSelect: (id: string) => void; label?: string; errorToggle?: boolean };
 
-type NodeStats = { callsIn: number; callsOut: number; errorsOut: number; errorsIn: number };
+type NodeCalls = { callsIn: number; callsOut: number };
 
 // Labels would collide on a busy graph, so a call shows its numbers only when focused or hovered.
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const edgeKey = (edge: TopologyEdge) => `${edge.source_node_id}>${edge.target_node_id}>${edge.kind}`;
 
 /** Left-to-right caller → callee graph shared by the topology page and the per-trace service flow. */
-export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Service graph" }: Props) {
+export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Service graph", errorToggle = true }: Props) {
   const id = useId().replace(/:/g, "");
   const [hovered, setHovered] = useState("");
   const [zoom, setZoom] = useState(1);
   const [errorsOnly, setErrorsOnly] = useState(false);
   const layout = useMemo(() => layoutTopology(nodes, edges), [nodes, edges]);
-  const stats = useMemo(() => {
-    const byNode = new Map<string, NodeStats>();
-    const entry = (key: string) => byNode.get(key) ?? byNode.set(key, { callsIn: 0, callsOut: 0, errorsOut: 0, errorsIn: 0 }).get(key)!;
+  const calls = useMemo(() => {
+    const byNode = new Map<string, NodeCalls>();
+    const entry = (key: string) => byNode.get(key) ?? byNode.set(key, { callsIn: 0, callsOut: 0 }).get(key)!;
     for (const edge of edges) {
-      const source = entry(edge.source_node_id);
-      source.callsOut += edge.call_count;
-      source.errorsOut += edge.error_count;
-      const target = entry(edge.target_node_id);
-      target.callsIn += edge.call_count;
-      target.errorsIn += edge.error_count;
+      entry(edge.source_node_id).callsOut += edge.call_count;
+      entry(edge.target_node_id).callsIn += edge.call_count;
     }
     return byNode;
   }, [edges]);
@@ -41,15 +37,18 @@ export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Servic
 
   return (
     <div className="graph-scroll relative flex min-h-[340px] h-full min-h-0 flex-1 overflow-auto rounded-none bg-glass-sunken bg-[radial-gradient(circle_at_1px_1px,color-mix(in_srgb,var(--text)_14%,transparent)_1px,transparent_0)] bg-size-[24px_24px] focus-visible:-outline-offset-2" tabIndex={0} role="region" aria-label={label}>
-      <div className="sticky top-2.5 left-full z-10 m-2.5 inline-flex h-8 shrink-0 items-center gap-1 self-start rounded-full border border-glass-edge bg-surface-solid/90 px-2 shadow-sm backdrop-blur-md">
-        <button type="button" onClick={() => setErrorsOnly((v) => !v)} aria-pressed={errorsOnly} className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer ${errorsOnly ? "bg-danger-bg text-danger-fg" : "text-muted hover:text-text"}`} title="Highlight failing calls">
+      {/* Takes no room, so the controls stay in the corner and the graph gets the full width. */}
+      <div className="sticky top-0 right-0 z-10 order-last size-0 shrink-0 self-start">
+      <div className="absolute top-2.5 right-2.5 inline-flex h-8 items-center gap-1 rounded-full border border-glass-edge bg-surface-solid/90 px-2 shadow-sm backdrop-blur-md">
+        {errorToggle && <><button type="button" onClick={() => setErrorsOnly((v) => !v)} aria-pressed={errorsOnly} className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer ${errorsOnly ? "bg-danger-bg text-danger-fg" : "text-muted hover:text-text"}`} title="Highlight failing calls">
           Errors
         </button>
-        <span className="h-3.5 w-px bg-glass-divider" aria-hidden="true" />
+        <span className="h-3.5 w-px bg-glass-divider" aria-hidden="true" /></>}
         <button type="button" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))} aria-label="Zoom out graph" className="p-1 text-muted hover:text-text cursor-pointer"><ZoomOut size={13} /></button>
         <span className="min-w-9 text-center font-mono text-[10.5px] font-semibold text-muted">{Math.round(zoom * 100)}%</span>
         <button type="button" onClick={() => setZoom((z) => Math.min(1.8, +(z + 0.15).toFixed(2)))} aria-label="Zoom in graph" className="p-1 text-muted hover:text-text cursor-pointer"><ZoomIn size={13} /></button>
         {zoom !== 1 && <button type="button" onClick={() => setZoom(1)} aria-label="Reset zoom" className="p-1 text-muted hover:text-text cursor-pointer"><RotateCcw size={12} /></button>}
+      </div>
       </div>
       <svg className="graph-svg m-auto block h-auto w-full flex-[0_1_auto] overflow-visible" style={{ maxWidth: Math.round(layout.width * zoom) }} viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label={`${layout.nodes.length} nodes and ${edges.length} relationships`}>
         <defs>
@@ -89,15 +88,19 @@ export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Servic
           );
         })}
         {layout.nodes.map((node) => {
-          const own = stats.get(node.id) ?? { callsIn: 0, callsOut: 0, errorsOut: 0, errorsIn: 0 };
+          const own = calls.get(node.id) ?? { callsIn: 0, callsOut: 0 };
+          const traffic = `in ${own.callsIn.toLocaleString("en")} · out ${own.callsOut.toLocaleString("en")}`;
+          const errors = node.error_count ?? 0;
+          const requests = node.request_count ?? 0;
+          const summary = requests ? `${compact.format(requests)} req · p95 ${formatDuration(node.p95_latency_nanos)}` : node.isolated ? "No observed calls" : traffic;
           const dim = focus !== null && !focus.has(node.id);
-          const failing = own.errorsOut > 0;
+          const failing = errors > 0;
           return (
             <g key={node.id}
-              className={`graph-node cursor-pointer outline-none transition-transform duration-150 hover:-translate-y-0.5 focus-visible:-translate-y-0.5 ${dim ? "opacity-35 dim" : ""} [&:hover_.graph-card]:stroke-accent [&:focus-visible_.graph-card]:stroke-accent aria-pressed:[&_.graph-card]:stroke-accent aria-pressed:[&_.graph-card]:stroke-2 aria-pressed:[&_.graph-card]:fill-[color-mix(in_srgb,var(--accent)_14%,var(--surface-solid))] ${failing && selected !== node.id ? "[&_.graph-card]:stroke-danger/45" : ""} type-${kindClass(node.type)}${selected === node.id ? " selected" : ""}${failing ? " failing" : ""}`}
+              className={`graph-node cursor-pointer outline-none transition-transform duration-150 hover:-translate-y-0.5 focus-visible:-translate-y-0.5 ${dim ? "opacity-35 dim" : ""} [&:hover_.graph-card]:stroke-accent [&:focus-visible_.graph-card]:stroke-accent aria-pressed:[&_.graph-card]:stroke-accent aria-pressed:[&_.graph-card]:stroke-2 aria-pressed:[&_.graph-card]:fill-[color-mix(in_srgb,var(--accent)_14%,var(--surface-solid))] ${failing && selected !== node.id ? "[&_.graph-card]:stroke-danger [&_.graph-card]:fill-[color-mix(in_srgb,var(--danger)_12%,var(--surface-solid))]" : ""} type-${kindClass(node.type)}${selected === node.id ? " selected" : ""}${failing ? " failing" : ""}`}
               transform={`translate(${node.x} ${node.y})`}
               role="button" tabIndex={0} aria-pressed={selected === node.id}
-              aria-label={`${node.type} ${node.name}${node.isolated ? ", no observed calls" : ""}`}
+              aria-label={`${node.type} ${node.name}${node.isolated ? ", no observed calls" : ""}${failing ? `, ${formatCount(errors, "error")}` : ""}`}
               onClick={() => toggle(node.id)}
               onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(node.id); } }}>
               {/* Outer halo when selected */}
@@ -119,7 +122,7 @@ export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Servic
               )}
               {/* Bottom stats capsule */}
               <rect x="20" y="38" width={nodeWidth - 28} height="22" rx="6" className="fill-glass-field stroke-glass-divider stroke-[0.8]" />
-              <text className="graph-stats fill-muted font-mono text-[10.5px] font-medium tabular-nums" x="27" y="53">{node.isolated ? "No observed calls" : `in ${own.callsIn.toLocaleString()} · out ${own.callsOut.toLocaleString()}`}</text>
+              <text className="graph-stats fill-muted font-mono text-[10.5px] font-medium tabular-nums" x="27" y="53">{summary}</text>
               {/* Health Indicator: green dot if healthy */}
               {!failing && !node.isolated && (
                 <g transform={`translate(${nodeWidth - 16} 49)`}>
@@ -132,10 +135,10 @@ export function ServiceGraph({ nodes, edges, selected, onSelect, label = "Servic
                 <g className="graph-badge" transform={`translate(${nodeWidth - 68} 8)`}>
                   <rect width="60" height="17" rx="8.5" className="fill-danger-bg stroke-danger/40 stroke-1" />
                   <circle cx="8" cy="8.5" r="2.5" className="fill-danger-fg motion-safe:animate-pulse" />
-                  <text x="34" y="12" textAnchor="middle" className="font-mono text-[9.5px] font-bold fill-danger-fg">{own.errorsOut.toLocaleString()} err</text>
+                  <text x="34" y="12" textAnchor="middle" className="font-mono text-[9.5px] font-bold fill-danger-fg">{compact.format(errors)} err</text>
                 </g>
               )}
-              <title>{`${node.name} · ${node.type}\nCalls in ${own.callsIn.toLocaleString()} · calls out ${own.callsOut.toLocaleString()}\nErrors on calls out ${own.errorsOut.toLocaleString()} · errors on calls in ${own.errorsIn.toLocaleString()}`}</title>
+              <title>{`${node.name} · ${node.type}${requests ? `\n${formatCount(requests, "request")}, avg ${formatDuration(node.average_latency_nanos)}` : ""}\n${formatCount(errors, "error")}\nCalls ${traffic}`}</title>
             </g>
           );
         })}
@@ -177,6 +180,7 @@ export function GraphLegend({ nodes }: { nodes: TopologyNode[] }) {
       <span className="graph-key-group inline-flex items-center gap-4 text-[11px] [&>span]:inline-flex [&>span]:items-center [&>span]:gap-1.75">
         <span><i className="graph-key-line h-0 w-5.5 border-t-2 border-accent/60" aria-hidden="true" />Calls · thicker is busier</span>
         <span><i className="graph-key-line h-0 w-5.5 border-t-2 border-danger border-dashed" aria-hidden="true" />Calls with errors</span>
+        <span><i className="h-3 w-4.5 rounded-sm border border-danger bg-danger-bg" aria-hidden="true" />Failed requests</span>
       </span>
       <span className="graph-key-hint ml-auto font-mono text-[10.5px] text-faint">Select a node to focus its calls</span>
     </div>
