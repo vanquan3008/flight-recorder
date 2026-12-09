@@ -9,13 +9,18 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/integration/pgtest"
 )
 
-// TestGetProjectPrefersAnIDOverAMatchingSlug covers a slug that spells another project's UUID.
-// Looking a project up by its ID must find that project, never the one that borrowed the ID as
-// its slug.
+// TestGetProjectPrefersAnIDOverAMatchingSlug covers a slug that spells another project's UUID. New
+// projects cannot take one, but a project created before that rule may still have it. Looking a
+// project up by its ID must find that project, never the one that borrowed the ID as its slug.
 func TestGetProjectPrefersAnIDOverAMatchingSlug(t *testing.T) {
 	database, scope := pgtest.NewScope(t)
 	ctx := context.Background()
-	impostor, _, err := database.CreateProject(ctx, auth.CreateProjectParams{Slug: scope.ProjectID, Name: "Impostor"}, "", 0, auth.Actor{})
+	params := auth.CreateProjectParams{Slug: scope.ProjectID, Name: "Impostor"}
+	if _, _, err := database.CreateProject(ctx, params, "", 0, auth.Actor{}); !errors.Is(err, auth.ErrInvalidIdentity) {
+		t.Fatalf("creating a project with a UUID slug: err = %v, want ErrInvalidIdentity", err)
+	}
+	params.Slug = "impostor-" + scope.ProjectID
+	impostor, _, err := database.CreateProject(ctx, params, "", 0, auth.Actor{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,6 +29,9 @@ func TestGetProjectPrefersAnIDOverAMatchingSlug(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	if _, err := database.Pool.Exec(ctx, "UPDATE projects SET slug = $1 WHERE id = $2", scope.ProjectID, impostor.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, lookup := range []struct{ reference, want string }{
 		{scope.ProjectID, scope.ProjectID},   // the ID wins over the impostor's identical slug
