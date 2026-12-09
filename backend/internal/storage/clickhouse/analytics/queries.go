@@ -14,6 +14,9 @@ var listServicesSQL string
 //go:embed sql/list_topology.sql
 var listTopologySQL string
 
+//go:embed sql/list_topology_services.sql
+var listTopologyServicesSQL string
+
 //go:embed sql/signal_quality.sql
 var signalQualitySQL string
 

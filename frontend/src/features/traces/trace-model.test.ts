@@ -31,6 +31,7 @@ describe("buildTrace", () => {
   it("derives the service flow: one edge per caller → callee pair with calls, errors and latency", () => {
     const model = buildTrace([...request, span("db2", "database", 100, 120, { parent_span_id: "order" })]);
     expect(model.nodes.map((node) => node.name)).toEqual(["gateway", "order", "database", "cache"]);
+    expect(model.nodes.map((node) => node.error_count)).toEqual([0, 0, 0, 1]);
     const orderToDb = model.edges.find((edge) => edge.source_node_id === "order" && edge.target_node_id === "database")!;
     expect(orderToDb.call_count).toBe(2);
     expect(orderToDb.average_latency_nanos).toBeCloseTo(((175 + 20) / 2) * 1e6);

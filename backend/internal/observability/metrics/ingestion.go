@@ -9,6 +9,7 @@ import (
 type ingestionMetrics struct {
 	ingestedRecords   *prometheus.CounterVec
 	rejectedRecords   *prometheus.CounterVec
+	retryableRecords  *prometheus.CounterVec
 	queueDepth        prometheus.Gauge
 	inflightBytes     prometheus.Gauge
 	inflightEvents    prometheus.Gauge
@@ -26,12 +27,17 @@ func newIngestionMetrics(registry prometheus.Registerer) ingestionMetrics {
 	group := ingestionMetrics{
 		ingestedRecords: newCounterVec(metricSpec{
 			Name:   "ingested_records_total",
-			Help:   "OTLP traces/logs committed to storage; metrics accepted into the best-effort queue.",
+			Help:   "OTLP records committed to storage. A resent request counts its records again.",
 			Labels: []string{"signal"},
 		}),
 		rejectedRecords: newCounterVec(metricSpec{
 			Name:   "rejected_records_total",
-			Help:   "OTLP records rejected before persistence.",
+			Help:   "OTLP records rejected permanently, which the exporter must not resend.",
+			Labels: []string{"signal", "reason"},
+		}),
+		retryableRecords: newCounterVec(metricSpec{
+			Name:   "retryable_records_total",
+			Help:   "OTLP records in requests that failed temporarily, which the exporter is expected to resend.",
 			Labels: []string{"signal", "reason"},
 		}),
 		queueDepth: newGauge(metricSpec{
@@ -83,8 +89,8 @@ func newIngestionMetrics(registry prometheus.Registerer) ingestionMetrics {
 		}),
 	}
 	registry.MustRegister(
-		group.ingestedRecords, group.rejectedRecords, group.queueDepth, group.inflightBytes,
-		group.inflightEvents, group.shutdowns, group.batchDuration, group.storageErrors,
+		group.ingestedRecords, group.rejectedRecords, group.retryableRecords, group.queueDepth,
+		group.inflightBytes, group.inflightEvents, group.shutdowns, group.batchDuration, group.storageErrors,
 		group.retries, group.admissionTimeouts, group.otlpRequests, group.otlpDuration,
 		group.liveDropped,
 	)
@@ -114,6 +120,13 @@ func (registry *Registry) ObserveRejected(signal, reason string, count int) {
 		return
 	}
 	observePositiveVec(registry.ingestion.rejectedRecords, count, nonEmptyOr(signal, "other"), nonEmptyOr(reason, "other"))
+}
+
+func (registry *Registry) ObserveRetryable(signal, reason string, count int) {
+	if registry == nil || registry.ingestion.retryableRecords == nil {
+		return
+	}
+	observePositiveVec(registry.ingestion.retryableRecords, count, nonEmptyOr(signal, "other"), nonEmptyOr(reason, "other"))
 }
 
 func (registry *Registry) SetIngestionQueueDepth(depth int) {

@@ -67,6 +67,7 @@ func TestNegativeValuesAndNilRegistryDoNotPanic(t *testing.T) {
 		current.ObserveOTLPRequest("http", "traces", "ok", time.Millisecond)
 		current.ObserveIngested("traces", 1)
 		current.ObserveRejected("traces", "limit", 1)
+		current.ObserveRetryable("traces", "overload", 1)
 		current.SetIngestionQueueDepth(1)
 		current.SetIngestionBytes(10)
 		current.SetIngestionInflight(1)

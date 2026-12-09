@@ -10,12 +10,18 @@ type Filter struct {
 	To            time.Time
 	Since         time.Time // Retention cutoff for the window and any parent spans it reads.
 	Limit         int
+	EveryEdge     bool // Keep topology edges that another edge already stands for.
 }
 
+// TopologyNode counts the requests a service handled or started itself, or the calls to a dependency.
 type TopologyNode struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
-	Name string `json:"name"`
+	ID                 string `json:"id"`
+	Type               string `json:"type"`
+	Name               string `json:"name"`
+	RequestCount       int64  `json:"request_count"`
+	ErrorCount         int64  `json:"error_count"`
+	AverageLatencyNano int64  `json:"average_latency_nanos"`
+	P95LatencyNano     int64  `json:"p95_latency_nanos"`
 }
 
 type TopologyEdge struct {

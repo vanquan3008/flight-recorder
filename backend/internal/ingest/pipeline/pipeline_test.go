@@ -117,7 +117,7 @@ func TestStartAfterShutdownDoesNotReopenPipeline(t *testing.T) {
 	if ingestionPipeline.Ready() {
 		t.Fatal("pipeline reopened after shutdown")
 	}
-	if persisted, _, submitError := ingestionPipeline.Submit(context.Background(), []telemetry.Event{{ID: "event"}}); persisted != 0 || !errors.Is(submitError, ErrUnavailable) {
+	if persisted, _, submitError := ingestionPipeline.Submit(context.Background(), []telemetry.Event{{ID: "event"}}); persisted != 0 || !errors.Is(submitError, ErrUnavailable) || errors.Is(submitError, ErrOverloaded) {
 		t.Fatalf("submit after shutdown = (%d, %v)", persisted, submitError)
 	}
 }

@@ -147,7 +147,7 @@ export function buildTrace(spans: Span[]): TraceModel {
 
   return {
     rows, totalMs, services, errors: spans.filter(isError).length, orphans: spans.filter((span) => span.parent_span_id && !ids.has(span.parent_span_id)).length,
-    nodes: services.map((service) => ({ id: service.name, name: service.name, type: "service" })),
+    nodes: services.map((service) => ({ id: service.name, name: service.name, type: "service", error_count: service.errors })),
     edges: [...hops.values()].map((hop) => ({
       source_node_id: hop.from, target_node_id: hop.to, kind: "calls", call_count: hop.durations.length, error_count: hop.errors,
       average_latency_nanos: (hop.durations.reduce((sum, value) => sum + value, 0) / hop.durations.length) * 1e6,

@@ -176,7 +176,8 @@ func (service *Service) GetIncidentAnalysis(ctx context.Context, project, enviro
 	dependencies := []analysis.TopologyEdge{}
 	if len(evidence) > 1 {
 		from, to := analysis.EvidenceWindow(evidence, analysisWindow)
-		topology, err := service.ListTopology(ctx, project, analysis.Filter{EnvironmentID: environment, From: from, To: to})
+		// Evidence names the entities its spans do, so it matches edges the service map leaves out.
+		topology, err := service.ListTopology(ctx, project, analysis.Filter{EnvironmentID: environment, From: from, To: to, EveryEdge: true})
 		if err != nil {
 			return analysis.IncidentAnalysis{}, err
 		}

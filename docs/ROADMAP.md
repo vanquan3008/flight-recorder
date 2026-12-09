@@ -38,7 +38,7 @@ M0 through M3 form the first enterprise pilot. M4 and M5 are subsequent releases
 
 ### Existing AI traces and logs work
 
-Apply the demo's direct OTLP trace and log flow to one real AI endpoint. The pilot records operational metadata. Later work can add approved model inputs and outputs to the trace inspector. [AI traces and logs implementation plan](TRACEPILOT_TRACES_AND_LOGS_PLAN.md#3-apply-the-flow-to-an-existing-ai-service)
+Apply the demo's direct OTLP trace and log flow to one real AI endpoint. The pilot records operational metadata. Later work can add approved model inputs and outputs to the trace inspector. [Refund policy demo](FLOW.md#refund-policy-demo)
 
 ### Source architecture
 
@@ -61,7 +61,7 @@ Use `backend/.env` and `frontend/.env` as documented for development and product
 Priority: P0. Follow the technical qualification steps in [ROADMAP.md](ROADMAP.md).
 
 - [ ] **BASE-01** Define projects, environments, traffic skew, signal rates, event sizes, series cardinality, retention volume, query windows, and concurrent console users for the pilot.
-- [ ] **BASE-02** Reconcile the ACK, rejection, retry, and visibility contracts for traces, logs, and metrics across code, tests, exported metrics, and documentation. Include a ClickHouse success followed by a PostgreSQL failure and an interrupted client request. [Ingestion contract](FLOW.md#ingestion-contract)
+- [x] **BASE-02** Reconcile the ACK, rejection, retry, and visibility contracts for traces, logs, and metrics across code, tests, exported metrics, and documentation. Include a ClickHouse success followed by a PostgreSQL failure and an interrupted client request. [Ingestion contract](FLOW.md#ingestion-contract)
 - [ ] **BASE-03** On the candidate revision, run the backend and frontend checks, the database integration tests against disposable PostgreSQL and ClickHouse, and the Playwright browser tests. Preserve the results with the build ID and configuration. Reproduce project creation, token creation, ingestion, and investigation.
 - [ ] **BASE-04** Seed representative retained volume; run the 60-minute mixed workload twice, then burst and hot-project scenarios. Record offered, persisted, rejected, retryable, and duplicate counts, API p95/p99, visibility delay, queue drain, database waits, CPU, memory, and disk use.
 - [ ] **BASE-05** Exercise both database outages, exporter retry, replica restart, worker lease takeover, and shutdown under load. Verify acknowledged data remains readable and incident occurrences are not duplicated.
@@ -69,7 +69,7 @@ Priority: P0. Follow the technical qualification steps in [ROADMAP.md](ROADMAP.m
 - [ ] **BASE-07** Define recovery point and recovery time objectives. Automate backup procedures for both databases, state their consistency limits, and restore a fresh disposable stack; compare scoped telemetry, accounts, incidents, audit history, and pending deliveries.
 - [ ] **BASE-08** Rehearse fresh install, migration failure recovery, and application rollback. Use the documented stopped upgrade until previous/new binary schema compatibility is tested; account for the combined connection pools of all replicas.
 
-**Exit criterion.** Two representative load runs meet the recorded budgets, failure scenarios preserve the declared contracts, and a timed restore meets the agreed recovery objectives. Proposed initial read budgets are p95 <= 1 second for trace/log lists and <= 2 seconds for 24-hour topology/performance; confirm these against the pilot workload. Record skipped checks and unresolved limits in [RELEASE_VALIDATION.md](RELEASE_VALIDATION.md).
+**Exit criterion.** Two representative load runs meet the recorded budgets, failure scenarios preserve the declared contracts, and a timed restore meets the agreed recovery objectives. Proposed initial read budgets are p95 <= 1 second for trace/log lists and <= 2 seconds for 24-hour topology/performance; confirm these against the pilot workload. Record skipped checks and unresolved limits in the [test results](development/test-results.md).
 
 ### M1 Local accounts and data controls
 
@@ -131,7 +131,7 @@ Priority: P2. Depends on M2 and M3. Start with incident-triggered evidence colle
 
 ### M5 AI evidence and investigation assistance
 
-Priority: P2. Depends on M1 and M3; incident summaries also depend on M2. Continue the [AI traces and logs implementation plan](TRACEPILOT_TRACES_AND_LOGS_PLAN.md).
+Priority: P2. Depends on M1 and M3; incident summaries also depend on M2. Continue from the [refund policy demo](FLOW.md#refund-policy-demo).
 
 - [x] Add the standard-library log sender within `cmd/aidemo`, using existing trace context and `/v1/logs`, with bounded queuing, partial acceptance, retry, and shutdown handling.
 - [ ] **AI-01** Verify sanitized request, retrieval, and model logs correlate to the right span without changing incident counts unexpectedly. Exercise policy versions `1` and `2`, database failure, model timeout, and export outage; retain a support procedure.
@@ -149,7 +149,7 @@ Priority: P2. Depends on M1 and M3; incident summaries also depend on M2. Contin
 
 Apply these gates to the first M0-M3 pilot and again to releases that enable M4 or M5.
 
-- [ ] **REL-01** Complete the milestone's applicable checks below, attach evidence to its issues, and document skipped checks and accepted limits in [RELEASE_VALIDATION.md](RELEASE_VALIDATION.md).
+- [ ] **REL-01** Complete the milestone's applicable checks below, attach evidence to its issues, and document skipped checks and accepted limits in the [test results](development/test-results.md).
 - [ ] **REL-02** Rehearse install, upgrade, restart, and rollback using the release images and disposable stores. Verify production-mode TLS, listener exposure, readiness, scrape protection, persistent secrets, and the documented schema compatibility policy.
 - [ ] **REL-03** Verify retention, capacity limits, backup scheduling, restore procedures, and exporter buffering/retry budgets match the intended investigation and outage windows.
 - [ ] **REL-04** Run browser coverage for onboarding, scoped investigation, incident transitions, and any enabled automation/AI features, including error and permission-denied paths.
@@ -182,7 +182,7 @@ Start with BASE-01, BASE-02, and BASE-03. Use their results to schedule BASE-04 
 
 Database integration setup and browser harness commands are maintained in [Development](../README.md#development). Enable PostgreSQL integration with `TRACEPILOT_INTEGRATION_TEST=1` and ClickHouse integration with `TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1` against disposable stores. Run `npm --prefix frontend run test:e2e` against a running console (`TRACEPILOT_E2E_BASE_URL`, default `http://127.0.0.1:4173`) when the browser workflow changes; the CI workflow shows the setup. A plain `go test` run with skipped database tests does not complete a storage item.
 
-[Repository working rules](../AGENTS.md) · [Development checks](../README.md#development)
+[Contributing and security](../README.md#contributing-and-security) · [Development checks](../README.md#development)
 
 
 ---

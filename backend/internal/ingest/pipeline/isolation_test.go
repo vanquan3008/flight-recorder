@@ -123,14 +123,14 @@ func TestShutdownCancelsPendingSplitRequestAdmission(t *testing.T) {
 			return ctx.Err()
 		}, nil)
 	pipe.Start()
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
 		events := make([]telemetry.Event, 7)
 		for index := range events {
 			events[index].ProjectID = "large"
 		}
-		_, _, _ = pipe.Submit(context.Background(), events)
-		close(done)
+		_, _, err := pipe.Submit(context.Background(), events)
+		done <- err
 	}()
 	<-started
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
@@ -141,7 +141,10 @@ func TestShutdownCancelsPendingSplitRequestAdmission(t *testing.T) {
 		t.Fatal("shutdown waited for admission's long timeout")
 	}
 	select {
-	case <-done:
+	case err := <-done:
+		if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrOverloaded) {
+			t.Fatalf("split request = %v, want ErrUnavailable without overload", err)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("split request did not stop")
 	}

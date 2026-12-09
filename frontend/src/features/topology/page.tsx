@@ -1,17 +1,20 @@
 import { secondaryButtonClass } from "../../shared/ui/styles";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../shared/session";
 import { api, queryString } from "../../shared/api";
 import { FlowDiagram, GraphLegend, ServiceGraph, type FlowLink } from "../../shared/charts";
 import type { LogRecord, Page, Topology, TopologyEdge, TopologyNode } from "../../shared/types";
-import { Badge, DataTable, DetailLink, Empty, ErrorState, Loading, PageHeader, Panel, TimeCell, TimeWindowFilter, formatCount, formatDuration, formatTime, useTimeWindow } from "../../shared/ui";
+import { Badge, DataTable, DetailLink, Empty, ErrorState, Loading, PageHeader, Panel, TimeCell, TimeWindowFilter, formatCount, formatDuration, formatPercent, formatTime, useTimeWindow } from "../../shared/ui";
 import { ServiceDrawer } from "./drawer";
+import { filterTopology } from "./filter";
 import { FormattedLogLine, normalizeSeverity } from "./log-formatter";
+import { NodeStats } from "./node-stats";
 
 const recentLogLimit = "20";
 const isService = (node: TopologyNode) => node.type.toUpperCase() === "SERVICE";
+const errorsOf = (node: TopologyNode) => node.error_count ?? 0;
 
 export function TopologyPage() {
   const { credential } = useAuth();
@@ -19,26 +22,29 @@ export function TopologyPage() {
   const [selected, setSelected] = useState("");
   // The view lives in the URL, so it survives a refresh and the browser Back button returns to the other one.
   const [params, setParams] = useSearchParams();
-  const serviceFilter = params.get("service") || "";
+  const errorsOnly = params.get("errors") === "1";
+  // The URL changes in a transition, too late for a controlled input to follow it while typing.
+  const [search, setSearch] = useState(params.get("service") ?? "");
   const view = params.get("view") === "graph" ? "graph" : "list";
   const setView = (value: "list" | "graph") => {
     const next = new URLSearchParams(params);
     if (value === "graph") next.set("view", "graph"); else next.delete("view");
     setParams(next);
   };
-  const setServiceFilter = (value: string) => {
+  const setFilter = (name: "service" | "errors", value: string) => {
     const next = new URLSearchParams(params);
-    if (value.trim()) next.set("service", value.trim()); else next.delete("service");
+    if (value) next.set(name, value); else next.delete(name);
     setParams(next, { replace: true });
   };
-  const path = `/api/v1/topology?${queryString({ from: window.from, to: window.to, service: serviceFilter || undefined })}`;
+  const filterByName = (value: string) => { setSearch(value); setFilter("service", value.trim()); };
+  const path = `/api/v1/topology?${queryString({ from: window.from, to: window.to })}`;
   const query = useQuery({ queryKey: ["topology", path], queryFn: ({ signal }) => api<Topology>(path, credential, { signal }) });
   const nodes = query.data?.nodes ?? [];
   const edges = query.data?.edges ?? [];
   const callersOf = (id: string) => edges.filter((edge) => edge.target_node_id === id);
   const calleesOf = (id: string) => edges.filter((edge) => edge.source_node_id === id);
-  const errorsOf = (id: string) => calleesOf(id).reduce((sum, edge) => sum + edge.error_count, 0);
-  const services = [...nodes].sort((a, b) => errorsOf(b.id) - errorsOf(a.id) || a.name.localeCompare(b.name));
+  const shown = useMemo(() => filterTopology(query.data?.nodes ?? [], query.data?.edges ?? [], search, errorsOnly), [query.data, search, errorsOnly]);
+  const services = [...shown.matches].sort((a, b) => errorsOf(b) - errorsOf(a) || a.name.localeCompare(b.name));
   // The detail is never empty: until the operator picks one, the service with the most errors is open.
   const node = nodes.find((item) => item.id === selected) ?? services[0];
   // The graph starts with nothing selected; only the list opens on a service.
@@ -60,16 +66,19 @@ export function TopologyPage() {
       type="search"
       aria-label="Filter topology service"
       placeholder="Filter service..."
-      defaultValue={serviceFilter}
-      onChange={(e) => setServiceFilter(e.target.value)}
+      value={search}
+      onChange={(event) => filterByName(event.target.value)}
       className="h-8.5 w-36 rounded-lg border border-glass-field-edge bg-glass-field px-2.5 text-xs text-text placeholder:text-faint"
     />
+    <button type="button" aria-pressed={errorsOnly} onClick={() => setFilter("errors", errorsOnly ? "" : "1")} title="Show only failing calls and services"
+      className={`h-8.5 rounded-lg border px-3 text-xs font-semibold ${errorsOnly ? "border-rose-500/30 bg-danger-bg text-danger-fg" : "border-glass-field-edge bg-glass-field text-muted hover:text-text"}`}>Errors only</button>
     <div className="segmented inline-flex min-w-0 gap-0.5 rounded-lg border border-glass-field-edge bg-glass-field p-0.75 view-switch [&>button]:min-w-16 [&>button]:rounded-md [&>button]:px-4 [&>button]:py-1.25 [&>button]:text-xs [&>button]:font-semibold [&>button]:text-muted [&>button:hover]:text-text [&>button[aria-pressed=true]]:bg-btn [&>button[aria-pressed=true]]:text-btn-text" role="group" aria-label="Topology view">
       {(["list", "graph"] as const).map((value) => <button type="button" key={value} aria-pressed={view === value} onClick={() => setView(value)}>{value === "list" ? "List" : "Graph"}</button>)}
     </div>
   </div>;
   const logLink = active ? `/logs?${queryString({ service: active.name, from: window.from, to: window.to })}` : "";
   const detailBody = node && <>
+    <NodeStats node={node} className="grid-cols-4 @max-[32rem]/topology:grid-cols-2" />
     <div className="flow-canvas relative m-3 overflow-hidden rounded-2xl border border-glass-divider bg-glass-sunken bg-[radial-gradient(circle_at_1px_1px,color-mix(in_srgb,var(--text)_14%,transparent)_1px,transparent_0)] bg-size-[24px_24px] p-5 shadow-inner">
       <div className="flow-canvas-hud mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-muted">
         <span className="inline-flex items-center gap-2 rounded-full border border-glass-divider bg-surface-solid px-3 py-1 shadow-xs">
@@ -110,26 +119,26 @@ export function TopologyPage() {
     <div className="topology-page flex h-full max-h-full min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden pb-1 max-[900px]:h-auto max-[900px]:max-h-none max-[900px]:overflow-visible">
       <div className="shrink-0">
         <PageHeader title="Service and dependency topology" action={<div className="header-controls flex flex-wrap items-center justify-end gap-3">{toggle}<TimeWindowFilter {...window} /></div>}>
-          Derived from parent/child spans and OpenTelemetry database, messaging, and client semantic attributes.
+          Derived from parent/child spans, span links, and OpenTelemetry database, messaging, and client semantic attributes.
         </PageHeader>
       </div>
-      {!node ? (
-        <Panel title="Services"><Empty>No services were observed in the selected time range.</Empty></Panel>
+      {!node || !services.length ? (
+        <Panel title="Services"><Empty>{nodes.length ? "No services match the filter." : "No services were observed in the selected time range."}</Empty></Panel>
       ) : view === "graph" ? (
         <section className="panel flex flex-1 min-h-0 flex-col overflow-hidden rounded-3xl border border-glass-edge bg-glass backdrop-glass shadow-glass topology-graph-panel mb-2 max-[900px]:flex-none" aria-label="Dependency graph">
           <header className="topology-bar flex min-h-12 shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-glass-divider px-4 py-2.5 sm:px-5">
             <h2 className="m-0 text-sm font-bold">Dependency graph</h2>
             <span className="inline-flex items-center rounded-full border border-glass-divider bg-glass-field px-2.5 py-0.5 font-mono text-[10px] font-semibold text-muted">
-              {formatCount(nodes.length, "node")} · {formatCount(edges.length, "relationship")}
+              {formatCount(shown.nodes.length, "node")} · {formatCount(shown.edges.length, "relationship")}
             </span>
           </header>
           <div className={`topology-canvas flex-1 min-h-0 grid ${active ? "grid-cols-[minmax(0,1fr)_390px] with-drawer" : "grid-cols-1"} max-[900px]:grid-cols-1 max-[900px]:[&>.graph-scroll]:max-h-[min(24rem,50dvh)] overflow-hidden`}>
-            <ServiceGraph nodes={nodes} edges={edges} selected={active?.id ?? ""} onSelect={setSelected} label="Service topology graph" />
+            <ServiceGraph nodes={shown.nodes} edges={shown.edges} selected={active && shown.nodes.includes(active) ? active.id : ""} onSelect={setSelected} label="Service topology graph" errorToggle={false} />
             {active && <ServiceDrawer node={active} logLink={logLink} logs={isService(active) ? logs : null} onSelect={setSelected} onClose={() => setSelected("")}
               callers={callersOf(active.id).map((edge) => link(edge, edge.source_node_id))} callees={calleesOf(active.id).map((edge) => link(edge, edge.target_node_id))} />}
           </div>
           <div className="shrink-0">
-            <GraphLegend nodes={nodes} />
+            <GraphLegend nodes={shown.nodes} />
           </div>
         </section>
       ) : (
@@ -140,11 +149,11 @@ export function TopologyPage() {
               <span className="topology-count font-mono text-[11.5px] font-semibold text-faint">{services.length}</span>
             </header>
             <ul className="service-list m-0 flex-1 min-h-0 grid list-none content-start gap-0.5 overflow-y-auto p-1.5">{services.map((item) => {
-              const errors = errorsOf(item.id);
+              const errors = errorsOf(item), requests = item.request_count ?? 0;
               return <li key={item.id}><button type="button" className="service-row grid w-full grid-cols-[1fr_auto] gap-x-2 gap-y-px rounded-xl px-3 py-2 text-left hover:bg-glass-hover aria-pressed:bg-accent/16" aria-pressed={node.id === item.id} onClick={() => setSelected(item.id)}>
                 <span className="service-name text-[13px] font-semibold wrap-anywhere">{item.name}</span>{" "}
                 <span className="service-type self-center text-[10px] font-bold tracking-wider text-faint uppercase">{item.type}</span>{" "}
-                <span className="service-meta col-span-full text-[11.5px] text-muted">{callersOf(item.id).length} in · {calleesOf(item.id).length} out{errors > 0 && <span className="service-errors text-danger-fg"> · {formatCount(errors, "error")}</span>}</span>
+                <span className="service-meta col-span-full text-[11.5px] text-muted">{requests ? `${formatCount(requests, "request")} · p95 ${formatDuration(item.p95_latency_nanos)}` : `${callersOf(item.id).length} in · ${calleesOf(item.id).length} out`}{errors > 0 && <span className="service-errors text-danger-fg"> · {requests ? `${formatPercent(errors / requests)} errors` : formatCount(errors, "error")}</span>}</span>
               </button></li>;
             })}</ul>
           </aside>
@@ -156,10 +165,10 @@ export function TopologyPage() {
                 <span className="service-type inline-flex items-center rounded-full border border-glass-divider bg-glass-field px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider text-faint uppercase">{node.type}</span>
               </div>
               <div className="flex items-center gap-2">
-                {errorsOf(node.id) > 0 ? (
+                {errorsOf(node) > 0 ? (
                   <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-danger-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-danger-fg">
                     <i className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" />
-                    {formatCount(errorsOf(node.id), "error")}
+                    {formatCount(errorsOf(node), "error")}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-ok-bg px-2 py-0.5 font-mono text-[10px] font-semibold text-ok-fg">

@@ -604,7 +604,8 @@ stateDiagram-v2
   <p>Detection đọc 35 phút span và metric (<code>FINAL</code>) trực tiếp từ ClickHouse, thêm 5 phút metric để tìm giá trị counter trước đó.
     Metric đọc tuần tự theo series và chỉ giữ số liệu tổng hợp của series hiện tại. Performance dùng <code>GROUPING SETS</code>;
     cửa sổ từ 1 giờ chỉ đọc rollup của phút sạch nằm trọn trong cutoff và một bucket; phút cắt ngang bucket đọc span gốc. Gộp t-digest nên p95/p99 là xấp xỉ.
-    Topology ghép child với parent khác service bắt đầu tối đa một giờ trước cửa sổ, thêm cạnh tới database/queue/external.
+    Topology ghép span với parent hoặc span link ở service khác, bắt đầu tối đa một giờ trước cửa sổ; thêm cạnh tới database/queue/external
+    và cạnh queue → consumer. Call external đã có span của service đích thì không vẽ thêm node.
     RCA đọc evidence ở PostgreSQL và dependency ClickHouse trong cửa sổ evidence. Số đo tải nằm trong README.</p>
   <div class="diagram"><pre class="mermaid">
 flowchart TD

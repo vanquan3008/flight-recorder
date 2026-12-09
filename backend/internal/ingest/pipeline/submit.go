@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -94,6 +95,7 @@ func (pipeline *Pipeline) admitPart(ctx context.Context, part []item, partBytes 
 	if reserveError != nil {
 		if errors.Is(reserveError, context.DeadlineExceeded) {
 			pipeline.metrics.ObserveAdmissionTimeout()
+			return fmt.Errorf("%w: %w", ErrOverloaded, reserveError)
 		}
 		return reserveError
 	}

@@ -11,7 +11,7 @@ func (pipeline *MetricsPipeline) worker(ctx context.Context) {
 	for first := range pipeline.queue {
 		pipeline.flush(ctx, pipeline.collect(first))
 		if ctx.Err() != nil {
-			pipeline.rejectRemaining(ctx.Err())
+			pipeline.rejectRemaining(asUnavailable(ctx, ctx.Err()))
 			return
 		}
 	}
@@ -87,17 +87,19 @@ func (pipeline *MetricsPipeline) storePoints(ctx context.Context, points []telem
 	return metricResult{rejected: first.rejected + second.rejected, err: second.err}
 }
 
+// write stores points and counts them as they commit, even if their request fails elsewhere.
 func (pipeline *MetricsPipeline) write(ctx context.Context, points []telemetry.MetricDataPoint) error {
 	storeContext, cancel := context.WithTimeout(ctx, pipeline.batchTimeout)
 	defer cancel()
-	return pipeline.store(storeContext, points)
+	if storeError := pipeline.store(storeContext, points); storeError != nil {
+		return asUnavailable(ctx, storeError)
+	}
+	pipeline.metrics.ObserveIngested("metrics", len(points))
+	return nil
 }
 
 // settle gives back everything a request reserved, then tells it what became of its points.
 func (pipeline *MetricsPipeline) settle(batch metricBatch, result metricResult) {
-	if result.err != nil {
-		pipeline.metrics.ObserveRejected("metrics", "storage", len(batch.points))
-	}
 	pipeline.release(batch)
 	batch.ack <- result
 }

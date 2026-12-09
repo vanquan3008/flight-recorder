@@ -6,6 +6,7 @@ import type { FlowLink } from "../../shared/charts";
 import type { LogRecord, Page, TopologyNode } from "../../shared/types";
 import { Badge, DetailLink, Empty, ErrorState, Loading, TimeCell, formatCount, formatDuration, formatTime } from "../../shared/ui";
 import { FormattedLogLine, normalizeSeverity } from "./log-formatter";
+import { NodeStats } from "./node-stats";
 
 const shownLogs = 8;
 
@@ -62,11 +63,7 @@ function Neighbours({ title, links, other, onSelect }: { title: string; links: F
 
 /** What the graph's selected service did, shown beside the graph instead of in a second panel. */
 export function ServiceDrawer({ node, callers, callees, logs, logLink, onSelect, onClose }: Props) {
-  const total = (links: FlowLink[], field: "call_count" | "error_count") => links.reduce((sum, { edge }) => sum + edge[field], 0);
-  const stats = [
-    ["Calls in", total(callers, "call_count")], ["Calls out", total(callees, "call_count")],
-    ["Errors on calls out", total(callees, "error_count")], ["Errors on calls in", total(callers, "error_count")],
-  ] as const;
+  const calls = (links: FlowLink[]) => links.reduce((sum, { edge }) => sum + edge.call_count, 0).toLocaleString("en");
   return <aside className="topology-drawer @container/drawer flex h-full max-h-none min-h-0 min-w-0 flex-col overflow-y-auto border-l border-glass-divider bg-glass-nested max-[900px]:h-auto max-[900px]:overflow-visible max-[900px]:border-t max-[900px]:border-l-0" aria-label={`Details for ${node.name}`} onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
     <header className="drawer-head flex items-start justify-between gap-2.5 border-b border-glass-divider px-4.5 pt-3.5 pb-2.5">
       <div className="flex min-w-0 flex-col gap-1">
@@ -80,23 +77,7 @@ export function ServiceDrawer({ node, callers, callees, logs, logLink, onSelect,
       </div>
       <button type="button" className="drawer-close grid size-7 shrink-0 place-items-center rounded-lg border border-glass-divider bg-glass-field text-muted transition-colors hover:bg-glass-hover hover:text-text" aria-label="Close detail" onClick={onClose}><X size={15} aria-hidden="true" /></button>
     </header>
-    <dl className="drawer-stats m-0 grid grid-cols-2 gap-2 px-4.5 py-3">
-      {stats.map(([label, value]) => {
-        const isError = label.startsWith("Errors");
-        const bad = isError && value > 0;
-        return (
-          <div key={label} className={`rounded-xl border p-2.5 transition-colors ${bad ? "bad border-red-500/35 bg-red-500/10 text-danger-fg" : "border-glass-divider bg-glass-field"}`}>
-            <dt className="flex items-center justify-between text-[9.5px] font-semibold tracking-wider text-faint uppercase">
-              <span>{label}</span>
-              {bad && <i className="size-1.5 rounded-full bg-current animate-pulse" />}
-            </dt>
-            <dd className={`mt-1 font-mono text-[17px] font-bold tabular-nums ${bad ? "text-danger-fg" : "text-text"}`}>
-              {value.toLocaleString()}
-            </dd>
-          </div>
-        );
-      })}
-    </dl>
+    <NodeStats node={node} extra={[{ label: "Calls in", value: calls(callers) }, { label: "Calls out", value: calls(callees) }]} />
     <Neighbours title="Called by" links={callers} other="caller" onSelect={onSelect} />
     <Neighbours title="Calls out" links={callees} other="callee" onSelect={onSelect} />
     <section className="drawer-section border-t border-glass-divider px-4.5 py-3 [&_h3]:mb-2 [&_h3]:text-[10px] [&_h3]:font-bold [&_h3]:tracking-widest [&_h3]:text-faint [&_h3]:uppercase">
