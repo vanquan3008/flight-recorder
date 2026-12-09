@@ -393,8 +393,9 @@ Rejection reasons are `validation`, `body_limit`, and `record_limit` for normali
 content storage refuses or a record larger than the project's queue byte budget, and `unconfigured`
 when a receiver has no metrics pipeline. Retryable counts include every normalized record in the
 failed request, because the exporter resends all of them. Counters record each attempt: a resent
-request counts its records again. A load test therefore compares its offered records with
-`ingested + rejected + retryable` and checks stored distinct IDs separately.
+request counts its records again. A record committed by a request that still failed counts as both
+ingested and retryable. A load test therefore expects `ingested + rejected + retryable` to be at least
+the records it offered to the pipeline, and checks stored distinct IDs separately.
 
 **Visibility before ACK.** ClickHouse rows are readable when their insert returns. A request can fail
 after that point, for example when the PostgreSQL incident write fails, another part of the same request
@@ -561,8 +562,22 @@ and latency distributions in each bucket for arbitrary window start times and bu
 merges the t-digest states, so p95 and p99 are approximations over individual requests rather than averages
 of per-minute percentiles.
 
-Topology joins each child span to a parent in another service that started up to one hour before the
-window, and adds edges from services to the databases, queues, and external targets they call.
+Topology joins each child span to the span that caused it in another service, up to one hour before the
+window. A parent gives a `service` edge and a span link an `async` edge. It then adds edges from services
+to the databases, queues, and external targets they call, under these rules:
+
+- A consumer span points from its queue to the service. When the parent produced to the same queue, the
+  direct edge between the two services is left out.
+- An external call answered by a stored SERVER span is left out, because the service edge shows it. A call
+  to a name that is itself a service becomes a service edge.
+- Errors follow the same `request_failed` rule as Performance.
+- A service's request count, errors, and latency come from its own SERVER, CONSUMER, and root spans. A
+  dependency's come from the calls made to it. The console marks a node red for these errors, not for
+  those of the nodes it calls.
+
+Incident analysis also reads the edges these rules leave out, so stored evidence that names them still matches.
+The console filters by name and by errors in the browser, without another query.
+
 Topology, service dependency counts, and telemetry quality apply the retention cutoff to both sides
 of the parent join.
 Services without edges still appear as nodes. Trace lists choose their page from matching spans before
