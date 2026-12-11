@@ -47,6 +47,7 @@ function open(hash = "#/traces") {
             ended_at: "2026-10-01T00:10:01Z",
             duration_nanos: 1e9,
             root_service: "checkout",
+            root_operation: "POST /checkout",
             span_count: 3,
             error_count: 1,
           },
@@ -54,6 +55,7 @@ function open(hash = "#/traces") {
         next_cursor: "cursor-page-2",
       });
     }
+    if (url.pathname === "/api/v1/performance") return respond({ summary: { p95_latency_nanos: 1e8 }, services: [{ service: "checkout", p95_latency_nanos: 4.2e8 }] });
     return respond({ data: [] });
   });
 
@@ -130,4 +132,31 @@ it("shows smart empty state with clear filters button when active filters match 
     expect(window.location.search).not.toContain("service=unknown-service");
     expect(window.location.search).not.toContain("status=ERROR");
   });
+});
+
+const traceRequests = (fetchMock: ReturnType<typeof open>) =>
+  fetchMock.mock.calls.map(([path]) => new URL(String(path), "http://localhost")).filter((url) => url.pathname === "/api/v1/traces");
+
+it("shows each trace's root operation and searches by attribute", async () => {
+  const fetchMock = open();
+  expect(await screen.findByText("POST /checkout")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Filter by attribute"), { target: { value: "http.route=/checkout" } });
+  fireEvent.click(screen.getByRole("button", { name: /Search traces/ }));
+  await waitFor(() => expect(traceRequests(fetchMock).at(-1)?.searchParams.getAll("attribute")).toEqual(["http.route=/checkout"]));
+  expect(window.location.search).toContain("attribute=http.route%3D%2Fcheckout");
+});
+
+it("finds failed traces and traces slower than the window's p95 in one click", async () => {
+  const fetchMock = open();
+  await screen.findByText("checkout");
+  fireEvent.click(screen.getByRole("button", { name: "Failed traces" }));
+  await waitFor(() => expect(traceRequests(fetchMock).at(-1)?.searchParams.get("status")).toBe("ERROR"));
+  expect((screen.getByLabelText("Filter by status") as HTMLSelectElement).value).toBe("ERROR");
+
+  fireEvent.click(screen.getByRole("button", { name: "Slower than p95" }));
+  expect(await screen.findByRole("button", { name: "Slower than 421ms" })).toBeTruthy();
+  await waitFor(() => expect(traceRequests(fetchMock).at(-1)?.searchParams.get("minDuration")).toBe("421ms"));
+  fireEvent.click(screen.getByRole("button", { name: "Slower than 421ms" }));
+  await waitFor(() => expect(window.location.search).not.toContain("minDuration"));
+  expect(window.location.search).toContain("status=ERROR");
 });
