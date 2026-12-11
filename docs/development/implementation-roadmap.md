@@ -74,7 +74,7 @@ Mỗi mục đánh số bên dưới là một nhánh và một PR chạy đư�
 - [x] Làm lại số liệu retry của ingest cho khớp tài liệu (`BASE-02`)
 - [x] Sửa `TestGetProjectPrefersAnIDOverAMatchingSlug`: integration test này hỏng vì slug dạng UUID nay bị cấm
 - [x] Chạy integration, race test và Playwright, lưu vào [kết quả kiểm thử](test-results.md)
-- [ ] Commit, chờ CI xanh rồi đánh dấu `BASE-03` trong ROADMAP
+- [x] Commit, chờ CI xanh rồi đánh dấu `BASE-03` trong ROADMAP
 - [x] Sửa link hỏng trong ROADMAP: `TRACEPILOT_TRACES_AND_LOGS_PLAN.md`, `RELEASE_VALIDATION.md`, `AGENTS.md`
 - [x] Ghim `ch-ui` v2.34.0; CI và local cùng dùng ClickHouse 26.8
 

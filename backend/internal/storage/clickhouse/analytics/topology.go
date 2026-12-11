@@ -3,7 +3,8 @@ package analytics
 import (
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +60,8 @@ func (store *Analytics) ListTopology(ctx context.Context, projectID string, filt
 	answers := between("answer_from", shift(filter.From, -answerSkew), "answer_to", shift(filter.To, answerSkew))
 	parameters["service"] = filter.Service
 	parameters["every_edge"] = strconv.FormatBool(filter.EveryEdge)
+	// The order follows the placeholders in list_topology.sql: child spans, their causes, the known services
+	// an external call may name, calls to dependencies, the server spans that answer them.
 	statement := fmt.Sprintf(listTopologySQL, window, parents, parents, window, answers, client.FinalSettings)
 	rows, err := client.QueryRows[topologyRow](ctx, store.client, statement, parameters)
 	if err != nil {
@@ -86,11 +89,8 @@ func topologyGraph(rows []topologyRow, services []topologyServiceRow, service st
 	edges := make([]analysis.TopologyEdge, 0, len(rows))
 	for _, row := range rows {
 		target := add(row.TargetType, row.TargetName)
-		if row.SourceType == "" {
-			node := nodes[target]
-			node.RequestCount, node.ErrorCount = row.CallCount, row.ErrorCount
-			node.AverageLatencyNano, node.P95LatencyNano = row.AverageLatencyNanos, row.P95LatencyNanos
-			nodes[target] = node
+		if row.SourceType == "" { // the total of the calls into the target
+			nodes[target] = measured(nodes[target], row.CallCount, row.ErrorCount, row.AverageLatencyNanos, row.P95LatencyNanos)
 			continue
 		}
 		edges = append(edges, analysis.TopologyEdge{
@@ -101,21 +101,20 @@ func topologyGraph(rows []topologyRow, services []topologyServiceRow, service st
 	}
 	for _, row := range services {
 		id := analysis.EntityID("service", row.Name)
-		if _, drawn := nodes[id]; !drawn && service != "" && service != row.Name {
-			continue
+		if _, onGraph := nodes[id]; !onGraph && service != "" && row.Name != service {
+			continue // filtered to one service: keep only it and its neighbours
 		}
-		// A service need not have an edge to appear.
-		node := nodes[add("service", row.Name)]
+		add("service", row.Name) // a service need not have an edge to appear
 		if row.RequestCount > 0 {
-			node.RequestCount, node.ErrorCount = row.RequestCount, row.ErrorCount
-			node.AverageLatencyNano, node.P95LatencyNano = row.AverageLatencyNanos, row.P95LatencyNanos
+			nodes[id] = measured(nodes[id], row.RequestCount, row.ErrorCount, row.AverageLatencyNanos, row.P95LatencyNanos)
 		}
-		nodes[id] = node
 	}
-	nodeList := make([]analysis.TopologyNode, 0, len(nodes))
-	for _, node := range nodes {
-		nodeList = append(nodeList, node)
-	}
-	sort.Slice(nodeList, func(i, j int) bool { return nodeList[i].ID < nodeList[j].ID })
-	return nodeList, edges
+	byID := func(a, b analysis.TopologyNode) int { return strings.Compare(a.ID, b.ID) }
+	return slices.SortedFunc(maps.Values(nodes), byID), edges
+}
+
+func measured(node analysis.TopologyNode, requests, errors, average, p95 int64) analysis.TopologyNode {
+	node.RequestCount, node.ErrorCount = requests, errors
+	node.AverageLatencyNano, node.P95LatencyNano = average, p95
+	return node
 }

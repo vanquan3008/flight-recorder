@@ -2,6 +2,22 @@
 
 Lượt mới nhất ở trên cùng. Mỗi lượt ghi bản code, cấu hình, kết quả, phần chưa chạy và giới hạn đã biết.
 
+## 2026-12-11: CI
+
+**Bản code:** `c4936f1` trên nhánh `feat/ingestion-topology-health`, gồm mục 0.1 và 1.1 trong [lộ trình](implementation-roadmap.md).
+
+**Cấu hình:** GitHub Actions, PostgreSQL và ClickHouse 26.8 tạm. [Lượt chạy 48345747166](https://github.com/vanquan3008/flight-recorder/actions/runs/48345747166).
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Format, giới hạn 300 dòng, vet, staticcheck, sqlc, test kiến trúc | Sạch |
+| Migration chạy hai lần, tạo tài khoản quản trị | Sạch |
+| Go test kèm integration và race detector | Qua |
+| Frontend: kiểm tra kiểu, unit test, build | Qua |
+| Playwright (bản build, backend thật) | Qua |
+
+Phần tải và ClickHouse ngừng không chạy lại; số đo ở lượt 2026-12-08 bên dưới.
+
 ## 2026-12-08
 
 **Bản code:** `develop` tại `2ae6583`, cộng các thay đổi chưa commit của mục 0.1 trong [lộ trình](implementation-roadmap.md).

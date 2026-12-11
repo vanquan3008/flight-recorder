@@ -15,17 +15,21 @@ import { NodeStats } from "./node-stats";
 const recentLogLimit = "20";
 const isService = (node: TopologyNode) => node.type.toUpperCase() === "SERVICE";
 const errorsOf = (node: TopologyNode) => node.error_count ?? 0;
+const requestsOf = (node: TopologyNode) => node.request_count ?? 0;
+/** A node's share of failed requests, or its error count when it reported no requests. */
+const errorSummary = (node: TopologyNode) =>
+  requestsOf(node) ? `${formatPercent(errorsOf(node) / requestsOf(node))} errors` : formatCount(errorsOf(node), "error");
 
 export function TopologyPage() {
   const { credential } = useAuth();
   const window = useTimeWindow();
   const [selected, setSelected] = useState("");
-  // The view lives in the URL, so it survives a refresh and the browser Back button returns to the other one.
+  // The view and filters live in the URL, so they survive a refresh and can be shared. Back returns to the other view.
   const [params, setParams] = useSearchParams();
+  const view = params.get("view") === "graph" ? "graph" : "list";
   const errorsOnly = params.get("errors") === "1";
   // The URL changes in a transition, too late for a controlled input to follow it while typing.
   const [search, setSearch] = useState(params.get("service") ?? "");
-  const view = params.get("view") === "graph" ? "graph" : "list";
   const setView = (value: "list" | "graph") => {
     const next = new URLSearchParams(params);
     if (value === "graph") next.set("view", "graph"); else next.delete("view");
@@ -43,6 +47,7 @@ export function TopologyPage() {
   const edges = query.data?.edges ?? [];
   const callersOf = (id: string) => edges.filter((edge) => edge.target_node_id === id);
   const calleesOf = (id: string) => edges.filter((edge) => edge.source_node_id === id);
+  // Filtering reads the loaded topology; neighbours and call details below still use all of it.
   const shown = useMemo(() => filterTopology(query.data?.nodes ?? [], query.data?.edges ?? [], search, errorsOnly), [query.data, search, errorsOnly]);
   const services = [...shown.matches].sort((a, b) => errorsOf(b) - errorsOf(a) || a.name.localeCompare(b.name));
   // The detail is never empty: until the operator picks one, the service with the most errors is open.
@@ -149,11 +154,11 @@ export function TopologyPage() {
               <span className="topology-count font-mono text-[11.5px] font-semibold text-faint">{services.length}</span>
             </header>
             <ul className="service-list m-0 flex-1 min-h-0 grid list-none content-start gap-0.5 overflow-y-auto p-1.5">{services.map((item) => {
-              const errors = errorsOf(item), requests = item.request_count ?? 0;
+              const traffic = requestsOf(item) ? `${formatCount(requestsOf(item), "request")} · p95 ${formatDuration(item.p95_latency_nanos)}` : `${callersOf(item.id).length} in · ${calleesOf(item.id).length} out`;
               return <li key={item.id}><button type="button" className="service-row grid w-full grid-cols-[1fr_auto] gap-x-2 gap-y-px rounded-xl px-3 py-2 text-left hover:bg-glass-hover aria-pressed:bg-accent/16" aria-pressed={node.id === item.id} onClick={() => setSelected(item.id)}>
                 <span className="service-name text-[13px] font-semibold wrap-anywhere">{item.name}</span>{" "}
                 <span className="service-type self-center text-[10px] font-bold tracking-wider text-faint uppercase">{item.type}</span>{" "}
-                <span className="service-meta col-span-full text-[11.5px] text-muted">{requests ? `${formatCount(requests, "request")} · p95 ${formatDuration(item.p95_latency_nanos)}` : `${callersOf(item.id).length} in · ${calleesOf(item.id).length} out`}{errors > 0 && <span className="service-errors text-danger-fg"> · {requests ? `${formatPercent(errors / requests)} errors` : formatCount(errors, "error")}</span>}</span>
+                <span className="service-meta col-span-full text-[11.5px] text-muted">{traffic}{errorsOf(item) > 0 && <span className="service-errors text-danger-fg"> · {errorSummary(item)}</span>}</span>
               </button></li>;
             })}</ul>
           </aside>
