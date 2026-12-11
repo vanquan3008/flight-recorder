@@ -58,8 +58,12 @@ jobs:
       - name: Vulnerability scan
         uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1
         with:
+          # Scan with the Go release in go.mod, which builds and tests the code; the default is the latest.
+          go-version-input: ""
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          # The job has checked out the code and restored the module cache already.
+          repo-checkout: false
+          cache: false
           work-dir: backend
           go-package: ./...
 
