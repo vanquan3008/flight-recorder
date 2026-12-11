@@ -582,7 +582,11 @@ Topology, service dependency counts, and telemetry quality apply the retention c
 of the parent join.
 Services without edges still appear as nodes. Trace lists choose their page from matching spans before
 summarizing those traces within an hour of the matching window. Both steps respect the project's
-retention cutoff. Trace pages use `tracepilot_trace_index` to bound the span read to the trace's own
+retention cutoff. Service, operation, and `attribute=key=value` filters (span or resource attributes,
+up to five) apply to one matching span. Duration and status test the whole trace, so they summarize every
+match before choosing the page. A trace is `ERROR` when any span failed: an ERROR status or an HTTP 5xx
+response, the rule Performance and topology count errors by. A trace with only unset statuses is `OK`. The
+summary names the root span's service and operation. Trace pages use `tracepilot_trace_index` to bound the span read to the trace's own
 time range. The backend reads one ClickHouse row at a time and emits a cursor when another span
 would cross the page budget. A single large span can still form its own page. Incident analysis reads its
 evidence from PostgreSQL and the dependencies ClickHouse observed during that evidence window.

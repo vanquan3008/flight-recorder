@@ -20,17 +20,18 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [errorsOnly, setErrorsOnly] = useState(false);
+  const [criticalOnly, setCriticalOnly] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const useSheet = useMediaQuery("(width < 80rem)");
   const selectedRow = model.rows.find((row) => row.span.span_id.toLowerCase() === selected);
-  const filtering = Boolean(search.trim()) || errorsOnly;
+  const filtering = Boolean(search.trim()) || errorsOnly || criticalOnly;
   const rows = useMemo(() => {
     const source = filtering ? model.rows : visibleRows(model.rows, collapsed);
     const text = search.trim().toLowerCase();
-    return source.filter((row) => (!errorsOnly || isError(row.span)) && (!text || `${row.span.name} ${row.span.service_name} ${row.span.span_id}`.toLowerCase().includes(text)));
-  }, [model.rows, collapsed, search, errorsOnly, filtering]);
+    return source.filter((row) => (!errorsOnly || isError(row.span)) && (!criticalOnly || model.critical.has(row.span.span_id)) && (!text || `${row.span.name} ${row.span.service_name} ${row.span.span_id}`.toLowerCase().includes(text)));
+  }, [model.rows, model.critical, collapsed, search, errorsOnly, criticalOnly, filtering]);
   const ticks = useMemo(() => axisTicks(model.totalMs), [model.totalMs]);
   const { virtualItems, totalHeight, isVirtualized } = useVirtualList({ count: rows.length, estimateHeight: estimateRowHeight, containerRef: viewportRef, overscan: 8 });
   useEffect(() => {
@@ -66,6 +67,7 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
   const renderRow = (row: typeof rows[0], top?: number) => {
     const id = row.span.span_id;
     const failed = isError(row.span);
+    const critical = model.critical.has(id);
     const dim = Boolean(focus) && row.span.service_name !== focus;
     const info = getSpanDisplayInfo(row.span);
     const rowStyle = { "--svc": `var(--svc-${row.serviceIndex % 6})`, "--wf-depth": Math.min(row.depth, 8), height: ROW_HEIGHT,
@@ -76,12 +78,12 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
           {row.hasChildren && !filtering ? <button type="button" className="flex h-8 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-text" aria-expanded={!collapsed.has(id)} aria-label={`${collapsed.has(id) ? "Expand" : "Collapse"} ${row.span.name}`} onClick={() => toggle(id)}>{collapsed.has(id) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</button> : <span className="w-5 shrink-0" />}
           <button type="button" className="wf-main flex min-w-0 flex-1 flex-col items-start gap-1 py-1 text-left" aria-pressed={selected === id} aria-haspopup={useSheet ? "dialog" : undefined} onClick={(event) => selectSpan(id, event.currentTarget)}>
             <span className="flex max-w-full items-center gap-1.5 text-[11px] leading-none"><i className="size-1.5 shrink-0 rounded-full bg-(--svc)" aria-hidden="true" /><span className="truncate text-muted" title={row.span.service_name}>{row.span.service_name}</span>{failed && <span className="inline-flex shrink-0 items-center gap-0.5 text-rose-600 dark:text-rose-300"><CircleAlert size={10} />Error</span>}</span>
-            <span className="wf-name w-full truncate text-xs font-semibold leading-tight text-text @min-[36rem]/waterfall:text-[13px]" title={info.displayName}>{info.displayName}</span>
+            <span className="wf-name w-full truncate text-xs font-semibold leading-tight text-text @min-[36rem]/waterfall:text-[13px]" title={info.displayName}>{info.displayName}</span>{critical && <span className="sr-only">, on the critical path</span>}
           </button>
         </div>
         <div className="wf-rail relative h-full cursor-pointer overflow-hidden" aria-hidden="true" onClick={(event) => selectSpan(id, event.currentTarget.closest("li")?.querySelector<HTMLButtonElement>(".wf-main") ?? null)}>
           {ticks.map((tick) => <span key={tick.fraction} className="pointer-events-none absolute inset-y-0 w-px bg-line-soft" style={{ left: `${tick.fraction * 100}%` }} />)}
-          <span className={`wf-bar absolute top-1/2 h-3 min-w-[3px] -translate-y-1/2 rounded-sm ${failed ? "bg-rose-500" : "bg-(--svc)"} ${selected === id ? "ring-2 ring-accent/30 ring-offset-2 ring-offset-surface-solid" : "opacity-80"}`} style={{ left: `${row.offset * 100}%`, width: `${row.width * 100}%` }} title={`${formatMs(row.startMs)} → ${formatMs(row.startMs + row.durationMs)}`} />
+          <span className={`wf-bar absolute top-1/2 h-3 min-w-[3px] -translate-y-1/2 rounded-sm ${failed ? "bg-rose-500" : "bg-(--svc)"} ${selected === id ? "ring-2 ring-accent/30 ring-offset-2 ring-offset-surface-solid" : "opacity-80"} ${critical ? "critical outline-2 outline-offset-1 outline-amber-500" : ""}`} style={{ left: `${row.offset * 100}%`, width: `${row.width * 100}%` }} title={`${formatMs(row.startMs)} → ${formatMs(row.startMs + row.durationMs)}${critical ? ` · ${formatMs(model.critical.get(id) ?? 0)} of its own time on the critical path` : ""}`} />
         </div>
         <span className={`text-right font-mono text-[11px] tabular-nums ${failed ? "font-semibold text-rose-600 dark:text-rose-300" : "text-muted"}`}>{formatMs(row.durationMs)}</span>
       </div>
@@ -96,6 +98,8 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
           <button type="button" aria-pressed={!errorsOnly} onClick={() => { resetScroll(); setErrorsOnly(false); }} className={`min-h-7 whitespace-nowrap rounded-md px-2 py-1 text-[11px] ${!errorsOnly ? "bg-btn text-btn-text" : "text-muted"}`}>All spans</button>
           <button type="button" aria-pressed={errorsOnly} onClick={() => { resetScroll(); setErrorsOnly(true); }} className={`min-h-7 whitespace-nowrap rounded-md px-2 py-1 text-[11px] ${errorsOnly ? "bg-btn text-btn-text" : "text-muted"}`}>Errors <span className="ml-0.5 opacity-70">{model.errors}</span></button>
         </div>
+        <button type="button" aria-pressed={criticalOnly} onClick={() => { resetScroll(); setCriticalOnly(!criticalOnly); }} title="Show only the spans the request waited on"
+          className={`min-h-8 whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] ${criticalOnly ? "border-amber-500 bg-amber-500/10 text-text" : "border-line text-muted hover:text-text"}`}>Critical path</button>
       </div>
     </header>
     {selected && !selectedRow && <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-4 py-2 text-xs text-muted">
@@ -123,7 +127,7 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
         <div className="wf-viewport relative max-h-[min(35rem,55dvh)] overflow-y-auto [scrollbar-gutter:stable] max-md:max-h-[min(25rem,48dvh)]" ref={viewportRef}>
           {!model.rows.length ? <Empty>This trace has no spans.</Empty> : !rows.length ? <Empty>No spans match these filters.</Empty> : <ol className="wf-rows relative m-0 list-none p-0" style={isVirtualized ? { height: totalHeight } : undefined}>{isVirtualized ? virtualItems.map((item) => renderRow(rows[item.index], item.top)) : rows.map((row) => renderRow(row))}</ol>}
         </div>
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5 text-[10px] text-faint"><span>Time relative to the start of this trace</span><span className="inline-flex items-center gap-3"><span className="inline-flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-accent" />By service</span><span className="inline-flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-rose-500" />Error</span></span></footer>
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5 text-[10px] text-faint"><span>Time relative to the start of this trace</span><span className="inline-flex items-center gap-3"><span className="inline-flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-accent" />By service</span><span className="inline-flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-rose-500" />Error</span><span className="inline-flex items-center gap-1.5"><i className="h-1.5 w-3 rounded-sm outline-2 outline-amber-500" />Critical path</span></span></footer>
       </div>
       {selectedRow && (useSheet
         ? <BottomSheet open title="Span details" onClose={closeInspector}>

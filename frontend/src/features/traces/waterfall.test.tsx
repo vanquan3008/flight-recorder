@@ -51,3 +51,14 @@ describe("Waterfall virtualized rendering", () => {
     expect(container.querySelector(".wf-viewport")).not.toBeNull();
   });
 });
+
+describe("Waterfall critical path", () => {
+  it("shows only the spans the request waited on and marks them", () => {
+    const model = buildTrace([span("root", 0, 100), span("slow", 0, 80, "root"), span("parallel", 10, 60, "root")]);
+    const { container } = render(<MemoryRouter><Waterfall model={model} traceID="trace1" focus="" onFocus={() => {}} /></MemoryRouter>);
+    expect(container.querySelectorAll(".wf-bar.critical")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Critical path" }));
+    expect([...container.querySelectorAll(".wf-row")].map((row) => row.getAttribute("data-span-id"))).toEqual(["root", "slow"]);
+    expect(screen.getByText("2 matching spans")).toBeTruthy();
+  });
+});

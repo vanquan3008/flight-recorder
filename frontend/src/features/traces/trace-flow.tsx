@@ -1,6 +1,7 @@
 import { AlertTriangle, ChevronDown, Clock3, GitBranch } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { ServiceGraph } from "../../shared/charts";
 import { DataTable, formatDuration } from "../../shared/ui";
 import { analyzeTraceInsights } from "./trace-format";
@@ -11,6 +12,13 @@ type Props = { model: TraceModel; focus: string; onFocus: (service: string) => v
 export function TraceFlow({ model, focus, onFocus }: Props) {
   const [showMap, setShowMap] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const { state } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const inspect = (spanId: string) => {
+    const next = new URLSearchParams(params);
+    next.set("spanId", spanId);
+    setParams(next, { replace: true, state });
+  };
   const selfTotal = Math.max(model.services.reduce((sum, service) => sum + service.selfMs, 0), 1);
   const insights = analyzeTraceInsights(model);
   const services = showAll ? model.services : model.services.slice(0, 8);
@@ -39,13 +47,14 @@ export function TraceFlow({ model, focus, onFocus }: Props) {
     {insights.length > 0 && <div role="region" aria-label="Trace diagnostic insights" className="divide-y divide-line-soft border-t border-line-soft">
       {insights.map((insight, index) => <div key={index} className={`flex gap-2.5 px-5 py-3 ${insight.type === "error" ? "bg-rose-500/5" : "bg-amber-500/5"}`}>
         {insight.type === "error" ? <AlertTriangle size={14} className="mt-0.5 shrink-0 text-rose-500" /> : <Clock3 size={14} className="mt-0.5 shrink-0 text-amber-500" />}
-        <div className="min-w-0 text-xs"><strong className="font-semibold">{insight.title}</strong><p className="m-0 mt-1 text-[11px] leading-relaxed text-muted">{insight.description}</p></div>
+        <div className="min-w-0 text-xs"><strong className="font-semibold">{insight.title}</strong><p className="m-0 mt-1 text-[11px] leading-relaxed text-muted">{insight.description}</p>
+          {insight.spanId && <button type="button" className="mt-1.5 text-[11px] font-semibold text-accent hover:underline" onClick={() => inspect(insight.spanId!)}>Inspect this span</button>}</div>
       </div>)}
     </div>}
     {showMap && <div id="trace-service-map" className="border-t border-line-soft">
       <ServiceGraph nodes={model.nodes} edges={model.edges} selected={focus} onSelect={onFocus} label="Service flow for this trace" />
       <p className="m-0 px-5 py-3 text-[11px] text-muted">Arrows point from caller to callee. Select a service to highlight its spans.</p>
-      <DataTable headers={["From", "To", "Calls", "Errors", "Avg", "Slowest"]} rows={model.edges.map((edge) => [edge.source_node_id, edge.target_node_id, edge.call_count, edge.error_count || "—", formatDuration(edge.average_latency_nanos), formatDuration(edge.p95_latency_nanos)])} />
+      <DataTable headers={["From", "To", "Calls", "Errors", "Avg", "P95"]} rows={model.edges.map((edge) => [edge.source_node_id, edge.target_node_id, edge.call_count, edge.error_count || "—", formatDuration(edge.average_latency_nanos), formatDuration(edge.p95_latency_nanos)])} />
     </div>}
   </section>;
 }

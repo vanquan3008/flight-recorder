@@ -10,7 +10,7 @@ Số mục (§) theo yêu cầu gốc.
 
 | § | Hạng mục | Tình trạng | Đã có | Còn thiếu | Làm ở |
 | --- | --- | --- | --- | --- | --- |
-| 4 | Distributed tracing | Gần đủ | OTLP HTTP/gRPC, tìm và lọc trace, waterfall 5.000 span, span link, log theo trace/span | Tên operation trong danh sách, lọc theo attribute, critical path, từ trace sang incident | 1.2, 1.4 |
+| 4 | Distributed tracing | Gần đủ | OTLP HTTP/gRPC, tìm và lọc trace (cả theo attribute), tên operation gốc, waterfall 5.000 span có critical path, span link, log theo trace/span | Từ trace sang incident | 1.4 |
 | 5 | Service map | Đủ | Tự dò service, database, queue, external; luồng bất đồng bộ; số request, lỗi, avg/p95 từng node; lọc theo tên và lỗi; dạng list và graph | – | 1.1 |
 | 6 | Log | Một phần | Tìm trong nội dung log, lọc service/severity/trace/span, Live Tail | Lọc attribute và request ID, ngôn ngữ truy vấn, saved query, thống kê, log pattern | 1.3, 2.2 |
 | 7 | Tương quan (correlation) | Một phần | Log ↔ trace, metric → trace (exemplar), incident → trace/log | Trace → incident/issue, request ID, deployment, trang chi tiết service | 1.4, 4.1 |
@@ -43,8 +43,8 @@ Số mục (§) theo yêu cầu gốc.
 | 3 | ~~Consumer bị vẽ thành đang gọi queue~~ (đã sửa) | [span_analysis.go](../../backend/internal/domain/telemetry/span_analysis.go) | 1.1 |
 | 4 | ~~Service map bỏ sót HTTP 5xx có status `UNSET`, lệch với trang Performance~~ (đã sửa) | [list_topology.sql](../../backend/internal/storage/clickhouse/analytics/sql/list_topology.sql) | 1.1 |
 | 5 | ~~Ô lọc service gửi truy vấn mỗi phím, mất ô nhập khi tải, phải khớp cả tên~~ (đã sửa) | [topology/page.tsx](../../frontend/src/features/topology/page.tsx) | 1.1 |
-| 6 | Lọc trace "OK" bỏ sót span `UNSET`, trạng thái mặc định của OpenTelemetry | [traces.go](../../backend/internal/storage/clickhouse/traces/traces.go) | 1.2 |
-| 7 | Cột "Slowest" hiện p95 | [trace-flow.tsx](../../frontend/src/features/traces/trace-flow.tsx) | 1.2 |
+| 6 | ~~Lọc trace "OK" bỏ sót span `UNSET`, trạng thái mặc định của OpenTelemetry~~ (đã sửa) | [traces.go](../../backend/internal/storage/clickhouse/traces/traces.go) | 1.2 |
+| 7 | ~~Cột "Slowest" hiện p95~~ (đã sửa) | [trace-flow.tsx](../../frontend/src/features/traces/trace-flow.tsx) | 1.2 |
 | 8 | Biểu đồ metric trộn các series khác attribute vào một đường; counter cộng dồn bị vẽ thô | [metrics/page.tsx](../../frontend/src/features/metrics/page.tsx) | 2.1 |
 | 9 | Phát hiện dependency chậm chỉ cần 2 call hiện tại và 3 call nền, dễ báo nhầm | [detection.go](../../backend/internal/storage/clickhouse/detection/detection.go) | 2.4 |
 | 10 | ~~Tài liệu mô tả số liệu retry mà code không có~~ (đã sửa) | [FLOW.md](../FLOW.md#ingestion-contract) | 0.1 |
@@ -110,11 +110,11 @@ Xong khi: chuỗi A → B → database và A → queue → C vẽ đúng chiều
 
 **1.2 Trace explorer (M)**
 
-- [ ] Danh sách có tên operation gốc
-- [ ] "OK" nghĩa là trace không có span lỗi (lỗi 6); sửa cột "Slowest" (lỗi 7)
-- [ ] Lọc theo attribute; index ClickHouse đã có sẵn, còn thiếu API
-- [ ] Nút lọc nhanh trace chậm và trace lỗi
-- [ ] Đánh dấu critical path trên waterfall
+- [x] Danh sách có tên operation gốc
+- [x] "OK" nghĩa là trace không có span lỗi (lỗi 6); sửa cột "Slowest" (lỗi 7)
+- [x] Lọc theo attribute; index ClickHouse đã có sẵn, còn thiếu API
+- [x] Nút lọc nhanh trace chậm và trace lỗi
+- [x] Đánh dấu critical path trên waterfall
 
 Xong khi: tìm được trace chậm theo một attribute, thấy ngay span gây chậm.
 

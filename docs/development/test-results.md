@@ -2,6 +2,22 @@
 
 Lượt mới nhất ở trên cùng. Mỗi lượt ghi bản code, cấu hình, kết quả, phần chưa chạy và giới hạn đã biết.
 
+## 2026-12-11: mục 1.2 (máy local)
+
+**Bản code:** `a0d947c` cộng các thay đổi chưa commit của mục 1.2, Go 1.26.12 và `golang.org/x/net` v0.64.0.
+
+**Cấu hình:** như lượt 2026-12-08, Go 1.26.12.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Format, giới hạn 300 dòng, vet, staticcheck | Sạch |
+| govulncheck | Code không gọi tới lỗ hổng nào; trước đó Go 1.26.11 có 5 lỗ hổng thư viện chuẩn, `x/net` v0.62.0 có 1 |
+| Go unit test | Qua |
+| Integration ClickHouse (gói `traces` và `analytics`) | Qua |
+| Integration PostgreSQL | 4 test timeout khi `DROP DATABASE` trên Docker Desktop Windows; không liên quan tới thay đổi, đã qua trên CI |
+| Frontend: kiểm tra kiểu, unit test, build | 215/215 |
+| Playwright (bản build, backend thật) | 41/41; một test hết giờ lúc đăng nhập khi máy tải nặng, chạy lại thì qua |
+
 ## 2026-12-11: CI
 
 **Bản code:** `c4936f1` trên nhánh `feat/ingestion-topology-health`, gồm mục 0.1 và 1.1 trong [lộ trình](implementation-roadmap.md).

@@ -30,6 +30,8 @@ export type TraceSummary = {
   ended_at: string;
   duration_nanos: number;
   root_service: string;
+  /** Name of the trace's first root span: the request that started it. */
+  root_operation: string;
   span_count: number;
   error_count: number;
 };
@@ -185,13 +187,8 @@ export type IncidentAnalysis = {
 
 /** A node of a single trace carries only its error count. */
 export type TopologyNode = {
-  id: string;
-  type: string;
-  name: string;
-  request_count?: number;
-  error_count?: number;
-  average_latency_nanos?: number;
-  p95_latency_nanos?: number;
+  id: string; type: string; name: string;
+  request_count?: number; error_count?: number; average_latency_nanos?: number; p95_latency_nanos?: number;
 };
 export type TopologyEdge = {
   source_node_id: string;
