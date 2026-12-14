@@ -101,3 +101,17 @@ describe("analyzeTraceInsights", () => {
     expect(insights.some((ins) => ins.title.includes("retry failure pattern"))).toBe(true);
   });
 });
+
+describe("slowest step insight", () => {
+  it("names the span the request waited on, not the root that only waits", () => {
+    const at = (ms: number) => new Date(Date.parse("2026-11-04T00:00:00Z") + ms).toISOString();
+    const span = (id: string, parent: string | undefined, start: number, end: number, service: string): Span => ({
+      trace_id: "t1", span_id: id, parent_span_id: parent, name: id, service_name: service, started_at: at(start), ended_at: at(end),
+      status_code: "OK", attributes: {}, resource_attributes: {}, events: [], links: [],
+    });
+    const model = buildTrace([span("root", undefined, 0, 1000, "web"), span("query", "root", 100, 900, "orders")]);
+    const insight = analyzeTraceInsights(model).find((item) => item.spanId);
+    expect(insight?.spanId).toBe("query");
+    expect(insight?.title).toBe("Slowest step: 800 ms (80% of the trace) in orders");
+  });
+});

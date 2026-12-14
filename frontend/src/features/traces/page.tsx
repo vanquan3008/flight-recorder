@@ -16,6 +16,7 @@ import {
   formatTime,
   useTimeWindow,
 } from "../../shared/ui";
+import { QuickFilters } from "./quick-filters";
 import { useTracesQuery } from "./use-traces-query";
 
 const normalizeDuration = (value: string) => {
@@ -31,6 +32,7 @@ export function TracesPage() {
   const service = params.get("service") || "";
   const operation = params.get("operation") || "";
   const status = params.get("status") || "";
+  const attributes = params.getAll("attribute").filter(Boolean);
   const traceId = params.get("traceId") || "";
   const minDuration = params.get("minDuration") || "";
   const maxDuration = params.get("maxDuration") || "";
@@ -41,6 +43,7 @@ export function TracesPage() {
       service: service || undefined,
       operation: operation || undefined,
       status: status || undefined,
+      attributes,
       traceId: traceId || undefined,
       minDuration: minDuration || undefined,
       maxDuration: maxDuration || undefined,
@@ -55,8 +58,8 @@ export function TracesPage() {
     },
   );
 
-  const filterKey = `${service}|${operation}|${status}|${traceId}|${minDuration}|${maxDuration}|${pagination.pageSize}`;
-  const hasActiveFilters = Boolean(service || operation || status || traceId || minDuration || maxDuration);
+  const filterKey = `${service}|${operation}|${status}|${attributes.join("&")}|${traceId}|${minDuration}|${maxDuration}|${pagination.pageSize}`;
+  const hasActiveFilters = Boolean(service || operation || status || attributes.length || traceId || minDuration || maxDuration);
 
   const clearFilters = () => {
     const next = new URLSearchParams();
@@ -100,10 +103,17 @@ export function TracesPage() {
             defaultValue={operation}
           />
           <select name="status" aria-label="Filter by status" defaultValue={status}>
-            <option value="">All statuses</option>
-            <option value="ERROR">ERROR</option>
-            <option value="OK">OK</option>
+            <option value="">All traces</option>
+            <option value="ERROR">With errors</option>
+            <option value="OK">Without errors</option>
           </select>
+          <input
+            name="attribute"
+            placeholder="Attribute (key=value)"
+            aria-label="Filter by attribute"
+            title="A span or resource attribute, such as http.route=/checkout"
+            defaultValue={attributes[0] ?? ""}
+          />
           <input
             name="traceId"
             placeholder="Trace ID"
@@ -138,6 +148,7 @@ export function TracesPage() {
             </button>
           )}
         </form>
+        <QuickFilters from={window.from} to={window.to} service={service} />
       </div>
       <Panel
         title="Recent traces"
@@ -165,10 +176,11 @@ export function TracesPage() {
               <>No traces match those filters. <Link to={contextURL("/overview", search, true)}>Review the setup steps.</Link></>
             )
           }
-          headers={["Started", "Service", "Duration", "Spans", "Errors", "Trace ID", ""]}
+          headers={["Started", "Service", "Operation", "Duration", "Spans", "Errors", "Trace ID", ""]}
           rows={traces.map((trace) => [
             formatTime(trace.started_at),
             trace.root_service,
+            <span key={`op-${trace.trace_id}`} className="block max-w-72 truncate" title={trace.root_operation}>{trace.root_operation || "—"}</span>,
             formatDuration(trace.duration_nanos),
             trace.span_count,
             <Badge key={`stat-${trace.trace_id}`} value={trace.error_count ? "ERROR" : "OK"} />,

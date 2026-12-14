@@ -759,6 +759,18 @@
                 {
                   "key": "limit",
                   "value": "10"
+                },
+                {
+                  "key": "status",
+                  "value": "ERROR",
+                  "description": "OK for traces without a failed span, ERROR for traces with one. A span fails with an ERROR status or an HTTP 5xx response.",
+                  "disabled": true
+                },
+                {
+                  "key": "attribute",
+                  "value": "db.system=postgresql",
+                  "description": "key=value that one matching span carries, as a span or resource attribute. Repeat for up to 5.",
+                  "disabled": true
                 }
               ]
             }

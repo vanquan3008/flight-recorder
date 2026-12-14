@@ -107,6 +107,8 @@ type TraceInsight = {
   type: "error" | "warning" | "info";
   title: string;
   description: string;
+  /** The span the insight is about, for a link that opens it. */
+  spanId?: string;
 };
 
 /**
@@ -159,17 +161,17 @@ export function analyzeTraceInsights(model: TraceModel): TraceInsight[] {
     }
   }
 
-  // Highlight if one span dominated >75% of the total request time
-  if (model.rows.length > 1 && model.totalMs > 1000) {
-    const slowest = [...model.rows].sort((a, b) => b.durationMs - a.durationMs)[0];
-    if (slowest && slowest.durationMs / model.totalMs >= 0.75) {
-      const info = getSpanDisplayInfo(slowest.span);
-      insights.push({
-        type: "warning",
-        title: `Latency bottleneck: ${formatMs(slowest.durationMs)} (${Math.round((slowest.durationMs / model.totalMs) * 100)}% of total)`,
-        description: `Span "${info.displayName}" in ${slowest.span.service_name} accounted for the majority of the request duration.`,
-      });
-    }
+  // The longest span is usually the root, which only waits on the others. The span with the most of
+  // its own time on the critical path is the one whose speed-up would shorten the request most.
+  const [bottleneckID, ownMs = 0] = [...model.critical].sort((left, right) => right[1] - left[1])[0] ?? [];
+  const bottleneck = model.rows.find((row) => row.span.span_id === bottleneckID);
+  if (bottleneck && model.rows.length > 1 && ownMs > 0) {
+    insights.push({
+      type: "warning",
+      title: `Slowest step: ${formatMs(ownMs)} (${Math.round((ownMs / model.totalMs) * 100)}% of the trace) in ${bottleneck.span.service_name}`,
+      description: `The request waited on "${getSpanDisplayInfo(bottleneck.span).displayName}" for this long, not counting its child spans. Shortening it would shorten the trace; spans off the critical path would not.`,
+      spanId: bottleneck.span.span_id,
+    });
   }
 
   return insights;

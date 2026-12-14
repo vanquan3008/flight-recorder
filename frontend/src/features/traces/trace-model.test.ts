@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Span } from "../../shared/types";
-import { axisTicks, buildTrace, formatMs, percentile, selfTimeMs, timeMs, visibleRows } from "./trace-model";
+import { axisTicks, buildTrace, formatMs, isError, percentile, selfTimeMs, timeMs, visibleRows } from "./trace-model";
 
 const base = Date.parse("2026-10-01T00:00:00Z");
 const span = (id: string, service: string, startMs: number, endMs: number, extra: Partial<Span> = {}): Span => ({
@@ -118,5 +118,36 @@ describe("axis helpers", () => {
   });
   it("formats durations at readable scales", () => {
     expect([formatMs(0), formatMs(0.25), formatMs(12.34), formatMs(250), formatMs(1500), formatMs(12_000)]).toEqual(["0 ms", "250 µs", "12.3 ms", "250 ms", "1.50 s", "12.0 s"]);
+  });
+});
+
+describe("critical path", () => {
+  it("follows the work the request waited on and gives each span its own time on it", () => {
+    // gateway waits on order, which waits on db and then on cache.
+    expect(Object.fromEntries(buildTrace(request).critical)).toEqual({ gw: 40, order: 27, db: 175, cache: 8 });
+  });
+
+  it("leaves out work that ran alongside a longer span", () => {
+    const model = buildTrace([
+      span("root", "api", 0, 100),
+      span("slow", "api", 0, 80, { parent_span_id: "root" }),
+      span("parallel", "api", 10, 60, { parent_span_id: "root" }),
+      span("after", "api", 85, 95, { parent_span_id: "root" }),
+    ]);
+    expect(Object.fromEntries(model.critical)).toEqual({ root: 10, slow: 80, after: 10 });
+  });
+
+  it("survives a parent cycle", () => {
+    const model = buildTrace([span("a", "api", 0, 10, { parent_span_id: "b" }), span("b", "api", 0, 10, { parent_span_id: "a" })]);
+    expect(model.critical.size).toBe(0);
+  });
+});
+
+describe("isError", () => {
+  it("counts an HTTP 5xx with an unset status, like the trace list", () => {
+    expect(isError(span("a", "api", 0, 1, { status_code: "UNSET", attributes: { "http.response.status_code": "503" } }))).toBe(true);
+    expect(isError(span("b", "api", 0, 1, { status_code: "UNSET", attributes: { "http.status_code": 502 } }))).toBe(true);
+    expect(isError(span("c", "api", 0, 1, { status_code: "UNSET", attributes: { "http.response.status_code": "404" } }))).toBe(false);
+    expect(isError(span("d", "api", 0, 1, { status_code: "ERROR" }))).toBe(true);
   });
 });

@@ -24,6 +24,11 @@ export type TraceModel = {
   nodes: TopologyNode[];
   edges: TopologyEdge[];
   errors: number;
+  /**
+   * The spans the request waited on, with each one's own time on that path in milliseconds. Shortening
+   * any other span would not make the trace finish sooner.
+   */
+  critical: Map<string, number>;
   /** Spans whose parent was never received, so their subtree is attached at the root. */
   orphans: number;
 };
@@ -41,7 +46,12 @@ function spanDurationMs(span: Span): number {
   return Math.max(timeMs(span.ended_at) - timeMs(span.started_at), 0);
 }
 
-export const isError = (span: Span) => span.status_code === "ERROR";
+/** A span failed with an ERROR status or an HTTP 5xx response: the rule the trace list counts errors by. */
+export function isError(span: Span): boolean {
+  const attributes = (span.attributes ?? {}) as Record<string, unknown>;
+  const code = String(attributes["http.response.status_code"] ?? attributes["http.status_code"] ?? "");
+  return span.status_code === "ERROR" || /^5\d\d$/.test(code);
+}
 
 /** Linear-interpolated percentile, as PostgreSQL percentile_cont computes it. */
 export function percentile(values: number[], fraction: number): number {
@@ -66,6 +76,32 @@ export function selfTimeMs(start: number, duration: number, children: { start: n
     }
   }
   return Math.max(duration - covered, 0);
+}
+
+/**
+ * Walks back from the end of each span: the child that finished last before that point is on the path,
+ * then the one that finished last before it started, and so on. What the children leave uncovered is
+ * the span's own time on the path. Top-level spans are children of the whole trace.
+ */
+function criticalPath(children: Map<string, Span[]>, start: (span: Span) => number, duration: (span: Span) => number, first: number, last: number): Map<string, number> {
+  const end = (span: Span) => start(span) + duration(span);
+  const onPath = new Map<string, number>();
+  const walk = (parent: string, from: number, until: number): number => {
+    let cursor = until, own = 0;
+    const latestFirst = [...(children.get(parent) ?? [])].sort((left, right) => end(right) - end(left));
+    for (const child of latestFirst) {
+      if (cursor <= from) break;
+      if (onPath.has(child.span_id) || start(child) >= cursor || end(child) <= from) continue;
+      const childEnd = Math.min(end(child), cursor), childStart = Math.max(start(child), from);
+      own += cursor - childEnd;
+      onPath.set(child.span_id, 0); // claimed before the walk, so a parent cycle cannot revisit it
+      onPath.set(child.span_id, walk(child.span_id, childStart, childEnd));
+      cursor = childStart;
+    }
+    return own + Math.max(cursor - from, 0);
+  };
+  walk("", first, last);
+  return onPath;
 }
 
 export function buildTrace(spans: Span[]): TraceModel {
@@ -146,7 +182,7 @@ export function buildTrace(spans: Span[]): TraceModel {
   const services = [...stats.values()].sort((left, right) => left.index - right.index);
 
   return {
-    rows, totalMs, services, errors: spans.filter(isError).length, orphans: spans.filter((span) => span.parent_span_id && !ids.has(span.parent_span_id)).length,
+    rows, totalMs, services, errors: spans.filter(isError).length, critical: criticalPath(children, start, duration, first, last), orphans: spans.filter((span) => span.parent_span_id && !ids.has(span.parent_span_id)).length,
     nodes: services.map((service) => ({ id: service.name, name: service.name, type: "service", error_count: service.errors })),
     edges: [...hops.values()].map((hop) => ({
       source_node_id: hop.from, target_node_id: hop.to, kind: "calls", call_count: hop.durations.length, error_count: hop.errors,

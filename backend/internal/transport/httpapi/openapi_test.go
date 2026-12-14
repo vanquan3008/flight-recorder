@@ -85,7 +85,7 @@ func TestOpenAPIQueryParametersMatchHandlerFilters(t *testing.T) {
 		}
 	}
 
-	assertParameters("/api/v1/traces", "get", "limit", "cursor", "from", "to", "service", "operation", "status", "traceId", "minDuration", "maxDuration")
+	assertParameters("/api/v1/traces", "get", "limit", "cursor", "from", "to", "service", "operation", "status", "attribute", "traceId", "minDuration", "maxDuration")
 	assertParameters("/api/v1/logs", "get", "limit", "cursor", "from", "to", "service", "severity", "traceId", "spanId", "search")
 	assertParameters("/api/v1/incidents", "get", "limit", "cursor", "from", "to", "service", "severity", "status")
 	assertParameters("/api/v1/topology", "get", "from", "to", "service")

@@ -1,3 +1,5 @@
+-- One row per edge, plus one per target (with no source) totalling the calls into it.
+-- Trace IDs prefer failing traces.
 SELECT
     source_type,
     source_name,
@@ -13,6 +15,7 @@ SELECT
         groupUniqArray(5)(trace_id)
     )), 1, 5) AS trace_ids
 FROM (
+    -- 1. Service to service: a span continues (parent) or links to (async) a span of another service.
     SELECT
         'service' AS source_type,
         parent.service_name AS source_name,
@@ -25,6 +28,7 @@ FROM (
     FROM (
         SELECT
             trace_id, service_name, request_failed, duration_ns,
+            -- A consumer that its producer reaches through the queue (part 2) gets no direct edge.
             if(span_kind = 5 AND dependency_type = 'queue', dependency_name, '') AS consumed_queue,
             arrayJoin(arrayConcat(
                 if(parent_span_id = '', [], [(cityHash64(trace_id, parent_span_id), 'service')]),
@@ -55,6 +59,7 @@ FROM (
 
     UNION ALL
 
+    -- 2. Service to dependency, turned around for a consumer: queue to service.
     SELECT
         if(consumed, 'queue', 'service'),
         if(consumed, dependency_name, service_name),
@@ -68,6 +73,7 @@ FROM (
         SELECT
             service_name, dependency_type, dependency_name, trace_id, request_failed, duration_ns,
             span_kind = 5 AND dependency_type = 'queue' AS consumed,
+            -- An external call to a host that is itself a service becomes a service edge.
             NOT {every_edge:Bool}
                 AND dependency_type = 'external'
                 AND dependency_name != service_name
@@ -80,6 +86,7 @@ FROM (
         WHERE %s
           AND dependency_type != ''
           AND dependency_name != ''
+          -- An external call answered by a server span is drawn by part 1 already.
           AND (
               {every_edge:Bool}
               OR dependency_type != 'external'

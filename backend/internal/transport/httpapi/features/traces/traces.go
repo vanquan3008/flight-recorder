@@ -3,12 +3,10 @@ package traces
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
@@ -43,7 +41,7 @@ func New(backend Backend, logger *slog.Logger) *Handler {
 
 func (handler *Handler) Routes() []api.Route {
 	return []api.Route{
-		{Path: "/api/v1/traces", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"traces"}, OperationID: "listTraces", Query: []string{"Limit", "Cursor", "TraceListFrom", "To", "Service", "Operation", "Status", "TraceID", "MinDuration", "MaxDuration"}, Handler: handler.list, Response: openapi.Page[query.TraceSummary]()},
+		{Path: "/api/v1/traces", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"traces"}, OperationID: "listTraces", Query: []string{"Limit", "Cursor", "TraceListFrom", "To", "Service", "Operation", "TraceStatus", "Attribute", "TraceID", "MinDuration", "MaxDuration"}, Handler: handler.list, Response: openapi.Page[query.TraceSummary]()},
 		{Path: "/api/v1/traces/{traceID}", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"traces"}, OperationID: "getTrace", Query: []string{"SpanLimit", "Cursor"}, Handler: handler.get, Response: openapi.Object[traceResponse]()},
 	}
 }
@@ -125,37 +123,4 @@ func parseSpanPage(request *http.Request) (int, render.PageCursor, error) {
 		return 0, render.PageCursor{}, parseError
 	}
 	return limit, cursor, nil
-}
-
-func parseFilter(request *http.Request) (query.TraceFilter, render.PageCursor, error) {
-	values := request.URL.Query()
-	limit, parseError := render.ParsePageSize(values.Get("limit"))
-	if parseError != nil {
-		return query.TraceFilter{}, render.PageCursor{}, parseError
-	}
-	from, to, parseError := render.ParseTimeRange(values)
-	if parseError != nil {
-		return query.TraceFilter{}, render.PageCursor{}, parseError
-	}
-	minimumDuration, parseError := render.ParseDurationNanos(values.Get("minDuration"))
-	if parseError != nil {
-		return query.TraceFilter{}, render.PageCursor{}, parseError
-	}
-	maximumDuration, parseError := render.ParseDurationNanos(values.Get("maxDuration"))
-	if parseError != nil {
-		return query.TraceFilter{}, render.PageCursor{}, parseError
-	}
-	if minimumDuration != nil && maximumDuration != nil && *minimumDuration > *maximumDuration {
-		return query.TraceFilter{}, render.PageCursor{}, errors.New("minDuration must not exceed maxDuration")
-	}
-	cursor, parseError := render.ParsePageCursor(values.Get("cursor"), render.ValidTraceID)
-	if parseError != nil {
-		return query.TraceFilter{}, render.PageCursor{}, parseError
-	}
-	cursor.ID = strings.ToLower(cursor.ID)
-	traceID, parseError := render.QueryTraceID(values)
-	if parseError != nil {
-		return query.TraceFilter{}, render.PageCursor{}, parseError
-	}
-	return query.TraceFilter{Service: values.Get("service"), Operation: values.Get("operation"), Status: values.Get("status"), TraceID: traceID, From: from, To: to, MinDurationNs: minimumDuration, MaxDurationNs: maximumDuration, Limit: limit}, cursor, nil
 }

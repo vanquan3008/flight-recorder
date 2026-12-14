@@ -28,6 +28,7 @@ type traceSummaryRow struct {
 	CursorAt      time.Time `ch:"cursor_at"`
 	DurationNanos int64     `ch:"duration_nanos"`
 	RootService   string    `ch:"root_service"`
+	RootOperation string    `ch:"root_operation"`
 	SpanCount     int64     `ch:"span_count"`
 	ErrorCount    int64     `ch:"error_count"`
 }
@@ -38,8 +39,9 @@ type tracePageRow struct {
 }
 
 // ListTraces returns up to Limit+1 traces ordered by their latest matching span.
-// Without a duration filter the page is chosen from matching spans first and
-// only its traces are summarized; a duration filter needs every match summarized.
+// Without a test of the whole trace (duration or status) the page is chosen from
+// matching spans first and only its traces are summarized; such a test needs
+// every match summarized.
 func (store *Traces) ListTraces(ctx context.Context, projectID string, filter query.TraceFilter) ([]query.TraceSummary, error) {
 	if filter.Limit < 1 || filter.Limit > 1000 {
 		return nil, errors.New("trace limit must be between 1 and 1000")
@@ -51,8 +53,8 @@ func (store *Traces) ListTraces(ctx context.Context, projectID string, filter qu
 	matching := client.AddTime(append([]string{}, where...), parameters, "started_at", "from", ">=", client.MaxTime(filter.From, filter.Since))
 	matching = client.AddTime(matching, parameters, "started_at", "to", "<=", filter.To)
 	matching = client.AddEquals(matching, parameters, [3]string{"service_name", "service", filter.Service},
-		[3]string{"span_name", "operation", filter.Operation}, [3]string{"status_code", "status", filter.Status},
-		[3]string{"trace_id", "trace", filter.TraceID})
+		[3]string{"span_name", "operation", filter.Operation}, [3]string{"trace_id", "trace", filter.TraceID})
+	matching = append(matching, attributeConditions(filter.Attributes, parameters)...)
 	cursorHaving := ""
 	if !filter.Before.IsZero() {
 		cursorHaving = "HAVING (last_match, trace_id) < ({before:DateTime64(9, 'UTC')}, {cursor:String})"
@@ -69,23 +71,48 @@ func (store *Traces) ListTraces(ctx context.Context, projectID string, filter qu
 	if !filter.To.IsZero() {
 		summaryWhere = client.AddTime(summaryWhere, parameters, "s.started_at", "summary_to", "<=", filter.To.Add(traceSummaryLookaround))
 	}
-	if filter.MinDurationNs == nil && filter.MaxDurationNs == nil {
+	having := wholeTraceConditions(filter, parameters)
+	if len(having) == 0 {
 		return store.summarizeTracePage(ctx, fmt.Sprintf(traceMatchPageSQL, page, client.FinalSettings), summaryWhere, parameters)
-	}
-	having := []string{}
-	if filter.MinDurationNs != nil {
-		having = append(having, "duration_nanos >= {min_duration:Int64}")
-		parameters["min_duration"] = strconv.FormatInt(*filter.MinDurationNs, 10)
-	}
-	if filter.MaxDurationNs != nil {
-		having = append(having, "duration_nanos <= {max_duration:Int64}")
-		parameters["max_duration"] = strconv.FormatInt(*filter.MaxDurationNs, 10)
 	}
 	rows, err := client.QueryRows[traceSummaryRow](ctx, store.client, fmt.Sprintf(tracesByDurationSQL, traceSummaryColumns, page, strings.Join(summaryWhere, " AND "), strings.Join(having, " AND "), client.FinalSettings), parameters)
 	if err != nil {
 		return nil, err
 	}
 	return traceSummaries(rows), nil
+}
+
+// attributeConditions match spans that carry each attribute themselves or on their resource. Bloom
+// filter indexes on the keys and values of both maps let ClickHouse skip the granules without them.
+func attributeConditions(attributes []query.Attribute, parameters map[string]string) []string {
+	conditions := make([]string, 0, len(attributes))
+	for index, attribute := range attributes {
+		key, value := "attribute_key_"+strconv.Itoa(index), "attribute_value_"+strconv.Itoa(index)
+		parameters[key], parameters[value] = attribute.Key, attribute.Value
+		conditions = append(conditions, fmt.Sprintf(
+			"(span_attributes[{%[1]s:String}] = {%[2]s:String} OR resource_attributes[{%[1]s:String}] = {%[2]s:String})", key, value))
+	}
+	return conditions
+}
+
+// wholeTraceConditions test a trace summary, for the filters that depend on all of a trace's spans.
+func wholeTraceConditions(filter query.TraceFilter, parameters map[string]string) []string {
+	conditions := []string{}
+	if filter.MinDurationNs != nil {
+		conditions = append(conditions, "duration_nanos >= {min_duration:Int64}")
+		parameters["min_duration"] = strconv.FormatInt(*filter.MinDurationNs, 10)
+	}
+	if filter.MaxDurationNs != nil {
+		conditions = append(conditions, "duration_nanos <= {max_duration:Int64}")
+		parameters["max_duration"] = strconv.FormatInt(*filter.MaxDurationNs, 10)
+	}
+	switch filter.Status {
+	case query.TraceStatusError:
+		conditions = append(conditions, "error_count > 0")
+	case query.TraceStatusOK:
+		conditions = append(conditions, "error_count = 0")
+	}
+	return conditions
 }
 
 func (store *Traces) summarizeTracePage(ctx context.Context, page string, summaryWhere []string, parameters map[string]string) ([]query.TraceSummary, error) {
@@ -120,7 +147,7 @@ func traceSummaries(rows []traceSummaryRow) []query.TraceSummary {
 	for _, row := range rows {
 		traces = append(traces, query.TraceSummary{
 			TraceID: row.TraceID, StartedAt: row.StartedAt, EndedAt: row.EndedAt, CursorAt: row.CursorAt,
-			DurationNanos: row.DurationNanos, RootService: row.RootService, SpanCount: int(row.SpanCount), ErrorCount: int(row.ErrorCount),
+			DurationNanos: row.DurationNanos, RootService: row.RootService, RootOperation: row.RootOperation, SpanCount: int(row.SpanCount), ErrorCount: int(row.ErrorCount),
 		})
 	}
 	return traces
