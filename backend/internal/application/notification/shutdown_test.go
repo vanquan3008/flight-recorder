@@ -63,7 +63,7 @@ func TestDispatchRecordsTheOutcomeEvenAfterShutdownCancelsTheContext(t *testing.
 			service := NewService(store, slog.Default())
 			service.client = &http.Client{Transport: test.transport(cancel)}
 
-			service.dispatch(ctx, "delivery-1", notificationdomain.WebhookRecord{ID: "webhook-1", URL: "https://hooks.example/x", Secret: "secret"}, []byte("{}"), "project-1")
+			service.dispatchWithAttempt(ctx, "delivery-1", 0, notificationdomain.WebhookRecord{ID: "webhook-1", URL: "https://hooks.example/x", Secret: "secret"}, []byte("{}"), "project-1")
 
 			store.mu.Lock()
 			defer store.mu.Unlock()

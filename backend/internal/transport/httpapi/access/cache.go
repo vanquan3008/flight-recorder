@@ -10,7 +10,7 @@ type cacheEntry[V any] struct {
 	loadedAt time.Time
 }
 
-// ttlCache spares the database repeated lookups of the same project, role or environment list within
+// ttlCache spares the database repeated lookups of the same project or environment list within
 // a short TTL. A full cache starts over instead of evicting entries one by one: every entry is cheap
 // to reload, and a bounded map keeps memory flat however many projects callers name. A nil cache
 // stores nothing, so every lookup goes to the database.
@@ -79,8 +79,4 @@ func (cache *ttlCache[V]) forgetWhere(match func(V) bool) {
 			delete(cache.entries, key)
 		}
 	}
-}
-
-func roleCacheKey(projectID, userID string) string {
-	return projectID + ":" + userID
 }

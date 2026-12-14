@@ -100,7 +100,7 @@ func (guard *Guard) principalFor(responseWriter http.ResponseWriter, request *ht
 	}
 	role := auth.RoleOwner
 	if !user.PlatformAdmin {
-		if role, found = guard.roleFor(responseWriter, request, project.ID, user.ID, now); !found {
+		if role, found = guard.roleFor(responseWriter, request, project.ID, user.ID); !found {
 			return auth.Principal{}, false
 		}
 	}
@@ -136,18 +136,12 @@ func (guard *Guard) projectFor(responseWriter http.ResponseWriter, request *http
 	return project, true
 }
 
-func (guard *Guard) roleFor(responseWriter http.ResponseWriter, request *http.Request, projectID, userID string, now time.Time) (string, bool) {
-	key := roleCacheKey(projectID, userID)
-	if role, cached := guard.roles.get(key, now); cached {
-		guard.metrics.ObserveAuthCache("role", "hit")
-		return role, true
-	}
-	guard.metrics.ObserveAuthCache("role", "miss")
+func (guard *Guard) roleFor(responseWriter http.ResponseWriter, request *http.Request, projectID, userID string) (string, bool) {
+	// Membership grants must reflect revocations committed on any replica.
 	role, roleError := guard.store.MemberRole(request.Context(), projectID, userID)
 	if roleError != nil {
 		guard.errors.Internal(responseWriter, request, "get member role", roleError)
 		return "", false
 	}
-	guard.roles.put(role, now, key)
 	return role, true
 }

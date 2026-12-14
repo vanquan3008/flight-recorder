@@ -48,6 +48,8 @@ type Route struct {
 	Streaming bool
 	// LogQuery routes read logs from ClickHouse and take slots from their own pool.
 	LogQuery bool
+	// TelemetryQuery routes may wait for ClickHouse; metadata keeps a separate pool.
+	TelemetryQuery bool
 	// Query and Headers name reusable OpenAPI parameters.
 	Query    []string
 	Headers  []string

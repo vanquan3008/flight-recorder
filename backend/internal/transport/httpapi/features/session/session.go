@@ -29,8 +29,8 @@ type Backend interface {
 	sessionapp.CredentialReader
 	sessionapp.PasswordStore
 	api.MembershipLister
-	CreateSession(ctx context.Context, userID, userAgent string) (string, auth.Session, error)
-	RefreshSession(context.Context, string) (string, auth.User, error)
+	CreateSession(ctx context.Context, userID, userAgent string, lifetime time.Duration) (string, auth.Session, error)
+	RefreshSession(context.Context, string, time.Duration, func(auth.User) error) (string, auth.User, auth.Session, error)
 	RevokeSession(context.Context, string) error
 	GetUser(context.Context, string) (auth.User, error)
 	RecordLogin(context.Context, string) error
@@ -117,18 +117,35 @@ func (handler *Handler) login(responseWriter http.ResponseWriter, request *http.
 		handler.errors.Internal(responseWriter, request, "authenticate", loginError)
 		return
 	}
-	refresh, _, sessionError := handler.backend.CreateSession(request.Context(), user.ID, request.UserAgent())
+	view, ok := handler.sessionFor(responseWriter, request, user, true)
+	if !ok {
+		return
+	}
+	refresh, session, sessionError := handler.backend.CreateSession(request.Context(), user.ID, request.UserAgent(), handler.config.RefreshTokenTTL)
 	if handler.errors.Identity(responseWriter, request, "create session", sessionError) {
 		return
 	}
 	if recordError := handler.backend.RecordLogin(request.Context(), user.ID); recordError != nil {
 		handler.logger.Warn("record login", "error", recordError)
 	}
-	handler.writeSession(responseWriter, request, user, refresh)
+	handler.setRefreshCookie(responseWriter, request, refresh, session.ExpiresAt)
+	render.WriteJSON(responseWriter, http.StatusOK, view)
 }
 
 func (handler *Handler) refresh(responseWriter http.ResponseWriter, request *http.Request, _ auth.Principal) {
-	next, user, refreshError := handler.backend.RefreshSession(request.Context(), refreshToken(request))
+	var view sessionView
+	preparationError := errors.New("session response preparation failed")
+	next, _, session, refreshError := handler.backend.RefreshSession(request.Context(), refreshToken(request), handler.config.RefreshTokenTTL, func(user auth.User) error {
+		var ok bool
+		view, ok = handler.sessionFor(responseWriter, request, user, true)
+		if !ok {
+			return preparationError
+		}
+		return nil
+	})
+	if errors.Is(refreshError, preparationError) {
+		return // sessionFor has already written the error; the old token was not rotated.
+	}
 	if errors.Is(refreshError, auth.ErrSessionNotFound) {
 		// Leave the cookie alone: when tabs refresh at once, the losing request carries the
 		// token another request just rotated, and the browser may already hold its successor.
@@ -138,7 +155,8 @@ func (handler *Handler) refresh(responseWriter http.ResponseWriter, request *htt
 	if handler.errors.Identity(responseWriter, request, "refresh session", refreshError) {
 		return
 	}
-	handler.writeSession(responseWriter, request, user, next)
+	handler.setRefreshCookie(responseWriter, request, next, session.ExpiresAt)
+	render.WriteJSON(responseWriter, http.StatusOK, view)
 }
 
 func (handler *Handler) logout(responseWriter http.ResponseWriter, request *http.Request, _ auth.Principal) {
@@ -188,16 +206,6 @@ func (handler *Handler) changePassword(responseWriter http.ResponseWriter, reque
 	if view, ok := handler.sessionFor(responseWriter, request, user, true); ok {
 		render.WriteJSON(responseWriter, http.StatusOK, view)
 	}
-}
-
-// writeSession answers a sign-in or refresh with a new access token and the rotated refresh cookie.
-func (handler *Handler) writeSession(responseWriter http.ResponseWriter, request *http.Request, user auth.User, refresh string) {
-	view, ok := handler.sessionFor(responseWriter, request, user, true)
-	if !ok {
-		return
-	}
-	handler.setRefreshCookie(responseWriter, request, refresh)
-	render.WriteJSON(responseWriter, http.StatusOK, view)
 }
 
 // sessionFor builds what the console shows for a signed-in account. With issueToken it also mints an

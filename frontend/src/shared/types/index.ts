@@ -241,6 +241,7 @@ export type MetricExemplar = {
 
 export type MetricPoint = {
   id: string;
+  series_id: string;
   name: string;
   unit: string;
   type: string;
@@ -284,6 +285,8 @@ export type ReplayResult = {
   response_bytes: number;
   body_truncated: boolean;
 };
+
+export type ReplayOutcome = { id: string; result: ReplayResult };
 
 export type LiveIncidentEvent = {
   event_id: string;

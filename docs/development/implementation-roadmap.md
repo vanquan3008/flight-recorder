@@ -1,5 +1,7 @@
 # Kế hoạch phát triển TracePilot
 
+**Cập nhật 2026-12-13:** Checklist thực thi và trạng thái audit hiện tại nằm trong [Master Checklist — 27 hạng mục](../audit/MASTER_CHECKLIST.md#checklist-triển-khai), kèm [roadmap 6 phase](../audit/DEVELOPMENT_ROADMAP.md), [query/chịu tải](../audit/QUERY_SCALABILITY.md) và [sơ đồ hiện trạng/mục tiêu](../diagrams.html#audit-current). Phần dưới giữ lịch sử và milestone sản phẩm từ lượt trước; không dùng trạng thái đó thay cho qualification của baseline mới. Khi tạo issue, liên kết TP ID với BASE/ACCESS/ALERT/UX/AUTO/AI tương ứng.
+
 Đối chiếu yêu cầu nền tảng giám sát (observability) với code trên `develop` tại `2ae6583`, ngày 2026-12-08. Phần hiện trạng dựa trên đọc code; các lỗi ở mục 2 chưa được tái hiện trên giao diện.
 
 Mã trong ngoặc như `BASE-02`, `ALERT-01` là mục tương ứng trong [ROADMAP](../ROADMAP.md). Đánh dấu một mục ở đây thì đánh dấu luôn bên đó.

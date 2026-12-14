@@ -77,7 +77,16 @@ func (handler *Handler) replayRequest(responseWriter http.ResponseWriter, reques
 	outcome, runError := handler.replay.Run(request.Context(), replay.Command{
 		ProjectID: principal.ProjectID, EnvironmentID: principal.EnvironmentID, IncidentID: incidentID,
 		Actor: principal.Actor(), RequestID: request.Header.Get(render.RequestIDHeader), Request: captured,
+		IdempotencyKey: request.Header.Get("Idempotency-Key"),
 	})
+	if errors.Is(runError, replay.ErrIdempotencyKey) {
+		render.WriteAPIError(responseWriter, http.StatusBadRequest, "IDEMPOTENCY_KEY_REQUIRED", runError.Error())
+		return
+	}
+	if errors.Is(runError, replay.ErrIdempotencyConflict) || errors.Is(runError, replay.ErrExecutionPending) {
+		render.WriteAPIError(responseWriter, http.StatusConflict, "REPLAY_CONFLICT", runError.Error())
+		return
+	}
 	if errors.Is(runError, replay.ErrIncidentNotFound) {
 		render.WriteNotFound(responseWriter, "incident")
 		return

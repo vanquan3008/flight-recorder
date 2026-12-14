@@ -52,7 +52,7 @@ export function MetricsPage() {
   const groups = useMemo<SeriesGroup[]>(() => {
     const byKey = new Map<string, SeriesGroup>();
     for (const point of query.data?.data ?? []) {
-      const key = `${point.service}::${point.name}`;
+      const key = point.series_id || JSON.stringify([point.service, point.name, point.type, point.unit, Object.entries(point.attributes ?? {}).sort(([a], [b]) => a.localeCompare(b))]);
       const existing = byKey.get(key);
       if (existing) existing.points.push(point);
       else byKey.set(key, { key, name: point.name, service: point.service, type: point.type, unit: point.unit, points: [point] });
@@ -111,6 +111,7 @@ export function MetricsPage() {
                 <li key={group.key}>
                   <button
                     type="button"
+                    aria-label={`${group.service} ${group.name} series ${group.key}`}
                     aria-pressed={activeGroup?.key === group.key}
                     onClick={() => { setSelectedKey(group.key); setPickedExemplar(null); }}
                     className={`grid w-full gap-0.5 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
@@ -118,6 +119,7 @@ export function MetricsPage() {
                     }`}
                   >
                     <span className="truncate font-mono text-xs font-semibold text-text">{group.name}</span>
+                    <span className="truncate font-mono text-[10px] text-muted" title={JSON.stringify(group.points[0]?.attributes ?? {})}>{JSON.stringify(group.points[0]?.attributes ?? {})}</span>
                     <span className="flex items-center justify-between text-[11px] text-muted">
                       <span className="truncate">{group.service} · {group.type}</span>
                       <span className="font-mono text-[10px]">{group.points.length}</span>

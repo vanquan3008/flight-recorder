@@ -38,6 +38,57 @@ See the [storage responsibilities](DETAILS.md#application-structure) for the pac
 
 ## 1. Overview [1]
 
+### Audit baseline: current write, read and live paths
+
+Reviewed on 2026-12-13 at `d680b84`. Solid arrows below describe implementation. Planned additions are in the separate target diagram; no source behavior changed during this documentation update. Follow the [27-item checklist](audit/MASTER_CHECKLIST.md#checklist-triển-khai), [query plan](audit/QUERY_SCALABILITY.md), and [interactive diagrams](diagrams.html#audit-current).
+
+```mermaid
+flowchart TB
+  SDK["SDK / Collector"] --> AUTH["OTLP auth, admission, normalize, redact"]
+  AUTH --> EQ["Event pipeline: slots + bytes + project budgets"]
+  AUTH --> MQ["Separate metrics pipeline"]
+  EQ --> WRITE["Logs and spans in parallel; each followed by failure events"]
+  WRITE --> CH[("ClickHouse: raw telemetry, failure events, index, rollup")]
+  WRITE --> PGWRITE["After CH success: incident / issue / occurrence / outbox transaction"]
+  PGWRITE --> PG[("PostgreSQL: identity and application state")]
+  MQ --> CH
+  EQ -->|"storage callback succeeds"| ACK["Request ACK after all required writes succeed"]
+  EQ -->|"persisted events only"| HUB["onPersist: process-local live hub"]
+  HUB --> SSE["Scoped SSE on the same replica"]
+  UI["React console"] --> GUARD["Account + scope lookup before handler gates"]
+  GUARD --> META["Metadata handlers"]
+  GUARD --> QUERY["Retention-aware telemetry query service"]
+  META --> PG
+  QUERY --> CH
+  SSE --> UI
+  UI --> POLL["Live logs: REST reconciliation every 5s, latest 100 matches"]
+  POLL --> QUERY
+  CH --> DET["Rollup refresh + heuristic detection under PG lease"]
+  DET --> PG
+```
+
+Only failure candidates require the PostgreSQL incident transaction; healthy logs/spans and metrics do not. There is no atomic transaction across ClickHouse and PostgreSQL (TP-016). Live logs can recover a bounded preview through shared-store polling; the SSE event itself remains local, and live incident alerts have no equivalent periodic backfill in their provider (TP-013/014). Polling does not guarantee every event between requests.
+
+### Target architecture: planned work, not deployed behavior
+
+```mermaid
+flowchart LR
+  UI["Console"] -.-> EDGE["TP-004/005: pre-auth gate + separate metadata/analytics budgets"]
+  EDGE -.-> PG[("PostgreSQL")]
+  EDGE -.-> READ["TP-006–012: budgeted queries, correct series, bounded graphs/top-N"]
+  READ -.-> CH[("ClickHouse")]
+  CH -.-> RECON["TP-016: bounded reconciliation of missing incident metadata"]
+  RECON -.-> PG
+  ING["Committed telemetry from any replica"] -.-> BUS["TP-013/014: shared fanout if required; gap/replay contract"]
+  BUS -.-> UI
+  PG -.-> REV["TP-001–003: session policy and bounded cross-replica revocation"]
+  REV -.-> EDGE
+  CH -.-> REC["TP-019/020/026: capacity, monitoring, backup and restore evidence"]
+  PG -.-> REC
+```
+
+Dashed edges are proposed work. Shared fanout is required only for a full cross-replica live-event contract; a documented bounded preview can retain REST reconciliation. Choose the contract before selecting a broker. Keep the modular monolith until measurements justify process separation.
+
 - Your application sends OTLP data over gRPC (`:4317`) or HTTP (`:4318`) with an **ingest token**.
 - The receiver authenticates and normalizes the data, then sends it to a bounded pipeline that writes
   batches by scope. ClickHouse stores every log, span, and metric point and serves every telemetry
@@ -289,8 +340,8 @@ The router enforces the **scope** declared in the route table.
 4. The `session` scope is available to signed-in users. The `platform` scope requires a super admin.
 5. Project routes take the project ID or slug from the path or `X-Project-ID` and cache it in memory for
    30 seconds. Missing and inaccessible projects both return 403 to prevent enumerating names.
-6. A super admin is an owner on every project. Other roles come from `project_members`, with a 30-second
-   memory cache invalidated on membership changes. The `user` role grants `read, write`. The `owner`
+6. A super admin is an owner on every project. Other roles come from `project_members` on each project request.
+   All replicas recheck membership after revocation. The `user` role grants `read, write`. The `owner`
    role also grants `replay, admin`. Insufficient scope returns 403.
 7. Resolve the environment from `X-Environment`, defaulting to the first environment and caching for 30
    seconds. An invalid environment returns 400.
@@ -721,8 +772,8 @@ text. SSE also includes `severity_number`.
   when the hub stops. Streams use a separate limit of 256 concurrent connections and a five-second write
   deadline per frame. Each project may open at most 128 of the 256 streams. Streams bypass the bounded query gate. Live log payloads use the complete REST log contract. A full subscriber queue replaces an event with a gap notification and increments tracepilot_live_dropped_events_total.
 - **Stream authorization and recovery.** The stream ends when the JWT expires. Every 15 seconds, it
-  checks the account and membership directly in PostgreSQL with a two-second deadline and bypasses the
-  role cache. A failed check or revoked access closes the stream. The console shares its API client
+  checks the account and membership directly in PostgreSQL with a two-second deadline.
+  A failed check or revoked access closes the stream. The console shares its API client
   between JSON and SSE, including the access JWT, API origin, project and environment scope, and token
   refresh. It displays 4xx access errors and retries transient connection failures with backoff up to 15
   seconds. Live Tail keeps up to 100 recent events, applies service, severity, body, trace, and span
@@ -772,8 +823,10 @@ flowchart LR
 ## 12. Known limits
 
 - Rate limits apply per process. Use additional limits at the reverse proxy for multiple replicas.
-- Live Tail is best-effort and uses memory in the process serving the connection. Events stay within
-  that replica.
+- SSE is best-effort and uses memory in the process serving the connection. Events stay within that
+  replica. Live logs reconcile up to 100 recent matches from shared storage every five seconds and
+  after gaps/reconnect; this bounded preview does not guarantee delivery of every event. Live incident
+  alerts do not have the same periodic backfill. Track the chosen contract in TP-013/014.
 - The queue byte budget estimates queued data. gRPC decodes before queuing and its stream limit applies
   per connection, so process RSS can exceed the queue budget.
 - SSO, MFA, email password reset, and project or environment deletion are outside the current feature

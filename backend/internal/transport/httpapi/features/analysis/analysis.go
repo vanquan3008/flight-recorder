@@ -51,12 +51,12 @@ func New(backend Backend, insights InsightsBackend, performance PerformanceBacke
 
 func (handler *Handler) Routes() []api.Route {
 	return []api.Route{
-		{Path: "/api/v1/performance", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"performance"}, OperationID: "getRequestPerformance", Query: []string{"Limit", "From", "To", "Service", "Endpoint"}, Handler: handler.requestPerformance, Response: openapi.Object[query.RequestPerformance]()},
-		{Path: "/api/v1/topology", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"analysis"}, OperationID: "listTopology", Query: []string{"From", "To", "Service"}, Handler: handler.listTopology, Response: openapi.Object[analysis.Topology]()},
-		{Path: "/api/v1/metrics/query", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"analysis", "metrics"}, OperationID: "listMetricPoints", Query: []string{"Limit", "From", "To", "Service", "Metric"}, Handler: handler.listMetricPoints, Response: openapi.List[analysis.MetricPoint]()},
-		{Path: "/api/v1/telemetry/quality", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"analysis"}, OperationID: "getTelemetryQuality", Query: []string{"From", "To", "Service"}, Handler: handler.telemetryQuality, Response: openapi.Object[analysis.Quality]()},
-		{Path: "/api/v1/services", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"services"}, OperationID: "listServices", Query: []string{"From", "To"}, Handler: handler.listServices, Response: openapi.List[query.ServiceSummary]()},
-		{Path: "/api/v1/services/{service}/dependencies", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"services"}, OperationID: "listServiceDependencies", Handler: handler.listServiceDependencies, Response: openapi.Object[serviceDependenciesResponse]()},
+		{Path: "/api/v1/performance", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"performance"}, OperationID: "getRequestPerformance", Query: []string{"Limit", "From", "To", "Service", "Endpoint"}, Handler: handler.requestPerformance, Response: openapi.Object[query.RequestPerformance]()},
+		{Path: "/api/v1/topology", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"analysis"}, OperationID: "listTopology", Query: []string{"From", "To", "Service"}, Handler: handler.listTopology, Response: openapi.Object[analysis.Topology]()},
+		{Path: "/api/v1/metrics/query", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"analysis", "metrics"}, OperationID: "listMetricPoints", Query: []string{"Limit", "From", "To", "Service", "Metric"}, Handler: handler.listMetricPoints, Response: openapi.List[analysis.MetricPoint]()},
+		{Path: "/api/v1/telemetry/quality", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"analysis"}, OperationID: "getTelemetryQuality", Query: []string{"From", "To", "Service"}, Handler: handler.telemetryQuality, Response: openapi.Object[analysis.Quality]()},
+		{Path: "/api/v1/services", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"services"}, OperationID: "listServices", Query: []string{"From", "To"}, Handler: handler.listServices, Response: openapi.List[query.ServiceSummary]()},
+		{Path: "/api/v1/services/{service}/dependencies", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"services"}, OperationID: "listServiceDependencies", Handler: handler.listServiceDependencies, Response: openapi.Object[serviceDependenciesResponse]()},
 	}
 }
 

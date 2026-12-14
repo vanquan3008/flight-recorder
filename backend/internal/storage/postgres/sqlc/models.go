@@ -175,6 +175,7 @@ type ReplayExecution struct {
 	Comparison  []byte
 	CreatedBy   string
 	CreatedAt   time.Time
+	CommandHash string
 }
 
 type SchemaMigration struct {

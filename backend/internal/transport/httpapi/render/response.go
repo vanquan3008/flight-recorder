@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+
+	"github.com/vanquan3008/tracepilot/internal/query"
 )
 
 const RequestIDHeader = "X-Request-ID"
@@ -40,6 +42,10 @@ func WriteInvalidQuery(w http.ResponseWriter, cause error) {
 
 // WriteInternalErrorContext logs the underlying cause with context and answers with a generic 500 or 504.
 func WriteInternalErrorContext(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, operation string, cause error) {
+	if errors.Is(cause, query.ErrResourceLimit) {
+		WriteAPIError(w, http.StatusUnprocessableEntity, "QUERY_LIMIT_EXCEEDED", "the query exceeded its resource budget; narrow the time range or filters")
+		return
+	}
 	if logger != nil {
 		reqID := w.Header().Get(RequestIDHeader)
 		if reqID != "" {

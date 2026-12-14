@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	// A refresh session ends after sessionIdleTTL without a refresh, and never lasts past sessionMaxTTL.
+	// Default idle and absolute lifetimes; the API supplies the configured absolute lifetime.
 	sessionIdleTTL = 7 * 24 * time.Hour
 	sessionMaxTTL  = 30 * 24 * time.Hour
 
