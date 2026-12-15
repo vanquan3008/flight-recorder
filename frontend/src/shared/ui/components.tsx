@@ -52,7 +52,7 @@ export function TimeCell({ value, className = "" }: { value?: string; className?
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="empty m-0 p-8 text-center text-sm text-muted flex items-center justify-center font-medium ">{children}</p>;
+  return <div className="empty m-0 p-8 text-center text-sm text-muted flex items-center justify-center font-medium">{children}</div>;
 }
 
 const skeletonWidths = [78, 64, 86, 52, 70];

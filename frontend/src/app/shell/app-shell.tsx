@@ -125,7 +125,7 @@ export function AppShell() {
   const connection = useQuery({
     queryKey: ["connection", credential, scopeKey],
     enabled: Boolean(credential) && !mustChangePassword && !needsProject && !unknownProject,
-    retry: false,
+    retry: (count, error) => !(error instanceof APIError && error.status < 500) && count < 2,
     // The project read checks the token, project access and environment like any scoped call, but reads
     // only cached identity rows, never telemetry: listing traces here scanned spans on every page load.
     queryFn: ({ signal }) => api<ProjectDetail>(`/api/v1/projects/${encodeURIComponent(current?.project.id ?? "")}`, credential, { signal }),
@@ -169,6 +169,14 @@ export function AppShell() {
 
   const switchEnvironment = (value: string) => {
     localStorage.setItem(environmentStorageKey, value);
+    const detailRoot = /^\/(traces|incidents|issues)\/[^/]+/.exec(location.pathname)?.[1];
+    if (detailRoot) {
+      const next = new URLSearchParams();
+      for (const key of ["range", "from", "to", "project"]) if (params.has(key)) next.set(key, params.get(key)!);
+      if (value) next.set("environment", value);
+      navigate(`/${detailRoot}?${next}`);
+      return;
+    }
     const next = new URLSearchParams(params);
     next.delete("cursor");
     if (value) next.set("environment", value); else next.delete("environment");

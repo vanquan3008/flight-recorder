@@ -162,3 +162,11 @@ it("keeps only failing calls", async () => {
   expect(window.location.search).toContain("errors=1");
   expect(screen.queryByRole("button", { name: /mailer/ })).toBeNull();
 });
+
+it("hides the detail drawer when the selected service is filtered out", async () => {
+  open("#/topology?view=graph");
+  fireEvent.click(await screen.findByRole("button", { name: /^SERVICE mailer/ }));
+  expect(await screen.findByRole("complementary", { name: "Details for mailer" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Filter topology service"), { target: { value: "payment" } });
+  expect(screen.queryByRole("complementary")).toBeNull();
+});
