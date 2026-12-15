@@ -70,8 +70,7 @@ func (store *Logs) ListLogs(ctx context.Context, projectID string, filter query.
 	}
 	where = append(where, client.InUUIDs("event_id", "event_", ids, parameters))
 	parameters["limit"] = strconv.Itoa(len(keys))
-	rows, err := store.client.Query(ctx, fmt.Sprintf(listLogsSQL, Columns, strings.Join(where, " AND "), client.FinalSettings), parameters,
-		client.Settings{"max_block_size": 1, "preferred_block_size_bytes": 1 << 20})
+	rows, err := store.client.QueryPage(ctx, fmt.Sprintf(listLogsSQL, Columns, strings.Join(where, " AND "), client.FinalSettings), parameters, 1)
 	if err != nil {
 		return nil, false, err
 	}

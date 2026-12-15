@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { LogRecord } from "../types";
 import { APIError, apiResponse, requestScopeKey } from "./client";
+import { retryDelay } from "./retry";
 
 type LiveStreamOptions = {
   enabled: boolean;
@@ -37,6 +38,7 @@ export function useLiveStream({ enabled, credential, onLog, onIncident, onGap }:
 
     async function connect() {
       while (!isCancelled) {
+        let reconnectError: unknown;
         try {
           const response = await apiResponse("/api/v1/live/stream", credential, {
             headers: {
@@ -50,7 +52,7 @@ export function useLiveStream({ enabled, credential, onLog, onIncident, onGap }:
           {
             setConnected(true);
             setError(null);
-            failures = 0;
+            const connectedAt = Date.now();
             onGapRef.current?.("connected");
             const reader = response.body.getReader();
             const decoder = new TextDecoder();
@@ -86,8 +88,10 @@ export function useLiveStream({ enabled, credential, onLog, onIncident, onGap }:
                 }
               }
             }
+            if (Date.now() - connectedAt >= 30_000) failures = 0;
           }
         } catch (err: unknown) {
+          reconnectError = err;
           if (isCancelled || (err instanceof DOMException && err.name === "AbortError")) return;
           setConnected(false);
           setError(err instanceof Error ? err : new Error("The live stream disconnected."));
@@ -98,7 +102,7 @@ export function useLiveStream({ enabled, credential, onLog, onIncident, onGap }:
         if (isCancelled) return;
         await new Promise<void>((resolve) => {
           wakeRetry = resolve;
-          retryTimer = window.setTimeout(resolve, Math.min(1_000 * 2 ** failures++, 15_000));
+          retryTimer = window.setTimeout(resolve, retryDelay(failures++, reconnectError, 1_000, 15_000));
         });
       }
     }

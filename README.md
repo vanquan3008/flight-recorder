@@ -21,9 +21,11 @@ TracePilot is a self-hosted observability platform for OpenTelemetry traces, log
 
 One Go process runs the OTLP receiver, the REST API, and the background workers. ClickHouse stores every log, span, and metric point. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. The exporter receives its acknowledgment only after ClickHouse stores the batch and the PostgreSQL transaction for its failures commits. Redis is optional and backs only the shared ingest-token cache.
 
-![TracePilot architecture: producers send OTLP through the receiver, normalizer, and pipelines; logs.Persist writes telemetry to ClickHouse and failures to PostgreSQL; the console reads through the scope router and REST handlers, and Live Tail flows through live.Hub to SSE](docs/images/architecture-overview.svg)
+![TracePilot architecture: producers send OTLP through bounded pipelines; eventWriter writes raw and failure telemetry to ClickHouse then incident metadata to PostgreSQL; the console uses scoped REST and process-local SSE, with shared-store polling for the live log preview](docs/images/architecture-overview.svg)
 
 See the [application flow](docs/FLOW.md) for each path in detail.
+
+The [2026-12-13 system audit](docs/audit/SYSTEM_ASSESSMENT.md) includes an [implementation checklist](docs/audit/MASTER_CHECKLIST.md#checklist-triển-khai), [six-phase roadmap](docs/audit/DEVELOPMENT_ROADMAP.md), and [query/capacity plan](docs/audit/QUERY_SCALABILITY.md). The [updated diagrams](docs/diagrams.html#audit-current) separate current behavior from proposed work; see the [validation record](docs/audit/AUDIT_PROGRESS.md) for checks run and remaining qualification.
 
 ## Requirements
 

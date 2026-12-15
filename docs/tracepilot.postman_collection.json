@@ -80,6 +80,18 @@
     {
       "key": "runLiveStream",
       "value": "false"
+    },
+    {
+      "key": "replayIncidentId",
+      "value": ""
+    },
+    {
+      "key": "replayIdempotencyKey",
+      "value": "replace-for-each-new-execution"
+    },
+    {
+      "key": "replayTarget",
+      "value": "https://replace-with-an-allowed-sandbox-host.test/probe"
     }
   ],
   "item": [
@@ -454,7 +466,7 @@
     },
     {
       "name": "3. OTLP ingest (HTTP/JSON, port 4318)",
-      "description": "Normalized records pass shared domain validation before queueing and again before ClickHouse encoding. Invalid siblings produce partial success. Trace/span IDs must be nonzero hexadecimal identifiers; log severity numbers range from 0 to 24. SERVER/CLIENT kinds become HTTP event types only when the span itself has HTTP attributes; db.system.name and legacy db.system classify database operations. Numeric metrics require finite values and type-specific metadata; histogram bounds must increase, end at positive infinity, and account for the recorded count when buckets are present. Aggregate-only histograms remain supported.",
+      "description": "Sends telemetry with the ingest token. It lands in this run's project, in its first environment (add `X-Environment: <name>` to choose another). Event batches wait for durable storage and make at most three storage attempts, with backoff only between attempts; cancelling the worker during backoff stops further writes. Transient storage failures still return 503/Unavailable for exporter retry.",
       "item": [
         {
           "name": "Traces: normal request with a database child span",
@@ -720,8 +732,7 @@
             }
           ]
         }
-      ],
-      "description": "Sends telemetry with the ingest token. It lands in this run's project, in its first environment (add `X-Environment: <name>` to choose another). Event batches wait for durable storage and make at most three storage attempts, with backoff only between attempts; cancelling the worker during backoff stops further writes. Transient storage failures still return 503/Unavailable for exporter retry."
+      ]
     },
     {
       "name": "4. Verify what was stored (signed in as the owner)",
@@ -2657,6 +2668,46 @@
               }
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "Optional - Idempotent replay",
+      "description": "Run only against a disposable allowed target with replay enabled. Set replayIncidentId to an incident in projectId. Reuse replayIdempotencyKey and the same body after a timeout; change the key only for a new intentional action. POST/PUT/PATCH replay methods require Idempotency-Key. A pending or mismatched command returns 409 and must not be blindly repeated.",
+      "item": [
+        {
+          "name": "Replay: submit or recover the same execution",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{replayIdempotencyKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/incidents/{{replayIncidentId}}/replays",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target\": \"{{replayTarget}}\",\n  \"method\": \"POST\",\n  \"headers\": {\"Content-Type\": \"application/json\"},\n  \"body\": {\"probe\": true}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         }
       ]
     }

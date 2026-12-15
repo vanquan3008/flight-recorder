@@ -75,6 +75,13 @@ type ClickHouseConfig struct {
 	// LogPartition controls the PARTITION BY granularity of the log table.
 	// Accepted values: daily, monthly, yearly, weekly (default).
 	LogPartition LogPartition `config:"log_partition"`
+
+	// Zero uses the bounded query defaults; these limits do not apply to migrations or inserts.
+	QueryMaxMemoryBytes int64 `config:"query_max_memory_bytes"`
+	QueryMaxReadBytes   int64 `config:"query_max_read_bytes"`
+	QueryMaxJoinBytes   int64 `config:"query_max_join_bytes"`
+	QueryMaxGroups      int64 `config:"query_max_groups"`
+	QueryMaxThreads     int   `config:"query_max_threads"`
 }
 
 func defaultClickHouseConfig() ClickHouseConfig {
@@ -175,6 +182,12 @@ func (c ClickHouseConfig) validateCredentials(v *validator) {
 }
 
 func (c ClickHouseConfig) validateConnection(v *validator) {
+	if c.QueryMaxMemoryBytes < 0 || c.QueryMaxReadBytes < 0 || c.QueryMaxJoinBytes < 0 || c.QueryMaxGroups < 0 {
+		v.add("clickhouse.query_limits", "must be nonnegative; zero uses bounded defaults")
+	}
+	if c.QueryMaxThreads < 0 || c.QueryMaxThreads > 64 {
+		v.add("clickhouse.query_max_threads", "must be between 0 (default) and 64")
+	}
 	if c.DialTimeout <= 0 || c.DialTimeout > time.Minute {
 		v.add("clickhouse.dial_timeout", "must be positive and at most 1 minute")
 	}

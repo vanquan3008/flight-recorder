@@ -56,17 +56,20 @@ func (backend *identityBackend) GetCredentials(_ context.Context, email string) 
 	return backend.credentials, nil
 }
 
-func (backend *identityBackend) CreateSession(context.Context, string, string) (string, auth.Session, error) {
+func (backend *identityBackend) CreateSession(context.Context, string, string, time.Duration) (string, auth.Session, error) {
 	backend.sessions++
 	return "refresh-1", auth.Session{}, nil
 }
 
-func (backend *identityBackend) RefreshSession(_ context.Context, token string) (string, auth.User, error) {
+func (backend *identityBackend) RefreshSession(_ context.Context, token string, _ time.Duration, prepare func(auth.User) error) (string, auth.User, auth.Session, error) {
 	backend.refreshed = append(backend.refreshed, token)
 	if token != "refresh-1" {
-		return "", auth.User{}, auth.ErrSessionNotFound
+		return "", auth.User{}, auth.Session{}, auth.ErrSessionNotFound
 	}
-	return "refresh-2", backend.user, nil
+	if err := prepare(backend.user); err != nil {
+		return "", auth.User{}, auth.Session{}, err
+	}
+	return "refresh-2", backend.user, auth.Session{}, nil
 }
 
 func (backend *identityBackend) RevokeSession(_ context.Context, token string) error {

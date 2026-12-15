@@ -49,6 +49,20 @@ type Rows struct {
 
 // Query streams rows from ClickHouse; callers must bound memory and call Close.
 func (client *Client) Query(ctx context.Context, statement string, parameters map[string]string, settings Settings) (*Rows, error) {
+	return client.query(ctx, statement, parameters, client.readSettings(settings))
+}
+
+// QueryPage streams a cursor page whose consumer enforces a byte budget and
+// cancels unread rows on Close. The full candidate set may exceed the buffered
+// result limit before the consumer sees even the first block. Leave server
+// profile limits intact and retain all scan, memory and concurrency budgets.
+func (client *Client) QueryPage(ctx context.Context, statement string, parameters map[string]string, blockRows int) (*Rows, error) {
+	settings := client.readSettings(Settings{"max_block_size": blockRows, "preferred_block_size_bytes": 1 << 20})
+	delete(settings, "max_result_bytes")
+	return client.query(ctx, statement, parameters, settings)
+}
+
+func (client *Client) query(ctx context.Context, statement string, parameters map[string]string, settings Settings) (*Rows, error) {
 	// 1. Wait for a bounded read slot
 	ctx, cancel := client.bounded(ctx)
 	started := time.Now()

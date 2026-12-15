@@ -44,6 +44,7 @@ type Topology struct {
 
 type MetricPoint struct {
 	ID         string         `json:"id"`
+	SeriesID   string         `json:"series_id"`
 	Name       string         `json:"name"`
 	Unit       string         `json:"unit"`
 	Type       string         `json:"type"`

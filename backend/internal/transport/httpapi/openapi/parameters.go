@@ -89,6 +89,9 @@ var parameterComponents = map[string]func() map[string]any{
 	"ProjectHeader": func() map[string]any {
 		return map[string]any{"name": HeaderProjectID, "in": "header", "required": true, "description": "Project ID or slug the request reads or changes.", "schema": stringSchema()}
 	},
+	"ReplayIdempotencyHeader": func() map[string]any {
+		return map[string]any{"name": "Idempotency-Key", "in": "header", "description": "Required for POST/PUT/PATCH replay methods. Reuse the same key and command after a timeout; a changed command returns 409. GET/HEAD can fall back to X-Request-ID.", "schema": map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"}}
+	},
 	"EnvironmentHeader": func() map[string]any {
 		return map[string]any{"name": HeaderEnvironment, "in": "header", "description": "Environment name; defaults to the project's first environment.", "schema": stringSchema()}
 	},

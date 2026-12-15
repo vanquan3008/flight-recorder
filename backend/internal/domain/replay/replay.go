@@ -28,6 +28,7 @@ type Execution struct {
 	Comparison  json.RawMessage `json:"comparison,omitempty"`
 	CreatedBy   string          `json:"created_by"`
 	CreatedAt   time.Time       `json:"created_at"`
+	CommandHash string          `json:"-"`
 }
 
 type ExecutionFilter struct {

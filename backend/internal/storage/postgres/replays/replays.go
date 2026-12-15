@@ -27,10 +27,10 @@ func (store *ReplayStore) FailStaleReplayExecutions(ctx context.Context, timeout
 
 // StartReplayExecution reports false when the incident is not in the caller's
 // project and environment.
-func (store *ReplayStore) StartReplayExecution(ctx context.Context, executionID, projectID, environmentID, incidentID, target, createdBy string) (bool, error) {
+func (store *ReplayStore) StartReplayExecution(ctx context.Context, executionID, projectID, environmentID, incidentID, target, createdBy, commandHash string) (bool, error) {
 	started, executeError := store.queries.StartReplayExecution(ctx, sqlcstore.StartReplayExecutionParams{
 		ID: executionID, ProjectID: projectID, EnvironmentID: environmentID,
-		IncidentID: incidentID, Target: target, CreatedBy: createdBy,
+		IncidentID: incidentID, Target: target, CreatedBy: createdBy, CommandHash: commandHash,
 	})
 	if executeError != nil {
 		return false, fmt.Errorf("start replay execution: %w", executeError)
@@ -111,5 +111,6 @@ func execution(row sqlcstore.GetReplayExecutionRow) replaydomain.Execution {
 		StartedAt: row.StartedAt, CompletedAt: row.CompletedAt, DurationNS: row.DurationNS,
 		HTTPStatus: pgvalue.IntPointer(row.HTTPStatus), Comparison: row.Comparison,
 		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt,
+		CommandHash: row.CommandHash,
 	}
 }

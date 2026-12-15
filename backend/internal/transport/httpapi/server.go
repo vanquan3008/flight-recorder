@@ -103,19 +103,20 @@ func New(configuration config.Config, dependencies Dependencies) *Server {
 		previousSecrets = append(previousSecrets, []byte(configuration.Auth.PreviousJWTSecret))
 	}
 	server.guard = access.New(access.Config{
-		TokenSecret:             []byte(configuration.Auth.JWTSecret),
-		PreviousTokenSecrets:    previousSecrets,
-		TokenIssuer:             configuration.Auth.EffectiveIssuer(),
-		TokenAudience:           configuration.Auth.EffectiveAudience(),
-		DefaultProjectID:        configuration.Ingestion.ProjectID,
-		DefaultEnvironmentID:    configuration.Ingestion.EnvironmentID,
-		IdentityCacheTTL:        configuration.Cache.EffectiveIdentityTTL(),
-		IdentityCacheLimit:      configuration.Cache.EffectiveIdentityLimit(),
-		ScopeCacheTTL:           configuration.Cache.EffectiveScopeTTL(),
-		ScopeCacheLimit:         configuration.Cache.EffectiveScopeLimit(),
-		MaxConcurrentQueries:    configuration.HTTP.MaxConcurrentQueries,
-		MaxConcurrentLogQueries: configuration.HTTP.MaxConcurrentLogQueries,
-		RequestTimeout:          configuration.HTTP.RequestTimeout,
+		TokenSecret:                  []byte(configuration.Auth.JWTSecret),
+		PreviousTokenSecrets:         previousSecrets,
+		TokenIssuer:                  configuration.Auth.EffectiveIssuer(),
+		TokenAudience:                configuration.Auth.EffectiveAudience(),
+		DefaultProjectID:             configuration.Ingestion.ProjectID,
+		DefaultEnvironmentID:         configuration.Ingestion.EnvironmentID,
+		IdentityCacheTTL:             configuration.Cache.EffectiveIdentityTTL(),
+		IdentityCacheLimit:           configuration.Cache.EffectiveIdentityLimit(),
+		ScopeCacheTTL:                configuration.Cache.EffectiveScopeTTL(),
+		ScopeCacheLimit:              configuration.Cache.EffectiveScopeLimit(),
+		MaxConcurrentQueries:         configuration.HTTP.MaxConcurrentQueries,
+		MaxConcurrentLogQueries:      configuration.HTTP.MaxConcurrentLogQueries,
+		MaxConcurrentMetadataQueries: configuration.HTTP.MaxConcurrentMetadataQueries,
+		RequestTimeout:               configuration.HTTP.RequestTimeout,
 	}, dependencies.Backends.Access, dependencies.Logger, dependencies.Metrics)
 	server.routes = server.featureRoutes(configuration, dependencies)
 

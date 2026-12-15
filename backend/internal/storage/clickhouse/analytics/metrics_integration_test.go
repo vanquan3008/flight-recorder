@@ -24,4 +24,8 @@ func TestMetricPointReadsIntegration(t *testing.T) {
 	if err != nil || len(points) != 1 || points[0].ID != point.ID || *points[0].Value != value || points[0].Attributes["shard"] != "2" {
 		t.Fatalf("metric points = %+v, %v", points, err)
 	}
+	series, err := point.SeriesID()
+	if err != nil || points[0].SeriesID != series {
+		t.Fatalf("series identity lost in read model: got %q, want %q, error %v", points[0].SeriesID, series, err)
+	}
 }
