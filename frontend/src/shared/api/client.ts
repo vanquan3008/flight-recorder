@@ -2,6 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import type { QueryKey } from "@tanstack/react-query";
 import type { SessionView } from "../session";
 import type { Page } from "../types";
+import { parseRetryAfter } from "./retry";
 
 // Empty uses same-origin (Vite proxy); set VITE_API_BASE_URL when hosted separately.
 const apiBase = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
@@ -11,6 +12,7 @@ export class APIError extends Error {
     readonly status: number,
     message: string,
     readonly code?: string,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
   }
@@ -94,7 +96,7 @@ async function failure(response: Response): Promise<APIError> {
   } catch {
     // Status text is a useful fallback for a proxy or non-JSON response.
   }
-  return new APIError(response.status, body?.error?.message || `Request failed (${response.status})`, body?.error?.code);
+  return new APIError(response.status, body?.error?.message || `Request failed (${response.status})`, body?.error?.code, parseRetryAfter(response.headers?.get("Retry-After") ?? null));
 }
 
 /** Includes scope and token refresh for JSON requests and streaming responses. */

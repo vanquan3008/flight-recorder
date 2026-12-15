@@ -23,19 +23,13 @@ type Backend interface {
 	ListAuditEvents(context.Context, string, auth.AuditFilter) ([]auth.AuditEvent, error)
 }
 
-// RoleCache is the router's role cache, cleared when a membership changes.
-type RoleCache interface {
-	ForgetRole(projectID, userID string)
-}
-
 type Handler struct {
 	backend Backend
-	roles   RoleCache
 	errors  api.Errors
 }
 
-func New(backend Backend, roles RoleCache, logger *slog.Logger) *Handler {
-	return &Handler{backend: backend, roles: roles, errors: api.Errors{Logger: logger}}
+func New(backend Backend, logger *slog.Logger) *Handler {
+	return &Handler{backend: backend, errors: api.Errors{Logger: logger}}
 }
 
 func (handler *Handler) Routes() []api.Route {
@@ -92,7 +86,6 @@ func (handler *Handler) add(responseWriter http.ResponseWriter, request *http.Re
 	if addError := handler.backend.AddMember(request.Context(), principal.ProjectID, user.ID, payload.Role, principal.Actor()); handler.errors.Identity(responseWriter, request, "add member", addError) {
 		return
 	}
-	handler.roles.ForgetRole(principal.ProjectID, user.ID)
 	render.WriteJSON(responseWriter, http.StatusCreated, auth.Member{User: user, Role: payload.Role, CreatedAt: time.Now().UTC()})
 }
 
@@ -110,7 +103,6 @@ func (handler *Handler) changeRole(responseWriter http.ResponseWriter, request *
 	if handler.errors.Identity(responseWriter, request, "change member role", changeError) {
 		return
 	}
-	handler.roles.ForgetRole(principal.ProjectID, userID)
 	render.WriteJSON(responseWriter, http.StatusOK, memberRoleResponse{UserID: userID, Role: payload.Role})
 }
 
@@ -131,7 +123,6 @@ func (handler *Handler) remove(responseWriter http.ResponseWriter, request *http
 	if handler.errors.Identity(responseWriter, request, "remove member", removeError) {
 		return
 	}
-	handler.roles.ForgetRole(principal.ProjectID, userID)
 	responseWriter.WriteHeader(http.StatusNoContent)
 }
 

@@ -1,5 +1,17 @@
 # TracePilot technical details
 
+The [2026-12-13 audit](audit/SYSTEM_ASSESSMENT.md) distinguishes current implementation from planned changes. Use its [action checklist](audit/MASTER_CHECKLIST.md#checklist-triển-khai) and [query/capacity plan](audit/QUERY_SCALABILITY.md) alongside this reference. The [flow diagrams](FLOW.md#audit-baseline-current-write-read-and-live-paths) and [browser diagrams](diagrams.html#audit-current) show both current boundaries and the proposed work.
+
+| Current boundary | Limitation to keep visible | Follow-up |
+| --- | --- | --- |
+| Session cookie / database lifetime | Cookie TTL is configurable; store uses fixed idle/absolute lifetimes | TP-001/002 |
+| Request admission | Account/scope reads precede handler gates; metadata shares the analytics gate | TP-004/005 |
+| ClickHouse query limits | Time and result caps do not fully bound intermediate join/aggregation state | TP-006–010 |
+| Metrics explorer | Read model omits stored series identity; UI groups by service/name | TP-011/012 |
+| Multi-replica live view | SSE is process-local; log preview polls shared storage, incident alerts lack the same polling | TP-013/014 |
+| Dual-store write | ACK waits for required writes; there is no cross-database atomic commit | TP-016 |
+| Production qualification | Current audit did not run database integration, E2E, load or restore drills | TP-019/020; [validation record](audit/AUDIT_PROGRESS.md) |
+
 ## Configuration
 
 The backend reads all of its settings from environment variables. This page explains where they are

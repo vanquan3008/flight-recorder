@@ -163,7 +163,7 @@ func CORS(allowedOrigins map[string]struct{}, allowedMethods string) func(http.H
 			}
 
 			responseWriter.Header().Set("Access-Control-Allow-Origin", origin)
-			responseWriter.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-ID, X-TracePilot-Refresh, X-Project-ID, X-Environment, traceparent")
+			responseWriter.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-ID, Idempotency-Key, X-TracePilot-Refresh, X-Project-ID, X-Environment, traceparent")
 			responseWriter.Header().Set("Access-Control-Expose-Headers", "X-Request-ID, traceparent")
 			responseWriter.Header().Set("Access-Control-Allow-Credentials", "true")
 			responseWriter.Header().Set("Access-Control-Allow-Methods", allowedMethods)

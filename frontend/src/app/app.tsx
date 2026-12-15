@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { BrowserRouter, useLocation, useNavigate } from "react-router-dom";
 import { AppShell } from "./shell/app-shell";
+import { retryDelay, shouldRetryQuery } from "../shared/api/retry";
 
 /** Synchronizes and cleans legacy hash URLs (e.g. `/#/settings?tab=projects` -> `/settings?tab=projects`). */
 function HashRedirect() {
@@ -22,8 +23,8 @@ export function App() {
     defaultOptions: {
       queries: {
         // Client errors and 501 (feature disabled) are permanent; retry transient server/network failures with backoff.
-        retry: (count, error) => !(error instanceof Error && "status" in error && ((error as { status: number }).status < 500 || (error as { status: number }).status === 501)) && count < 2,
-        retryDelay: (attemptIndex) => Math.min(500 * (2 ** attemptIndex), 3000),
+        retry: shouldRetryQuery,
+        retryDelay,
         staleTime: 15_000,
       },
     },

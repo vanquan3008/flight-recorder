@@ -1,11 +1,23 @@
 package render
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/vanquan3008/tracepilot/internal/query"
 )
+
+func TestResourceLimitIsActionableAndDoesNotReportSuccess(t *testing.T) {
+	w := httptest.NewRecorder()
+	WriteInternalErrorContext(context.Background(), w, nil, "query", query.ErrResourceLimit)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "QUERY_LIMIT_EXCEEDED") {
+		t.Fatalf("budget failure: %d %s", w.Code, w.Body)
+	}
+}
 
 func TestWriteAPIErrorIncludesRequestID(t *testing.T) {
 	response := httptest.NewRecorder()

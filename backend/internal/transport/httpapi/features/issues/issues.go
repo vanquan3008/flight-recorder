@@ -42,7 +42,7 @@ func (handler *Handler) Routes() []api.Route {
 	return []api.Route{
 		{Path: "/api/v1/issues", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"issues"}, OperationID: "listIssues", Query: []string{"Limit", "Cursor", "Service", "Status"}, Handler: handler.list, Response: openapi.Page[issue.Issue]()},
 		{Path: "/api/v1/issues/{issueID}", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"issues"}, OperationID: "getIssue", Handler: handler.get, Response: openapi.Object[issue.Issue]()},
-		{Path: "/api/v1/issues/{issueID}/latest-event", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"issues"}, OperationID: "getIssueLatestEvent", Handler: handler.latestEvent, Response: openapi.Object[issue.Event]()},
+		{Path: "/api/v1/issues/{issueID}/latest-event", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"issues"}, OperationID: "getIssueLatestEvent", Handler: handler.latestEvent, Response: openapi.Object[issue.Event]()},
 		{Path: "/api/v1/issues/{issueID}", Method: http.MethodPatch, Scope: auth.ScopeWrite, Tags: []string{"issues"}, OperationID: "updateIssue", RequestBody: true, Handler: handler.update, Request: openapi.TypeOf[updateIssueRequest](), Response: openapi.Object[issue.Issue]()},
 	}
 }

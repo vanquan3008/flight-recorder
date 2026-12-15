@@ -1,5 +1,30 @@
 # TracePilot roadmap
 
+## Audit baseline and implementation checklist
+
+The 2026-12-13 source audit at `d680b84` identifies 27 open findings and qualification tasks. Use the [actionable Master Checklist](audit/MASTER_CHECKLIST.md#checklist-triển-khai) for status, evidence, dependencies and acceptance criteria. Existing product milestone IDs below remain delivery references; link them to the relevant TP IDs rather than tracking a second independent completion status.
+
+| Execution order | Audit work | Product alignment | Gate |
+| --- | --- | --- | --- |
+| 1 | TP-001–006, TP-011, TP-017 when replay is enabled | M0 / M1, ACCESS-03 / ACCESS-05 | Correct session/series behavior; bounded auth/query work; metadata usable during telemetry latency |
+| 2 | TP-012–018, with overlap from step 1 | M2 / M3, ALERT-02, AUTO-04 | Typed metrics, declared live preview/replay contract, data reconciliation and detection catch-up |
+| 3 | TP-007–010, TP-019–022, TP-026 | M0, BASE-01 / BASE-04–08 | Query-plan evidence, sustained capacity, resource quotas, monitoring and timed restore |
+| 4 | TP-023–024 | M1–M3, ACCESS / ALERT / SLO / UX | Scoped content access, actionable alerting and qualified SLI/SLO inputs |
+| 5 | TP-025 | M4 / M5, AUTO / AI | Evidence-linked assistance and controlled actions; no unbounded SQL or blind retries |
+| 6 | TP-027 plus TP-003 / TP-013 | Two-replica technical qualification | Shared-service budgets, correct fanout/revocation, verified failover and recovery |
+
+HA can move ahead of AI when availability requires it, after correctness and recovery gates pass. The audit does not establish a production RPS limit. See the [six-phase roadmap](audit/DEVELOPMENT_ROADMAP.md), [query and load plan](audit/QUERY_SCALABILITY.md), [validation record](audit/AUDIT_PROGRESS.md), and [current/target diagrams](diagrams.html#audit-current).
+
+```mermaid
+flowchart LR
+  P1["1. Security and stabilization"] --> P2["2. Functional completeness"]
+  P2 --> P3["3. Capacity and production qualification"]
+  P3 --> P4["4. Advanced observability"]
+  P4 --> P5["5. AI and controlled automation"]
+  P3 --> P6["6. Distributed scale and enterprise"]
+  P1 -. "revocation and live contract required" .-> P6
+```
+
 ## Product roadmap and delivery checklist
 
 TracePilot helps an operator follow a request across services, recover the evidence behind its result, and investigate failures. For an AI request, the operator should be able to start with the trace ID from a customer report and identify the retrieved data, prompt version, model, tool results, and final response available under the project's capture policy. This includes incorrect answers returned with HTTP `200`.

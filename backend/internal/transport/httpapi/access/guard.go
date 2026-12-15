@@ -47,12 +47,13 @@ type Config struct {
 	ScopeCacheTTL      time.Duration
 	ScopeCacheLimit    int
 
-	MaxConcurrentQueries    int
-	MaxConcurrentLogQueries int
-	RequestTimeout          time.Duration
+	MaxConcurrentQueries         int
+	MaxConcurrentLogQueries      int
+	MaxConcurrentMetadataQueries int
+	RequestTimeout               time.Duration
 }
 
-// Guard admits API requests. It owns the short-lived project, role, and environment caches and the
+// Guard admits API requests. It owns the short-lived project and environment caches and the
 // bounded slot pools.
 type Guard struct {
 	store   Store
@@ -66,10 +67,11 @@ type Guard struct {
 	defaultEnvironmentID string
 
 	projects     *ttlCache[auth.Project]
-	roles        *ttlCache[string]
 	environments *ttlCache[[]auth.Environment]
 
 	queries        gate
+	metadata       gate
+	streamAuth     gate
 	logQueries     gate
 	signIns        gate
 	requestTimeout time.Duration
@@ -101,10 +103,11 @@ func New(configuration Config, store Store, logger *slog.Logger, registry *metri
 		defaultEnvironmentID: configuration.DefaultEnvironmentID,
 
 		projects:     newTTLCache[auth.Project](configuration.IdentityCacheTTL, configuration.IdentityCacheLimit),
-		roles:        newTTLCache[string](configuration.IdentityCacheTTL, configuration.IdentityCacheLimit),
 		environments: newTTLCache[[]auth.Environment](configuration.ScopeCacheTTL, configuration.ScopeCacheLimit),
 
 		queries:        newGate("query", configuration.MaxConcurrentQueries),
+		metadata:       newGate("metadata", max(1, configuration.MaxConcurrentMetadataQueries)),
+		streamAuth:     newGate("stream_auth", 4),
 		logQueries:     newGate("logs", configuration.MaxConcurrentLogQueries),
 		signIns:        newGate("auth", signInSlots),
 		requestTimeout: configuration.RequestTimeout,
@@ -124,8 +127,10 @@ func (guard *Guard) Admit(route api.Route) http.HandlerFunc {
 		return guard.streaming(route.Scope, route.Handler)
 	case route.LogQuery:
 		return guard.scoped(route.Scope, guard.logQueries, route.Handler)
-	default:
+	case route.TelemetryQuery:
 		return guard.scoped(route.Scope, guard.queries, route.Handler)
+	default:
+		return guard.scoped(route.Scope, guard.metadata, route.Handler)
 	}
 }
 
@@ -135,6 +140,14 @@ func (guard *Guard) scoped(scope string, pool gate, handle api.Handler) http.Han
 		queryContext, cancel := context.WithTimeout(request.Context(), guard.requestTimeout)
 		defer cancel()
 		request = request.WithContext(queryContext)
+
+		// Reserve bounded capacity before any database-backed authentication.
+		release, admitted := guard.admit(request.Context(), pool)
+		if !admitted {
+			writeOverloaded(responseWriter)
+			return
+		}
+		defer release()
 
 		// 2. Authenticate caller and resolve environment
 		principal, _, ok := guard.authenticate(responseWriter, request, scope)
@@ -151,13 +164,6 @@ func (guard *Guard) scoped(scope string, pool gate, handle api.Handler) http.Han
 			return
 		}
 		defer releaseProject()
-		release, admitted := guard.admit(request.Context(), pool)
-		if !admitted {
-			writeOverloaded(responseWriter)
-			return
-		}
-		defer release()
-
 		// 4. Execute route handler
 		handle(responseWriter, request, principal)
 	}
@@ -166,7 +172,20 @@ func (guard *Guard) scoped(scope string, pool gate, handle api.Handler) http.Han
 func (guard *Guard) streaming(scope string, handle api.Handler) http.HandlerFunc {
 	return func(responseWriter http.ResponseWriter, request *http.Request) {
 		// 1. Authenticate caller and enforce strict non-expired token for streams
-		principal, claims, ok := guard.authenticate(responseWriter, request, scope)
+		authCtx, stopAuth := context.WithTimeout(request.Context(), min(2*time.Second, guard.requestTimeout))
+		authRequest := request.WithContext(authCtx)
+		release, admitted := guard.admit(authCtx, guard.streamAuth)
+		if !admitted {
+			stopAuth()
+			writeOverloaded(responseWriter)
+			return
+		}
+		principal, claims, ok := guard.authenticate(responseWriter, authRequest, scope)
+		if ok {
+			ok = guard.selectEnvironment(responseWriter, authRequest, &principal)
+		}
+		release()
+		stopAuth()
 		if !ok {
 			return
 		}
@@ -174,10 +193,6 @@ func (guard *Guard) streaming(scope string, handle api.Handler) http.HandlerFunc
 			render.WriteAPIError(responseWriter, http.StatusUnauthorized, "TOKEN_EXPIRED", "authentication required")
 			return
 		}
-		if !guard.selectEnvironment(responseWriter, request, &principal) {
-			return
-		}
-
 		// 2. Run stream until access expires or client disconnects
 		streamContext, cancel := guard.watchStream(request.Context(), principal, claims)
 		defer cancel()
@@ -230,11 +245,6 @@ func (guard *Guard) ForgetProject(projectID string) {
 	guard.projects.forgetWhere(func(project auth.Project) bool {
 		return project.ID == projectID
 	})
-}
-
-// ForgetRole drops a member whose role changed from the cache.
-func (guard *Guard) ForgetRole(projectID, userID string) {
-	guard.roles.forget(roleCacheKey(projectID, userID))
 }
 
 // ForgetEnvironments drops a project's environment list after one is added.

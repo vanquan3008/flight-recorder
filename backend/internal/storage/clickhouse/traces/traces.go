@@ -178,8 +178,8 @@ func (store *Traces) GetTrace(ctx context.Context, projectID, environmentID, tra
 		parameters["after"], parameters["after_id"] = client.Time(page.AfterStartedAt), page.AfterEventID
 	}
 	parameters["limit"] = strconv.Itoa(page.Limit + 1)
-	rows, err := store.client.Query(ctx, fmt.Sprintf(traceSpansSQL, SpanColumns, strings.Join(where, " AND "), client.FinalSettings),
-		parameters, client.Settings{"max_block_size": spanBlockRows})
+	rows, err := store.client.QueryPage(ctx, fmt.Sprintf(traceSpansSQL, SpanColumns, strings.Join(where, " AND "), client.FinalSettings),
+		parameters, spanBlockRows)
 	if err != nil {
 		return nil, false, err
 	}
