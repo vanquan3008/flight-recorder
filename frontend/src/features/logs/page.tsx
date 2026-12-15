@@ -36,7 +36,7 @@ export function LogsPage() {
 
   const onLiveLog = useCallback((newLog: LogRecord) => {
     if (!matchesLogFilters(newLog, params)) return;
-    setLiveLogs((prev) => [newLog, ...prev.filter((item) => item.event_id !== newLog.event_id)].slice(0, 100));
+    setLiveLogs((prev) => [newLog, ...prev.filter((item) => item.event_id !== newLog.event_id)].sort(compareLogs).slice(0, 100));
   }, [params]);
 
   const traceID = params.get("traceId") || "";

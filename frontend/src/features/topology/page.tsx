@@ -1,6 +1,6 @@
 import { secondaryButtonClass } from "../../shared/ui/styles";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../shared/session";
 import { api, queryString } from "../../shared/api";
@@ -29,7 +29,13 @@ export function TopologyPage() {
   const view = params.get("view") === "graph" ? "graph" : "list";
   const errorsOnly = params.get("errors") === "1";
   // The URL changes in a transition, too late for a controlled input to follow it while typing.
-  const [search, setSearch] = useState(params.get("service") ?? "");
+  const urlService = params.get("service") ?? "";
+  const [search, setSearch] = useState(urlService);
+  const pendingServices = useRef(new Set<string>());
+  useEffect(() => {
+    if (pendingServices.current.delete(urlService)) return;
+    setSearch(urlService);
+  }, [urlService]);
   const setView = (value: "list" | "graph") => {
     const next = new URLSearchParams(params);
     if (value === "graph") next.set("view", "graph"); else next.delete("view");
@@ -40,7 +46,12 @@ export function TopologyPage() {
     if (value) next.set(name, value); else next.delete(name);
     setParams(next, { replace: true });
   };
-  const filterByName = (value: string) => { setSearch(value); setFilter("service", value.trim()); };
+  const filterByName = (value: string) => {
+    const trimmed = value.trim();
+    pendingServices.current.add(trimmed);
+    setSearch(value);
+    setFilter("service", trimmed);
+  };
   const path = `/api/v1/topology?${queryString({ from: window.from, to: window.to })}`;
   const query = useQuery({ queryKey: ["topology", path], queryFn: ({ signal }) => api<Topology>(path, credential, { signal }) });
   const nodes = query.data?.nodes ?? [];
@@ -50,10 +61,10 @@ export function TopologyPage() {
   // Filtering reads the loaded topology; neighbours and call details below still use all of it.
   const shown = useMemo(() => filterTopology(query.data?.nodes ?? [], query.data?.edges ?? [], search, errorsOnly), [query.data, search, errorsOnly]);
   const services = [...shown.matches].sort((a, b) => errorsOf(b) - errorsOf(a) || a.name.localeCompare(b.name));
-  // The detail is never empty: until the operator picks one, the service with the most errors is open.
-  const node = nodes.find((item) => item.id === selected) ?? services[0];
+  // The detail is never empty: until the operator picks one, the visible service with the most errors is open.
+  const node = shown.nodes.find((item) => item.id === selected) ?? services[0];
   // The graph starts with nothing selected; only the list opens on a service.
-  const active = view === "graph" ? nodes.find((item) => item.id === selected) : node;
+  const active = view === "graph" ? shown.nodes.find((item) => item.id === selected) : node;
   // Only a service writes logs, so a database or external dependency has nothing to list.
   const logsPath = active && isService(active) ? `/api/v1/logs?${queryString({ service: active.name, from: window.from, to: window.to, limit: recentLogLimit })}` : "";
   const logs = useQuery({ queryKey: ["topology-logs", logsPath], enabled: Boolean(logsPath), queryFn: ({ signal }) => api<Page<LogRecord>>(logsPath, credential, { signal }) });

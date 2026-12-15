@@ -76,6 +76,16 @@ it("switches project from the dropdown and preserves the time window with its ow
   await waitFor(() => expect(calls.some((call) => call.path.startsWith("/api/v1/performance") && call.headers.get("X-Project-ID") === "beta" && call.headers.get("X-Environment") === "production")).toBe(true));
 });
 
+it("returns to the parent list when switching environment from a resource detail route", async () => {
+  open("/traces/0123456789abcdef0123456789abcdef?project=alpha&environment=development&range=24h");
+  await screen.findByRole("heading", { name: "Trace detail" });
+  fireEvent.click(screen.getByRole("combobox", { name: "Environment" }));
+  fireEvent.click(await screen.findByRole("option", { name: "production" }));
+  await waitFor(() => expect(window.location.pathname).toBe("/traces"));
+  expect(window.location.search).toContain("environment=production");
+  expect(window.location.search).toContain("range=24h");
+});
+
 it("does not reuse a fresh overview result from the previous environment", async () => {
   open("/overview?project=alpha&environment=development&range=24h&to=2026-10-02T00:00:00Z");
   await screen.findByText("500");
