@@ -6,9 +6,9 @@ import { formatTime, formatTimeIso } from "./formatters";
 
 export function PageHeader({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
-    <header className="page-header mb-3.5 flex flex-col justify-between gap-2 min-[901px]:flex-row min-[901px]:items-start">
+    <header className="page-header mb-3.5 flex flex-col justify-between gap-2 min-[1060px]:flex-row min-[1060px]:items-start">
       <div className="min-w-0">
-        <h1 className="mb-0.5 w-fit max-w-full text-[22px] leading-tight font-semibold tracking-tight text-text">{title}</h1>
+        <h1 className="mb-0.5 w-fit max-w-full text-2xl leading-tight font-bold tracking-tight text-text">{title}</h1>
         <p className="m-0 max-w-3xl text-[13px] leading-relaxed text-muted">{children}</p>
       </div>
       {action}
@@ -18,9 +18,9 @@ export function PageHeader({ title, children, action }: { title: string; childre
 
 export function Panel({ title, meta, children, className = "", fit = false }: { title: ReactNode; meta?: ReactNode; children: ReactNode; className?: string; fit?: boolean }) {
   return (
-    <section className={`panel overflow-hidden rounded-3xl border border-glass-edge bg-glass backdrop-glass shadow-glass ${fit ? "panel-fit flex min-h-40 flex-1 flex-col [&_.table-wrap]:min-h-0 [&_.table-wrap]:flex-1 [&_.empty]:flex-1" : "mb-3.5"} ${className}`}>
-      <header className="panel-head flex min-h-10 shrink-0 items-center justify-between gap-3 border-b border-line-soft px-4 py-1.5">
-        <h2 className="m-0 text-[13px] font-semibold text-text">{title}</h2>
+    <section className={`panel overflow-hidden rounded-xl border border-glass-edge bg-glass backdrop-glass shadow-glass ${fit ? "panel-fit flex min-h-40 flex-1 flex-col [&_.table-wrap]:min-h-0 [&_.table-wrap]:flex-1 [&_.empty]:flex-1" : "mb-3.5"} ${className}`}>
+      <header className="panel-head flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-line-soft px-4 py-1.5">
+        <h2 className="m-0 text-sm font-semibold text-text">{title}</h2>
         {meta && <span className="text-[11.5px] font-medium text-muted">{meta}</span>}
       </header>
       {children}

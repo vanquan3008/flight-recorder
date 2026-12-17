@@ -1,0 +1,20 @@
+goos: windows
+goarch: amd64
+pkg: github.com/vanquan3008/tracepilot/internal/ingest/pipeline
+cpu: Intel(R) Core(TM) i7-10510U CPU @ 1.80GHz
+BenchmarkSubmitBatch-8        	    2344	    259556 ns/op	  327329 B/op	      38 allocs/op
+BenchmarkSubmitBatch-8        	    2416	    263498 ns/op	  327283 B/op	      38 allocs/op
+BenchmarkSubmitBatch-8        	    2259	    257401 ns/op	  327252 B/op	      38 allocs/op
+BenchmarkSubmitBatch-8        	    2328	    233453 ns/op	  327253 B/op	      38 allocs/op
+BenchmarkSubmitBatch-8        	    2389	    237246 ns/op	  327115 B/op	      38 allocs/op
+BenchmarkSubmitBatch-8        	    2293	    247457 ns/op	  327278 B/op	      38 allocs/op
+BenchmarkSubmitBatch-8        	    1948	    300737 ns/op	  327483 B/op	      38 allocs/op
+BenchmarkSubmitBatchMixed-8   	    1136	    449428 ns/op	  691619 B/op	      70 allocs/op
+BenchmarkSubmitBatchMixed-8   	    1474	    376903 ns/op	  687292 B/op	      70 allocs/op
+BenchmarkSubmitBatchMixed-8   	    1424	    386882 ns/op	  689471 B/op	      69 allocs/op
+BenchmarkSubmitBatchMixed-8   	    1502	    407189 ns/op	  697903 B/op	      70 allocs/op
+BenchmarkSubmitBatchMixed-8   	    1314	    406544 ns/op	  690700 B/op	      70 allocs/op
+BenchmarkSubmitBatchMixed-8   	    1394	    390999 ns/op	  696826 B/op	      70 allocs/op
+BenchmarkSubmitBatchMixed-8   	    1376	    376929 ns/op	  689130 B/op	      70 allocs/op
+PASS
+ok  	github.com/vanquan3008/tracepilot/internal/ingest/pipeline	9.801s

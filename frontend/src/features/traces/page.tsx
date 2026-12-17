@@ -1,4 +1,4 @@
-import { secondaryButtonClass, toolbarClass } from "../../shared/ui/styles";
+import { primaryButtonClass, secondaryButtonClass } from "../../shared/ui/styles";
 import { RotateCcw, Search } from "lucide-react";
 import type { FormEvent } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
@@ -86,57 +86,69 @@ export function TracesPage() {
         <PageHeader title="Trace explorer" action={<TimeWindowFilter {...window} />}>
           Find slow or failed requests, then inspect their spans and correlated logs.
         </PageHeader>
-        <form className={`toolbar ${toolbarClass}`} key={filterKey} onSubmit={submit}>
-          <input
-            name="service"
-            placeholder="Service"
-            aria-label="Filter by service"
-            defaultValue={service}
-          />
-          <input
-            name="operation"
-            placeholder="Operation"
-            aria-label="Filter by operation"
-            defaultValue={operation}
-          />
-          <select name="status" aria-label="Filter by status" defaultValue={status}>
-            <option value="">All statuses</option>
-            <option value="ERROR">ERROR</option>
-            <option value="OK">OK</option>
-          </select>
-          <input
-            name="traceId"
-            placeholder="Trace ID"
-            aria-label="Filter by trace ID"
-            defaultValue={traceId}
-          />
-          <input
-            name="minDuration"
-            placeholder="Min dur (250ms)"
-            aria-label="Minimum duration"
-            defaultValue={minDuration}
-            className="w-32"
-          />
-          <input
-            name="maxDuration"
-            placeholder="Max dur (5s)"
-            aria-label="Maximum duration"
-            defaultValue={maxDuration}
-            className="w-32"
-          />
-          <button>
-            <Search size={16} /> Search traces
-          </button>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className={`button-secondary ${secondaryButtonClass} h-9`}
-              title="Clear search filters"
-            >
-              <RotateCcw size={14} aria-hidden="true" /> Clear
+        <form className="toolbar mb-3 grid grid-cols-2 items-end gap-2 rounded-xl border border-line bg-surface p-3 shadow-glass sm:grid-cols-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_auto] [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1 [&_label]:text-xs [&_label]:font-medium [&_label]:text-muted [&_input]:min-w-0 [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-glass-field-edge [&_input]:px-2.5 [&_input]:text-text [&_input]:bg-glass-field [&_input]:h-9 max-md:[&_input]:h-11" key={filterKey} onSubmit={submit}>
+          <label>Service
+            <input
+              name="service"
+              placeholder="Any service"
+              aria-label="Filter by service"
+              defaultValue={service}
+            />
+          </label>
+          <label>Operation
+            <input
+              name="operation"
+              placeholder="Any operation"
+              aria-label="Filter by operation"
+              defaultValue={operation}
+            />
+          </label>
+          <label>Status
+            <select className="h-9 min-w-0 rounded-lg border border-glass-field-edge bg-glass-field px-2 text-text max-md:h-11" name="status" aria-label="Filter by status" defaultValue={status}>
+              <option value="">All statuses</option>
+              <option value="ERROR">ERROR</option>
+              <option value="OK">OK</option>
+            </select>
+          </label>
+          <label>Trace ID
+            <input
+              name="traceId"
+              placeholder="32 hex characters"
+              aria-label="Filter by trace ID"
+              defaultValue={traceId}
+            />
+          </label>
+          <label>Min duration
+            <input
+              name="minDuration"
+              placeholder="250ms"
+              aria-label="Minimum duration"
+              defaultValue={minDuration}
+            />
+          </label>
+          <label>Max duration
+            <input
+              name="maxDuration"
+              placeholder="5s"
+              aria-label="Maximum duration"
+              defaultValue={maxDuration}
+            />
+          </label>
+          <div className="col-span-2 flex gap-2 xl:col-span-1">
+            <button className={`${primaryButtonClass} h-9 flex-1 whitespace-nowrap max-md:h-11`}>
+              <Search size={16} /> Search traces
             </button>
-          )}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className={`button-secondary ${secondaryButtonClass} h-9 max-md:h-11`}
+                title="Clear search filters"
+              >
+                <RotateCcw size={14} aria-hidden="true" /> Clear
+              </button>
+            )}
+          </div>
         </form>
       </div>
       <Panel

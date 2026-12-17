@@ -203,6 +203,8 @@ Core release controls include per-project admission/queue budgets, scope-isolate
 
 ### 1. Establish the pilot workload
 
+See the [capacity assessment plan in Vietnamese](CAPACITY_PLAN.vi.md) for profiling results, workload scenarios and acceptance criteria.
+
 - [ ] Define expected projects, traffic skew, spans/logs/metric points per second, event size, series cardinality, retention, and console concurrency. Record which read windows the pilot actually needs.
 - [ ] Populate a disposable stack with the expected retained record volume and timestamp distribution. Run the 60-minute mixed workload twice, then run a burst where one project consumes most of the offered traffic.
 - [ ] Capture offered, persisted, rejected, and retryable counts by signal. Capture per-endpoint p95/p99, queue peak and drain, database connection wait, ClickHouse bytes read, and time from ACK to visible telemetry. Keep build ID, resource limits, and workload parameters alongside the results.
@@ -224,7 +226,7 @@ The Compose deployment uses static addresses and host ports today. Exercise the 
 ### 3. Reduce the measured bottlenecks
 
 - [ ] Profile trace duration filtering, topology evidence, and Performance top endpoints with realistic history. Evaluate bounding explicit list `from` windows (aligned with the 30-day analytics cap) and adding a trace summary or projection if duration filters still miss latency budgets.
-- [ ] Enforce per-project metric series cardinality caps and mirror the event pipeline's transient retry and `rejectRemaining` shutdown handling in the metrics pipeline.
+- [ ] Enforce per-project metric series cardinality caps, verify the metrics pipeline's existing `rejectRemaining` shutdown handling and test exporter retries before adding server-side retries.
 - [ ] Measure scope-isolated retries during a ClickHouse success followed by a PostgreSQL incident-write failure, and qualify the console's sequenced Overview queries under expected concurrency.
 - [ ] Compare vertical scaling and two replicas at equal CPU and memory before splitting ingest, API, or worker processes.
 

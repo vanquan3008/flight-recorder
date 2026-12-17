@@ -10,6 +10,8 @@ TracePilot is a self-hosted observability platform for OpenTelemetry traces, log
 
 [Architecture](#architecture) · [Quick start](#quick-start) · [Send telemetry](#send-telemetry) · [Deployment](#production-deployment) · [Development](#development) · [Reference](#reference)
 
+[Đọc mã nguồn và thực hành benchmark (tiếng Việt)](docs/LEARNING_AND_BENCHMARKS.vi.md)
+
 ## Features
 
 - Explore traces, correlate spans with logs, and follow incoming events in Live Tail.

@@ -150,7 +150,7 @@ export function PerformanceTrend({
               <path d={secondarySpline.linePath} fill="none" stroke={hasSecondaryValues ? secondaryLine.color : "var(--glass-divider)"} strokeWidth={hasSecondaryValues ? "2" : "1"} strokeOpacity={hasSecondaryValues ? 0.95 : 0.25} strokeLinecap="round" strokeLinejoin="round" />
             )}
             {primarySpline.linePath && <path d={primarySpline.linePath} fill="none" stroke={primaryLine.color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />}
-            {validBuckets.map((bucket) => {
+            {validBuckets.length <= 24 && validBuckets.map((bucket) => {
               const val = primaryLine.value(bucket);
               if (val <= 0) return null;
               return <circle key={`pri-${bucket.from}`} cx={x(bucket)} cy={y(val)} r="3.5" fill="var(--surface-solid)" stroke={primaryLine.color} strokeWidth="1.8" />;

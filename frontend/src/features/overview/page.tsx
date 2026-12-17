@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Activity, AlertTriangle, BellRing, Gauge } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../../shared/session";
@@ -20,6 +21,7 @@ import { StatusHero, overviewStatus } from "./hero";
 import { useOverviewData } from "./use-overview-data";
 
 export function OverviewPage() {
+  const [failuresOnly, setFailuresOnly] = useState(false);
   const { session } = useAuth();
   const window = useTimeWindow();
   const location = useLocation();
@@ -44,38 +46,39 @@ export function OverviewPage() {
   const actionable = incidents.filter(
     (i) => i.status === "OPEN" || i.status === "INVESTIGATING",
   );
-  const failedTraces = traces.filter((t) => t.error_count > 0).length;
+  const failures = traces.filter((t) => t.error_count > 0);
+  const failedTraces = failures.length;
   const cards = [
     {
-      label: "Loaded active incidents",
+      label: "Active incidents",
       value: actionable.length,
       path: `/incidents?${filters}`,
-      hint: `open or investigating · ${incidents.length} incidents on this page (max 50)`,
+      hint: "Open or investigating · latest page",
       Icon: BellRing,
-      color: "text-rose-400 bg-rose-500/10",
+      color: "text-danger-fg bg-rose-500/10",
     },
     {
-      label: "Loaded traces",
+      label: "Traces",
       value: traces.length,
       path: `/traces?${filters}`,
-      hint: "latest page in window · max 50",
+      hint: "Latest page · up to 50",
       Icon: Activity,
-      color: "text-sky-400 bg-sky-500/10",
+      color: "text-accent bg-sky-500/10",
     },
     {
-      label: "Loaded failed traces",
+      label: "Failed traces",
       value: failedTraces,
       path: `/traces?${filters}&status=ERROR`,
-      hint: "with an error span · latest page only",
+      hint: "On the latest page",
       Icon: AlertTriangle,
-      color: "text-amber-400 bg-amber-500/10",
+      color: "text-warn-fg bg-amber-500/10",
     },
     {
       label: "Metric points",
       value: metricPoints,
       hint: "all stored points in window",
       Icon: Gauge,
-      color: "text-emerald-400 bg-emerald-500/10",
+      color: "text-ok-fg bg-emerald-500/10",
     },
   ];
   const hasTrace = traces.length > 0;
@@ -95,7 +98,7 @@ export function OverviewPage() {
           title="Telemetry overview"
           action={<TimeWindowFilter {...window} />}
         >
-          Start with a failed trace, inspect its spans, then follow the correlated logs.
+          Review incidents, traffic and recent traces in the selected time range.
         </PageHeader>
         <Onboarding
           credential={credential}
@@ -114,32 +117,32 @@ export function OverviewPage() {
           />
         )}
         {!quiet && (
-          <div className="stat-grid mb-3.5 grid grid-cols-2 overflow-hidden rounded-[18px] border border-glass-edge bg-glass shadow-glass backdrop-glass min-[901px]:grid-cols-4">
+          <div className="stat-grid mb-3.5 grid grid-cols-2 gap-3 max-sm:gap-2 min-[901px]:grid-cols-4">
             {cards.map((card) => {
               const { Icon, color } = card;
               const content = (
                 <>
                   <div className="mb-1 flex items-center justify-between">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    <span className="text-xs font-semibold text-muted">
                       {card.label}
                     </span>
-                    <span className={`rounded-md p-1 ${color}`}>
+                    <span className={`rounded-lg p-1.5 ${color}`}>
                       <Icon size={14} />
                     </span>
                   </div>
-                  <strong className="my-0.5 block text-2xl font-black tracking-tight text-slate-950 dark:text-white">
-                    {card.value}
+                  <strong className="my-0.5 block text-2xl tabular-nums font-bold tracking-tight text-slate-950 dark:text-white">
+                    {card.value.toLocaleString()}
                   </strong>
-                  <span title={card.hint} className="truncate text-[11px] font-medium text-faint">
+                  <span title={card.hint} className="text-[11px] font-medium text-faint">
                     {card.hint}
                   </span>
                 </>
               );
               const cardClasses =
-                "stat-card flex min-w-0 flex-col justify-between border-r border-glass-divider px-4 py-3 text-inherit no-underline transition-colors hover:bg-glass-hover last:border-r-0 max-[900px]:even:border-r-0 max-[900px]:nth-[-n+2]:border-b";
+                "stat-card flex min-w-0 flex-col justify-between rounded-xl border border-line bg-surface px-4 py-3 shadow-glass max-sm:px-3 text-inherit no-underline transition-colors";
               return card.path ? (
                 <Link
-                  className={cardClasses}
+                  className={cardClasses + " hover:border-accent/60 hover:bg-info-bg"}
                   to={contextURL(card.path, location.search, true)}
                   key={card.label}
                 >
@@ -154,10 +157,10 @@ export function OverviewPage() {
           </div>
         )}
         {!quiet && (performance?.services.length || (quality && (quality.spans > 0 || quality.logs > 0))) ? (
-          <div className="mb-3.5 grid gap-3 min-[901px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <div className="rounded-[18px] border border-glass-edge bg-glass px-4 py-3 shadow-glass backdrop-glass">
+          <div className={quality ? "mb-3.5 grid gap-3 min-[1100px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : "mb-3.5"}>
+            <div className="rounded-xl border border-glass-edge bg-glass px-4 py-3 shadow-glass backdrop-glass">
               <div className="mb-2 flex items-center justify-between text-xs">
-                <strong className="font-semibold text-text">Service health snapshot</strong>
+                <strong className="font-semibold text-text">Service health</strong>
                 <Link to={contextURL(`/services?${filters}`, location.search, true)} className="text-[11px] font-semibold text-accent hover:underline">
                   All services →
                 </Link>
@@ -182,7 +185,7 @@ export function OverviewPage() {
               )}
             </div>
             {quality && (
-              <div className="rounded-[18px] border border-glass-edge bg-glass px-4 py-3 shadow-glass backdrop-glass">
+              <div className="rounded-xl border border-glass-edge bg-glass px-4 py-3 shadow-glass backdrop-glass">
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <strong className="font-semibold text-text">Telemetry quality</strong>
                   <Link to={contextURL(`/performance?${filters}`, location.search, true)} className="text-[11px] font-semibold text-accent hover:underline">
@@ -192,13 +195,13 @@ export function OverviewPage() {
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="rounded-xl border border-glass-divider bg-glass-nested px-2.5 py-1.5">
                     <span className="block text-[10px] font-semibold uppercase text-faint">Orphan spans</span>
-                    <strong className={`font-mono text-sm ${(quality.orphan_spans ?? 0) > 0 ? "text-amber-500" : "text-text"}`}>
+                    <strong className={`font-mono text-sm ${(quality.orphan_spans ?? 0) > 0 ? "text-warn-fg" : "text-text"}`}>
                       {(quality.orphan_spans ?? 0).toLocaleString()} / {(quality.spans ?? 0).toLocaleString()}
                     </strong>
                   </div>
                   <div className="rounded-xl border border-glass-divider bg-glass-nested px-2.5 py-1.5">
                     <span className="block text-[10px] font-semibold uppercase text-faint">Uncorrelated logs</span>
-                    <strong className={`font-mono text-sm ${(quality.uncorrelated_logs ?? 0) > 0 ? "text-amber-500" : "text-text"}`}>
+                    <strong className={`font-mono text-sm ${(quality.uncorrelated_logs ?? 0) > 0 ? "text-warn-fg" : "text-text"}`}>
                       {(quality.uncorrelated_logs ?? 0).toLocaleString()} / {(quality.logs ?? 0).toLocaleString()}
                     </strong>
                   </div>
@@ -212,7 +215,12 @@ export function OverviewPage() {
       {!quiet && (
         <Panel
           fit
-          title="Recent traces"
+          title={<span className="flex flex-wrap items-center gap-2">Recent traces
+            <button type="button" aria-pressed={failuresOnly} onClick={() => setFailuresOnly(prev => !prev)}
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-surface-sunken px-2 text-xs font-semibold text-muted hover:text-text aria-pressed:bg-danger-bg aria-pressed:text-danger-fg">
+              <AlertTriangle size={13} /> Errors only
+            </button>
+          </span>}
           meta={
             <Link to={contextURL(`/traces?${filters}`, location.search, true)}>
               View all traces →
@@ -221,8 +229,8 @@ export function OverviewPage() {
         >
           <DataTable
             headers={["Started", "Service", "Duration", "Spans", "Status", ""]}
-            empty="No traces yet. Complete the setup steps above to send the first one."
-            rows={traces.slice(0, 10).map((trace) => [
+            empty={failuresOnly ? "No errors on this page. Turn off Errors only to see all recent traces." : "No traces in this window. Try a wider time range."}
+            rows={(failuresOnly ? failures : traces).slice(0, 10).map((trace) => [
               formatTime(trace.started_at),
               trace.root_service,
               formatDuration(trace.duration_nanos),

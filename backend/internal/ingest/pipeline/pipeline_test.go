@@ -200,9 +200,20 @@ func TestShutdownDrainsQueuedWork(t *testing.T) {
 }
 
 func BenchmarkSubmitBatch(b *testing.B) {
+	benchmarkSubmitBatch(b, false)
+}
+
+func BenchmarkSubmitBatchMixed(b *testing.B) {
+	benchmarkSubmitBatch(b, true)
+}
+
+func benchmarkSubmitBatch(b *testing.B, mixed bool) {
 	events := make([]telemetry.Event, 256)
 	for index := range events {
 		events[index] = telemetry.Event{ID: "event", ServiceName: "benchmark", Attributes: map[string]any{"index": index}}
+		if mixed && index%2 == 1 {
+			events[index].EnvironmentID = "staging"
+		}
 	}
 	ingestionPipeline := New(Config{QueueSize: 4096, QueueMaxBytes: 64 << 20, BatchSize: 256, Workers: 4, EnqueueTimeout: time.Second, BatchTimeout: time.Second, FlushInterval: time.Millisecond}, func(context.Context, []telemetry.Event) error {
 		return nil

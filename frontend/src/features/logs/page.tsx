@@ -161,7 +161,17 @@ export function LogsPage() {
         ) : query.isError && !query.data ? (
           <ErrorState error={query.error} retry={() => void query.refetch()} />
         ) : logs.length === 0 ? (
-          <Empty>No logs match these filters in the selected time range. Widen the range or clear filters.</Empty>
+          <Empty>
+            <div className="flex flex-col items-center gap-3">
+              <span>No logs match these filters in the selected time range.</span>
+              <div className="flex flex-wrap justify-center gap-2">
+                {active.length > 0 && <button type="button" className={secondaryButtonClass} onClick={clear}>Reset log filters</button>}
+                {!anyTime && window.duration < 86_400_000 && (
+                  <button type="button" className={secondaryButtonClass} onClick={() => window.select("24h")}>Search last 24 hours</button>
+                )}
+              </div>
+            </div>
+          </Empty>
         ) : (
           <LogTable key={path} logs={logs} expanded={density === "expanded"}
             hasMore={query.hasNextPage} loading={query.isFetchingNextPage} limitReached={query.limitReached}

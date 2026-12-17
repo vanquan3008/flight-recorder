@@ -18,8 +18,12 @@ const (
 )
 
 func (pipeline *Pipeline) worker(ctx context.Context) {
+	batch := make([]item, 0, pipeline.batchSize)
 	for first := range pipeline.queue {
-		pipeline.persist(ctx, pipeline.collect(ctx, first))
+		batch = pipeline.collect(ctx, append(batch[:0], first))
+		pipeline.persist(ctx, batch)
+		// All scope writers have returned. Release payloads while the worker is idle.
+		clear(batch)
 		if ctx.Err() != nil {
 			pipeline.rejectRemaining(ctx.Err())
 			return
@@ -28,8 +32,7 @@ func (pipeline *Pipeline) worker(ctx context.Context) {
 }
 
 // collect fills a batch until it is full, the flush interval passes, or the pipeline stops.
-func (pipeline *Pipeline) collect(ctx context.Context, first item) []item {
-	batch := append(make([]item, 0, pipeline.batchSize), first)
+func (pipeline *Pipeline) collect(ctx context.Context, batch []item) []item {
 	timer := time.NewTimer(pipeline.flushInterval)
 	defer timer.Stop()
 	defer func() { pipeline.metrics.SetIngestionQueueDepth(len(pipeline.queue)) }()
@@ -49,9 +52,12 @@ func (pipeline *Pipeline) collect(ctx context.Context, first item) []item {
 	return batch
 }
 
-// persist stores each project and environment of a batch apart, so one that fails neither delays
-// nor retries the others.
+// persist keeps retries local to each project and environment.
 func (pipeline *Pipeline) persist(ctx context.Context, batch []item) {
+	if singleScope(batch) {
+		pipeline.persistScope(ctx, batch)
+		return
+	}
 	scopes := make(map[[2]string][]item)
 	for _, queued := range batch {
 		key := [2]string{queued.event.ProjectID, queued.event.EnvironmentID}
@@ -62,10 +68,6 @@ func (pipeline *Pipeline) persist(ctx context.Context, batch []item) {
 		jobs <- scope
 	}
 	close(jobs)
-	if len(scopes) == 1 {
-		pipeline.persistScope(ctx, <-jobs)
-		return
-	}
 	var writers sync.WaitGroup
 	for range min(scopeWriters, len(scopes)) {
 		writers.Go(func() {
@@ -75,6 +77,18 @@ func (pipeline *Pipeline) persist(ctx context.Context, batch []item) {
 		})
 	}
 	writers.Wait()
+}
+
+// collect always returns at least the first queued item.
+func singleScope(batch []item) bool {
+	first := &batch[0].event
+	for i := 1; i < len(batch); i++ {
+		event := &batch[i].event
+		if event.ProjectID != first.ProjectID || event.EnvironmentID != first.EnvironmentID {
+			return false
+		}
+	}
+	return true
 }
 
 // persistScope stores a batch and acknowledges every item in it. Batches mix events

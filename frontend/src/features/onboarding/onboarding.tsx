@@ -1,7 +1,6 @@
 import { primaryButtonClass, secondaryButtonClass } from "../../shared/ui/styles";
 import { Check } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { api, APIError } from "../../shared/api";
 import { Panel } from "../../shared/ui";
 
@@ -46,7 +45,7 @@ export function Onboarding({ credential, projectID, environment, canCreate, hasT
       setCopyFailed(true);
     }
   };
-  if (hasTrace) return <section className="onboarding-done mb-3.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 px-1 [&_h2]:m-0 [&_h2]:text-[10px] [&_h2]:font-bold [&_h2]:tracking-widest [&_h2]:text-faint [&_h2]:uppercase [&_p]:m-0 [&_p]:text-[12.5px] [&_p]:text-muted [&_a]:text-accent [&_a]:no-underline [&_a:hover]:underline"><h2>Get your first trace</h2><p>First trace received. <Link to="/traces">Inspect traces</Link>.</p></section>;
+  if (hasTrace) return null;
   // Steps run in order; the first one not yet done is the current one.
   const done = [true, Boolean(ingestKey), copied, false];
   const current = done.indexOf(false);

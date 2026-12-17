@@ -55,7 +55,7 @@ export function SessionControls({
         {/* Status indicator */}
         <div className="flex items-center gap-1.5" role="status" title={status}>
           <i className={`size-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
-          <span className="hidden text-[11px] font-medium text-slate-600 dark:text-slate-300 sm:inline whitespace-nowrap">
+          <span className="hidden text-[11px] font-medium text-slate-600 dark:text-slate-300 min-[1080px]:inline whitespace-nowrap">
             {status}
           </span>
         </div>
@@ -67,7 +67,7 @@ export function SessionControls({
           <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-sky-600 to-indigo-500 text-[10px] font-bold text-white shadow-xs">
             {initial}
           </span>
-          <span className="hidden max-w-[100px] truncate text-xs font-semibold text-slate-800 dark:text-slate-200 lg:inline">
+          <span className="hidden max-w-[100px] truncate text-xs font-semibold text-slate-800 dark:text-slate-200 min-[1200px]:inline">
             {session.user.display_name}
           </span>
         </div>
@@ -80,10 +80,10 @@ export function SessionControls({
           onClick={session.signOut}
           aria-label="Sign out"
           title="Sign out"
-          className="group inline-flex items-center gap-1 rounded-full px-1 py-0.5 text-xs font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 transition-colors cursor-pointer active:scale-95"
+          className="group inline-flex items-center gap-1 rounded-full p-2 text-xs font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 transition-colors cursor-pointer active:scale-95"
         >
           <LogOut size={13} className="shrink-0 transition-transform group-hover:translate-x-0.5" />
-          <span className="max-[900px]:hidden">Sign out</span>
+          <span className="max-[1100px]:sr-only">Sign out</span>
         </button>
       </div>
     </div>
