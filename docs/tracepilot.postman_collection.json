@@ -454,7 +454,7 @@
     },
     {
       "name": "3. OTLP ingest (HTTP/JSON, port 4318)",
-      "description": "Normalized records pass shared domain validation before queueing and again before ClickHouse encoding. Invalid siblings produce partial success. Trace/span IDs must be nonzero hexadecimal identifiers; log severity numbers range from 0 to 24. SERVER/CLIENT kinds become HTTP event types only when the span itself has HTTP attributes; db.system.name and legacy db.system classify database operations. Numeric metrics require finite values and type-specific metadata; histogram bounds must increase, end at positive infinity, and account for the recorded count when buckets are present. Aggregate-only histograms remain supported.",
+      "description": "Normalized records pass shared domain validation before queueing and again before ClickHouse encoding. Invalid siblings produce partial success. Trace/span IDs must be nonzero hexadecimal identifiers; log severity numbers range from 0 to 24. SERVER/CLIENT kinds become HTTP event types only when the span itself has HTTP attributes; Use db.system.name to classify database operations. Numeric metrics require finite values and type-specific metadata; histogram bounds must increase, end at positive infinity, and account for the recorded count when buckets are present. Aggregate-only histograms remain supported.",
       "item": [
         {
           "name": "Traces: normal request with a database child span",
@@ -579,7 +579,7 @@
         {
           "name": "Logs: error linked to the trace",
           "request": {
-            "description": "Two identical error logs one nanosecond apart must remain distinct; retrying the same records must keep their IDs. Severity number 20 belongs to ERROR, while raw exporter text Error is preserved. ACK waits for ClickHouse flush and the PostgreSQL incident/outbox transaction of the error logs. Legacy PostgreSQL logs must be copied with the previous release before upgrading to the release that drops that table. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable.",
+            "description": "Two identical error logs one nanosecond apart must remain distinct; retrying the same records must keep their IDs. Severity number 20 belongs to ERROR, while raw exporter text Error is preserved. ACK waits for ClickHouse flush and the PostgreSQL incident/outbox transaction of the error logs. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable.",
             "method": "POST",
             "header": [
               {
@@ -657,7 +657,7 @@
                 }
               }
             },
-            "description": "Body, exception.message and a URL carry credentials. Check them with 'Logs: secrets were masked' in folder 4. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": "Body, exception.message and a URL carry credentials. Check them with 'Logs: secrets were masked' in folder 4. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -919,6 +919,95 @@
               }
             }
           ]
+        },
+        {
+          "name": "Logs: filter by attribute",
+          "request": {
+            "description": "attr=key=value keeps logs whose own or resource attribute has the value; attr=key!=value hides them. Repeat it up to ten times.",
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/logs?from={{fromIso}}&to={{toIso}}&attr=deployment.environment=production&attr=http.route!=/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{fromIso}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{toIso}}"
+                },
+                {
+                  "key": "attr",
+                  "value": "deployment.environment=production"
+                },
+                {
+                  "key": "attr",
+                  "value": "http.route!=/health"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Logs: histogram",
+          "request": {
+            "description": "Counts logs, errors, and warnings over time for the same filters as the list. from and to are required.",
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/logs/histogram?from={{fromIso}}&to={{toIso}}&severity=ERROR",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "logs",
+                "histogram"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{fromIso}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{toIso}}"
+                },
+                {
+                  "key": "severity",
+                  "value": "ERROR"
+                }
+              ]
+            }
+          }
         },
         {
           "name": "Logs: secrets were masked",
@@ -1271,7 +1360,7 @@
                 }
               }
             },
-            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1318,7 +1407,7 @@
                 }
               }
             },
-            "description": "A token for the console is not accepted as a telemetry credential. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": "A token for the console is not accepted as a telemetry credential. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1472,7 +1561,7 @@
                 }
               }
             },
-            "description": "5 MiB, above the default 4 MiB ingestion.max_request_bytes. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": "5 MiB, above the default 4 MiB ingestion.max_request_bytes. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1528,7 +1617,7 @@
                 }
               }
             },
-            "description": "Run only this request, 65 iterations, no delay. After 60 failures from one address OTLP answers 429 without touching the database. WARNING: the whole address is blocked for the next minute, valid keys included. Wait one minute before the other folders. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": "Run only this request, 65 iterations, no delay. After 60 failures from one address OTLP answers 429 without touching the database. WARNING: the whole address is blocked for the next minute, valid keys included. Wait one minute before the other folders. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1617,7 +1706,7 @@
                 }
               }
             },
-            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1789,7 +1878,7 @@
               }
             ],
             "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/retention",
-            "description": "Reads the override and the system default. A null retention_days inherits the default."
+            "description": "Reads the override and the system default. The policy is retention_days plus retention_hours. A null retention_days inherits the default."
           }
         },
         {
@@ -1807,10 +1896,10 @@
               }
             ],
             "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/retention",
-            "description": "An owner sets the retention period for logs, traces, and metrics in the project. Use null to inherit the system default. Shortening retention deletes older data at the next cleanup.",
+            "description": "An owner sets the retention period for logs, traces, and metrics in the project. The period is retention_days plus retention_hours (0 to 23), at least one hour in all. Use null days to inherit the system default. Shortening retention deletes older data at the next cleanup.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"retention_days\": 30\n}",
+              "raw": "{\n  \"retention_days\": 30,\n  \"retention_hours\": 0\n}",
               "options": {
                 "raw": {
                   "language": "json"
