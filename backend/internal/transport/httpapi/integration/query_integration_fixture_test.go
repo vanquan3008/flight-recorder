@@ -38,6 +38,10 @@ func (timeline linkedTimeline) ListIncidentEvents(ctx context.Context, project, 
 	return timeline.database.ListIncidentEventLinks(ctx, project, environment, incidentID, limit, after, afterID)
 }
 
+func (emptyTelemetry) LogHistogram(context.Context, string, query.LogFilter) (query.LogHistogram, error) {
+	return query.LogHistogram{}, nil
+}
+
 func (emptyTelemetry) ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, bool, error) {
 	return nil, false, nil
 }

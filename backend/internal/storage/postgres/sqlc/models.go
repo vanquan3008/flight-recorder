@@ -146,12 +146,12 @@ type Issue struct {
 }
 
 type Project struct {
-	ID                     string
-	Slug                   string
-	Name                   string
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	TelemetryRetentionDays *int32
+	ID                      string
+	Slug                    string
+	Name                    string
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+	TelemetryRetentionHours *int32
 }
 
 type ProjectMember struct {

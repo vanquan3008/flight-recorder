@@ -37,7 +37,7 @@ func TestNormalizeSpanClassifiesOnlyItsOwnProtocolAttributes(t *testing.T) {
 					normalizetest.StringKeyValue("db.system", "event-must-not-classify-parent"),
 				}}},
 			}
-			event, err := New(normalizetest.Config()).span(resource, "", nil, "", span)
+			event, err := New(normalizetest.Config()).spanOf(resource, "", nil, "", span)
 			if err != nil || event.Type != test.want {
 				t.Fatalf("normalized type = %q, %v; want %q", event.Type, err, test.want)
 			}

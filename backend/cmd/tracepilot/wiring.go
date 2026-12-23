@@ -43,6 +43,7 @@ func buildIngestionPipeline(
 	catalog *scopeCatalog,
 	selfMetrics *metrics.Registry,
 ) *pipeline.Pipeline {
+	writer.writeSlots = make(chan struct{}, cfg.Queue.EventWriteSlots())
 	return pipeline.New(
 		pipeline.Config{
 			QueueSize:      cfg.Queue.QueueSize,

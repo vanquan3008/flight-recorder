@@ -25,6 +25,7 @@ func (maintenance *TelemetryMaintenance) StorageUsage(ctx context.Context) ([]qu
 type telemetryExpirer interface {
 	DropPartitionsBefore(context.Context, time.Time) error
 	ExpireProjectTelemetry(context.Context, string, time.Time) error
+	ReclaimDeletedRows(context.Context) error
 }
 
 type TelemetryMaintenance struct {
@@ -40,6 +41,11 @@ func (maintenance *TelemetryMaintenance) DropExpiredPartitions(ctx context.Conte
 	return maintenance.policies.WithLongestRetention(ctx, now, fallback, func(before time.Time) error {
 		return maintenance.telemetry.DropPartitionsBefore(ctx, before)
 	})
+}
+
+// ReclaimSpace needs no policy lock: it only drops rows that a sweep already deleted.
+func (maintenance *TelemetryMaintenance) ReclaimSpace(ctx context.Context) error {
+	return maintenance.telemetry.ReclaimDeletedRows(ctx)
 }
 
 func (maintenance *TelemetryMaintenance) PruneProject(ctx context.Context, project string, now time.Time, fallback time.Duration) error {

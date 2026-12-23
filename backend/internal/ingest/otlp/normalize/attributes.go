@@ -10,11 +10,13 @@ import (
 )
 
 // attributeBuilder enforces the ingestion limits. The first value for a key
-// wins, and any violation rejects the whole record.
+// wins. A metric point over a limit is rejected, since its attributes identify
+// its series. A log or span is repaired instead: see repairs.
 type attributeBuilder struct {
 	normalizer *Normalizer
 	values     map[string]any
-	count      int
+	count      int    // Every key of a metric point, nested ones included.
+	dropped    uint32 // Attributes a repaired record had to leave out.
 }
 
 func newAttributeBuilder(normalizer *Normalizer) *attributeBuilder {
@@ -25,7 +27,11 @@ func newAttributeBuilder(normalizer *Normalizer) *attributeBuilder {
 func (builder *attributeBuilder) addAll(groups ...[]*commonpb.KeyValue) error {
 	for _, attributes := range groups {
 		for _, attribute := range attributes {
-			key := strings.TrimSpace(attribute.GetKey())
+			key, keyError := builder.normalizer.withoutNUL(attribute.GetKey())
+			if keyError != nil {
+				return keyError
+			}
+			key = strings.TrimSpace(key)
 			if addError := builder.add(key, attribute.GetValue()); addError != nil {
 				return addError
 			}
@@ -41,26 +47,11 @@ func (builder *attributeBuilder) add(key string, value *commonpb.AnyValue) error
 	if builder.normalizer.redacts(key) {
 		return builder.put(key, redacted)
 	}
-	text, truncated, textError := builder.truncatedText(key, value)
-	if textError != nil {
-		return textError
-	}
-	if truncated {
-		return builder.put(key, text)
-	}
 	converted, convertError := builder.value(value, 0)
 	if convertError != nil {
 		return convertError
 	}
 	return builder.put(key, converted)
-}
-
-// addSynthetic adds a value the receiver derived itself, such as the instrumentation scope's name.
-func (builder *attributeBuilder) addSynthetic(key string, value any) error {
-	if builder.normalizer.redacts(key) {
-		value = redacted
-	}
-	return builder.put(key, value)
 }
 
 func (builder *attributeBuilder) reserveKey(key string) error {
@@ -79,6 +70,9 @@ func (builder *attributeBuilder) reserveKey(key string) error {
 
 // put stores a value whose redaction has already been decided.
 func (builder *attributeBuilder) put(key string, value any) error {
+	if builder.normalizer.repairs != nil {
+		return builder.putRepaired(key, value)
+	}
 	if err := builder.reserveKey(key); err != nil {
 		return err
 	}
@@ -92,39 +86,50 @@ func (builder *attributeBuilder) put(key string, value any) error {
 	return nil
 }
 
+// exceeds reports a value to reject. A repaired record never has one: its values are cut later, once
+// they are scrubbed and whole.
+func (builder *attributeBuilder) exceeds(size, limit int) bool {
+	return builder.normalizer.repairs == nil && size > limit
+}
+
 func (builder *attributeBuilder) value(value *commonpb.AnyValue, depth int) (any, error) {
 	if value == nil {
 		return nil, nil
 	}
-	if depth > builder.normalizer.configuration.MaxAttributeDepth {
+	limits := builder.normalizer.configuration
+	if builder.exceeds(depth, limits.MaxAttributeDepth) {
 		return nil, errors.New("attribute nesting exceeds limit")
 	}
 	switch typedValue := value.Value.(type) {
 	case *commonpb.AnyValue_StringValue:
-		if len(typedValue.StringValue) > builder.normalizer.configuration.MaxAttributeValueBytes {
+		if builder.exceeds(len(typedValue.StringValue), limits.MaxAttributeValueBytes) {
 			return nil, errors.New("attribute string exceeds limit")
 		}
-		if containsNUL(typedValue.StringValue) {
-			return nil, errNULText
+		text, textError := builder.normalizer.withoutNUL(typedValue.StringValue)
+		if textError != nil {
+			return nil, textError
 		}
-		return builder.normalizer.scrub(typedValue.StringValue), nil
+		return builder.normalizer.scrub(text), nil
 	case *commonpb.AnyValue_BoolValue:
 		return typedValue.BoolValue, nil
 	case *commonpb.AnyValue_IntValue:
 		return typedValue.IntValue, nil
 	case *commonpb.AnyValue_DoubleValue:
 		if !finite(typedValue.DoubleValue) {
+			if builder.normalizer.repairs != nil {
+				return nonFiniteText(typedValue.DoubleValue), nil
+			}
 			return nil, errors.New("attribute number is not finite")
 		}
 		return typedValue.DoubleValue, nil
 	case *commonpb.AnyValue_BytesValue:
-		if len(typedValue.BytesValue) > builder.normalizer.configuration.MaxAttributeValueBytes {
+		if builder.exceeds(len(typedValue.BytesValue), limits.MaxAttributeValueBytes) {
 			return nil, errors.New("attribute bytes exceed limit")
 		}
 		return base64.StdEncoding.EncodeToString(typedValue.BytesValue), nil
 	case *commonpb.AnyValue_ArrayValue:
 		values := typedValue.ArrayValue.GetValues()
-		if len(values) > builder.normalizer.configuration.MaxAttributesPerRecord {
+		if builder.exceeds(len(values), limits.MaxAttributesPerRecord) {
 			return nil, errors.New("attribute array exceeds limit")
 		}
 		result := make([]any, 0, len(values))
@@ -135,13 +140,19 @@ func (builder *attributeBuilder) value(value *commonpb.AnyValue, depth int) (any
 			}
 			result = append(result, converted)
 		}
-		return result, nil
+		return builder.limitDepth(result, len(result), depth)
 	case *commonpb.AnyValue_KvlistValue:
 		result := make(map[string]any)
 		for _, nested := range typedValue.KvlistValue.GetValues() {
-			key := strings.TrimSpace(nested.GetKey())
-			if err := builder.reserveKey(key); err != nil {
-				return nil, err
+			key, keyError := builder.normalizer.withoutNUL(nested.GetKey())
+			if keyError != nil {
+				return nil, keyError
+			}
+			key = strings.TrimSpace(key)
+			if builder.normalizer.repairs == nil {
+				if err := builder.reserveKey(key); err != nil {
+					return nil, err
+				}
 			}
 			if builder.normalizer.redacts(key) {
 				result[key] = redacted
@@ -155,7 +166,7 @@ func (builder *attributeBuilder) value(value *commonpb.AnyValue, depth int) (any
 				result[key] = converted
 			}
 		}
-		return result, nil
+		return builder.limitDepth(result, len(result), depth)
 	default:
 		return nil, nil
 	}

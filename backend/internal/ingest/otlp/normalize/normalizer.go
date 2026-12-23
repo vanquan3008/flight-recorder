@@ -19,6 +19,7 @@ const maxSignedNanoseconds = uint64(1<<63 - 1)
 type Normalizer struct {
 	configuration config.IngestionConfig
 	redactedKeys  map[string]struct{}
+	repairs       *repairs // Set only while normalizing a log or span.
 }
 
 // New builds a scope-configured normalizer with redacted keys.
@@ -40,13 +41,14 @@ func (normalizer *Normalizer) Traces(resourceSpans []*tracepb.ResourceSpans) ([]
 	sequence := 0
 	for _, resourceGroup := range resourceSpans {
 		for _, scopeGroup := range resourceGroup.GetScopeSpans() {
+			origin, originError := normalizer.source(resourceGroup.GetResource(), resourceGroup.GetSchemaUrl(), scopeGroup.GetScope(), scopeGroup.GetSchemaUrl())
 			for _, span := range scopeGroup.GetSpans() {
 				sequence++
-				if sequence > normalizer.configuration.MaxRecordsPerRequest {
+				if originError != nil || sequence > normalizer.configuration.MaxRecordsPerRequest {
 					rejected++
 					continue
 				}
-				event, normalizeError := normalizer.span(resourceGroup.GetResource(), resourceGroup.GetSchemaUrl(), scopeGroup.GetScope(), scopeGroup.GetSchemaUrl(), span)
+				event, normalizeError := normalizer.span(origin, span)
 				if normalizeError != nil {
 					rejected++
 					continue
@@ -72,19 +74,20 @@ func (normalizer *Normalizer) Logs(resourceLogs []*logspb.ResourceLogs, onReject
 	sequence := 0
 	for _, resourceGroup := range resourceLogs {
 		for _, scopeGroup := range resourceGroup.GetScopeLogs() {
+			origin, originError := normalizer.logSource(resourceGroup.GetResource(), resourceGroup.GetSchemaUrl(), scopeGroup.GetScope(), scopeGroup.GetSchemaUrl())
 			for _, record := range scopeGroup.GetLogRecords() {
 				sequence++
 				if sequence > normalizer.configuration.MaxRecordsPerRequest {
 					reject("record_limit")
 					continue
 				}
-				event, normalizeError := normalizer.logRecord(resourceGroup.GetResource(), resourceGroup.GetSchemaUrl(), scopeGroup.GetScope(), scopeGroup.GetSchemaUrl(), record)
+				if originError != nil {
+					reject("validation")
+					continue
+				}
+				event, normalizeError := normalizer.logRecord(origin, record)
 				if normalizeError != nil {
-					reason := "validation"
-					if errors.Is(normalizeError, errLogBodyLimit) {
-						reason = "body_limit"
-					}
-					reject(reason)
+					reject("validation")
 					continue
 				}
 				events = append(events, event)
@@ -175,8 +178,10 @@ func spanStatus(span *tracepb.Span) string {
 	return strings.TrimPrefix(span.GetStatus().GetCode().String(), "STATUS_CODE_")
 }
 
+var requestIDKeys = []string{"http.request.header.x-request-id", "http.request.header.x_request_id", "request.id"}
+
 func requestID(attributes map[string]any) string {
-	return stringAttribute(attributes, "http.request.header.x-request-id", "http.request.header.x_request_id", "request.id")
+	return stringAttribute(attributes, requestIDKeys...)
 }
 
 func stringAttribute(attributes map[string]any, keys ...string) string {
@@ -190,21 +195,18 @@ func stringAttribute(attributes map[string]any, keys ...string) string {
 	return ""
 }
 
-// httpStatusAttribute rejects the record when the first present key is not an
-// int64 HTTP status.
-func httpStatusAttribute(attributes map[string]any, keys ...string) (int, error) {
+// httpStatusAttribute reads the first present key. A value that is no HTTP status is left as an
+// attribute only.
+func httpStatusAttribute(attributes map[string]any, keys ...string) int {
 	for _, key := range keys {
-		value, found := attributes[key]
-		if !found {
-			continue
+		if value, found := attributes[key]; found {
+			if status, isInteger := value.(int64); isInteger && status >= 100 && status <= 599 {
+				return int(status)
+			}
+			return 0
 		}
-		integer, valid := value.(int64)
-		if !valid || integer < 100 || integer > 599 {
-			return 0, errors.New("HTTP status attribute is invalid")
-		}
-		return int(integer), nil
 	}
-	return 0, nil
+	return 0
 }
 
 // validIdentifier rejects all-zero IDs, as W3C Trace Context requires.

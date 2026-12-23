@@ -65,6 +65,10 @@ func (store *recordingStore) DropExpiredPartitions(_ context.Context, now time.T
 	_, err := store.record("clickhouse-partitions", now.Add(-fallback))
 	return err
 }
+func (store *recordingStore) ReclaimSpace(context.Context) error {
+	_, err := store.record("reclaim", testNow)
+	return err
+}
 func (store *recordingStore) PruneProject(_ context.Context, project string, now time.Time, fallback time.Duration) error {
 	_, err := store.record("telemetry-"+project, now.Add(-fallback))
 	return err

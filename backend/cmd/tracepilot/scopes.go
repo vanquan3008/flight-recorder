@@ -181,19 +181,40 @@ type scopeKey struct{ project, environment string }
 // storeByScope stores a batch that may mix projects, one group per scope. Every scope is
 // resolved before anything is written, and one that no longer exists marks the batch invalid so
 // the pipeline isolates those items instead of retrying forever.
-func storeByScope[T any](catalog *scopeCatalog, scopeOf func(T) scopeKey, store func(context.Context, config.IngestionConfig, []T) error) func(context.Context, []T) error {
+func storeByScope[T any](catalog *scopeCatalog, scopeOf func(*T) scopeKey, store func(context.Context, config.IngestionConfig, []T) error) func(context.Context, []T) error {
+	resolve := func(ctx context.Context, key scopeKey) (config.IngestionConfig, error) {
+		scope, err := catalog.Resolve(ctx, key.project, key.environment)
+		if errors.Is(err, ingestotlp.ErrUnknownEnvironment) {
+			err = errors.Join(telemetry.ErrInvalidEvent, err)
+		}
+		return scope, err
+	}
 	return func(ctx context.Context, items []T) error {
+		if len(items) == 0 {
+			return nil
+		}
+		// Both pipelines normally deliver one scope. Reuse their slice after
+		// checking every key, keeping the mixed-batch fallback for other callers.
+		first := scopeOf(&items[0])
+		i := 1
+		for i < len(items) && scopeOf(&items[i]) == first {
+			i++
+		}
+		if i == len(items) {
+			scope, err := resolve(ctx, first)
+			if err != nil {
+				return err
+			}
+			return store(ctx, scope, items)
+		}
 		groups := make(map[scopeKey][]T)
-		for _, item := range items {
-			key := scopeOf(item)
-			groups[key] = append(groups[key], item)
+		for i := range items {
+			key := scopeOf(&items[i])
+			groups[key] = append(groups[key], items[i])
 		}
 		scopes := make(map[scopeKey]config.IngestionConfig, len(groups))
 		for key := range groups {
-			scope, resolveError := catalog.Resolve(ctx, key.project, key.environment)
-			if errors.Is(resolveError, ingestotlp.ErrUnknownEnvironment) {
-				return errors.Join(telemetry.ErrInvalidEvent, resolveError)
-			}
+			scope, resolveError := resolve(ctx, key)
 			if resolveError != nil {
 				return resolveError
 			}
@@ -207,12 +228,12 @@ func storeByScope[T any](catalog *scopeCatalog, scopeOf func(T) scopeKey, store 
 	}
 }
 
-// storeEventsByScope groups events by the project and environment name they carry.
+// storeEventsByScope groups events by project and environment ID.
 func storeEventsByScope(catalog *scopeCatalog, store func(context.Context, config.IngestionConfig, []telemetry.Event) error) func(context.Context, []telemetry.Event) error {
-	return storeByScope(catalog, func(event telemetry.Event) scopeKey { return scopeKey{event.ProjectID, event.EnvironmentID} }, store)
+	return storeByScope(catalog, func(event *telemetry.Event) scopeKey { return scopeKey{event.ProjectID, event.EnvironmentID} }, store)
 }
 
 // storeMetricsByScope groups metric data points, which name their environment by ID.
 func storeMetricsByScope(catalog *scopeCatalog, store func(context.Context, config.IngestionConfig, []telemetry.MetricDataPoint) error) func(context.Context, []telemetry.MetricDataPoint) error {
-	return storeByScope(catalog, func(point telemetry.MetricDataPoint) scopeKey { return scopeKey{point.ProjectID, point.EnvironmentID} }, store)
+	return storeByScope(catalog, func(point *telemetry.MetricDataPoint) scopeKey { return scopeKey{point.ProjectID, point.EnvironmentID} }, store)
 }

@@ -28,6 +28,10 @@ type streamSubscriber struct {
 	releaseProject func()
 }
 
+func (sub *streamSubscriber) receives(projectID, environmentID string) bool {
+	return sub.projectID == projectID && (sub.environmentID == "" || sub.environmentID == environmentID)
+}
+
 type Hub struct {
 	mutex       sync.RWMutex
 	subscribers map[string]*streamSubscriber
@@ -98,7 +102,7 @@ func (hub *Hub) Broadcast(event Event) {
 		return
 	}
 	for _, sub := range hub.subscribers {
-		if sub.projectID == event.ProjectID && (sub.environmentID == "" || sub.environmentID == event.EnvironmentID) {
+		if sub.receives(event.ProjectID, event.EnvironmentID) {
 			select {
 			case sub.channel <- event:
 			default:
@@ -123,8 +127,31 @@ func (hub *Hub) Broadcast(event Event) {
 	}
 }
 
+// watched reports whether a stream would receive the environment's events.
+func (hub *Hub) watched(projectID, environmentID string) bool {
+	hub.mutex.RLock()
+	defer hub.mutex.RUnlock()
+	for _, sub := range hub.subscribers {
+		if sub.receives(projectID, environmentID) {
+			return true
+		}
+	}
+	return false
+}
+
+// BroadcastEvents converts and sends only what somebody watches: it runs for every stored batch,
+// before the batch is acknowledged, and usually nobody does.
 func (hub *Hub) BroadcastEvents(events []telemetry.Event) {
-	for _, event := range events {
+	var project, environment string
+	var watched bool
+	for index, event := range events {
+		if index == 0 || event.ProjectID != project || event.EnvironmentID != environment {
+			project, environment = event.ProjectID, event.EnvironmentID
+			watched = hub.watched(project, environment)
+		}
+		if !watched {
+			continue
+		}
 		if event.Signal == telemetry.SignalLog || event.Type == telemetry.EventLog {
 			record, err := query.LogRecordOf(event)
 			if err != nil {

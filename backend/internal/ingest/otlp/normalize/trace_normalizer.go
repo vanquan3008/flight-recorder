@@ -4,68 +4,39 @@ import (
 	"encoding/hex"
 	"errors"
 
-	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
-	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
-// span merges resource, scope, span, event and link attributes into one map.
-// Limits apply to that map, and resource keys win on collision.
-func (normalizer *Normalizer) span(resource *resourcepb.Resource, resourceSchemaURL string, scope *commonpb.InstrumentationScope, scopeSchemaURL string, span *tracepb.Span) (telemetry.Event, error) {
-	attributes := newAttributeBuilder(normalizer)
-	groups := [][]*commonpb.KeyValue{resource.GetAttributes(), scope.GetAttributes(), span.GetAttributes()}
-	for _, spanEvent := range span.GetEvents() {
-		groups = append(groups, spanEvent.GetAttributes())
+// span repairs what is over a limit or malformed around the span, and rejects only a span without usable
+// IDs or times.
+func (normalizer *Normalizer) span(origin *source, span *tracepb.Span) (telemetry.Event, error) {
+	normalizer = normalizer.repairing()
+	own, ownError := normalizer.repairedAttributes(span.GetAttributes())
+	if ownError != nil {
+		return telemetry.Event{}, ownError
 	}
-	for _, link := range span.GetLinks() {
-		groups = append(groups, link.GetAttributes())
-	}
-	if addError := attributes.addAll(groups...); addError != nil {
-		return telemetry.Event{}, addError
-	}
-	if textError := normalizer.validateText(resourceSchemaURL, scope.GetName(), scope.GetVersion(), scopeSchemaURL, span.GetName(), span.GetStatus().GetMessage(), span.GetTraceState()); textError != nil {
-		return telemetry.Event{}, textError
-	}
-	if scope.GetName() != "" {
-		if addError := attributes.addSynthetic("otel.scope.name", scope.GetName()); addError != nil {
-			return telemetry.Event{}, addError
-		}
-	}
-	if scope.GetVersion() != "" {
-		if addError := attributes.addSynthetic("otel.scope.version", scope.GetVersion()); addError != nil {
-			return telemetry.Event{}, addError
-		}
-	}
-	origin, originError := normalizer.source(resource, resourceSchemaURL, scope, scopeSchemaURL, span.GetAttributes())
-	if originError != nil {
-		return telemetry.Event{}, originError
-	}
-	spanEvents, spanEventsError := normalizer.normalizeSpanEvents(span.GetEvents())
+	spanEvents, droppedEvents, spanEventsError := normalizer.spanEvents(span.GetEvents())
 	if spanEventsError != nil {
 		return telemetry.Event{}, spanEventsError
 	}
-	spanLinks, spanLinksError := normalizer.normalizeSpanLinks(span.GetLinks())
+	spanLinks, droppedLinks, spanLinksError := normalizer.spanLinks(span.GetLinks())
 	if spanLinksError != nil {
 		return telemetry.Event{}, spanLinksError
 	}
-
 	if !validSpan(span) {
 		return telemetry.Event{}, errors.New("span identity or timestamps are invalid")
 	}
 	// What the span did and how it ended come from its own attributes: the resource, and spans it
 	// only links to, describe something else.
-	httpStatus, httpStatusError := httpStatusAttribute(origin.recordAttributes, "http.response.status_code", "http.status_code")
-	if httpStatusError != nil {
-		return telemetry.Event{}, httpStatusError
-	}
+	httpStatus := httpStatusAttribute(own.values, "http.response.status_code", "http.status_code")
 	failure := normalizer.spanException(span)
-	eventType := telemetry.SpanType(origin.recordAttributes, int32(span.GetKind()))
+	eventType := telemetry.SpanType(own.values, int32(span.GetKind()))
 	if failure.described() {
 		eventType = telemetry.EventException
 	}
-	statusMessage := normalizer.scrub(span.GetStatus().GetMessage())
+	statusMessage := normalizer.message(span.GetStatus().GetMessage())
 	errorMessage := failure.message
 	if errorMessage == "" && span.GetStatus().GetCode() == tracepb.Status_STATUS_CODE_ERROR {
 		errorMessage = statusMessage
@@ -82,27 +53,57 @@ func (normalizer *Normalizer) span(resource *resourcepb.Resource, resourceSchema
 		Duration:          endedAt.Sub(startedAt),
 		Status:            spanStatus(span),
 		HTTPStatus:        httpStatus,
-		Operation:         normalizer.scrub(span.GetName()),
+		Operation:         normalizer.message(span.GetName()),
 		ErrorType:         failure.errorType,
 		ErrorMessage:      errorMessage,
 		Stacktrace:        failure.stacktrace,
 		Signal:            telemetry.SignalTrace,
-		TraceState:        span.GetTraceState(),
+		TraceState:        normalizer.label(span.GetTraceState()),
 		TraceFlags:        span.GetFlags(),
 		SpanKind:          int32(span.GetKind()),
 		StatusMessage:     statusMessage,
-		DroppedAttributes: span.GetDroppedAttributesCount(),
-		DroppedEvents:     span.GetDroppedEventsCount(),
-		DroppedLinks:      span.GetDroppedLinksCount(),
+		DroppedAttributes: span.GetDroppedAttributesCount() + own.dropped + origin.droppedAttributes,
+		DroppedEvents:     span.GetDroppedEventsCount() + droppedEvents,
+		DroppedLinks:      span.GetDroppedLinksCount() + droppedLinks,
 		SpanEvents:        spanEvents,
 		SpanLinks:         spanLinks,
 	}
-	normalizer.stamp(&event, origin, attributes.values)
+	normalizer.stamp(&event, origin, own.values, normalizer.spanAttributes(origin, own.values, spanEvents, spanLinks))
 	event.ID = telemetry.DeterministicID(startedAt, normalizer.configuration.ProjectID, normalizer.configuration.EnvironmentID, traceID, spanID)
 	if validationError := event.Validate(); validationError != nil {
 		return telemetry.Event{}, validationError
 	}
 	return event, nil
+}
+
+// spanAttributes joins everything known about a span under one map; what is closer to its resource wins.
+func (normalizer *Normalizer) spanAttributes(origin *source, own map[string]any, events []telemetry.SpanEvent, links []telemetry.SpanLink) map[string]any {
+	all := origin.merged(own)
+	for _, event := range events {
+		addMissing(all, event.Attributes)
+	}
+	for _, link := range links {
+		addMissing(all, link.Attributes)
+	}
+	scope := make(map[string]any, 2)
+	for key, value := range map[string]string{"otel.scope.name": origin.scope.GetName(), "otel.scope.version": origin.scope.GetVersion()} {
+		if value != "" && normalizer.redacts(key) {
+			value = redacted
+		}
+		if value != "" {
+			scope[key] = value
+		}
+	}
+	addMissing(all, scope)
+	return all
+}
+
+func addMissing(all, more map[string]any) {
+	for key, value := range more {
+		if _, exists := all[key]; !exists {
+			all[key] = value
+		}
+	}
 }
 
 func validSpan(span *tracepb.Span) bool {

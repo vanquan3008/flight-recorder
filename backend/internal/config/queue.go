@@ -19,6 +19,11 @@ type QueueConfig struct {
 	Workers        int           `config:"workers"`
 }
 
+// EventWriteSlots is the shared ClickHouse budget for logs and spans across all projects.
+func (queue QueueConfig) EventWriteSlots() int {
+	return 2 * queue.Workers
+}
+
 func (configuration Config) validateQueue(validator *validator) {
 	queue := configuration.Queue
 

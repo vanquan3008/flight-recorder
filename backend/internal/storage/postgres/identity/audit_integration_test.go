@@ -21,8 +21,8 @@ func TestPlatformAuditListsAccountChangesWithTheirOriginIntegration(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	days := int32(3)
-	if err := database.UpdateProjectRetention(ctx, scope.ProjectID, &days, auth.Actor{UserID: actor.ID}); err != nil {
+	hours := int32(84)
+	if err := database.UpdateProjectRetention(ctx, scope.ProjectID, &hours, auth.Actor{UserID: actor.ID}); err != nil {
 		t.Fatal(err)
 	}
 

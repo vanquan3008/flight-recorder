@@ -24,8 +24,9 @@ type incidentRecorder interface {
 // that ClickHouse has not received. Logs and spans are written concurrently, so a batch holds at
 // most two ClickHouse connections.
 type eventWriter struct {
-	telemetry eventTelemetry
-	incidents incidentRecorder
+	telemetry  eventTelemetry
+	incidents  incidentRecorder
+	writeSlots chan struct{}
 }
 
 func (writer eventWriter) StoreEvents(ctx context.Context, scope config.IngestionConfig, events []telemetry.Event) error {
@@ -45,6 +46,15 @@ func (writer eventWriter) StoreEvents(ctx context.Context, scope config.Ingestio
 // connection turn rather than in a later round.
 func (writer eventWriter) storeWithFailures(ctx context.Context, scope config.IngestionConfig, events []telemetry.Event,
 	store func(context.Context, string, string, []telemetry.Event) error) error {
+	// All scopes share the ClickHouse budget, including their failure writes.
+	if writer.writeSlots != nil {
+		select {
+		case writer.writeSlots <- struct{}{}:
+			defer func() { <-writer.writeSlots }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if err := store(ctx, scope.ProjectID, scope.EnvironmentID, events); err != nil {
 		return err
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -46,55 +45,28 @@ func (store *Logs) ListLogs(ctx context.Context, projectID string, filter query.
 	if filter.Limit < 1 || filter.Limit > 1000 {
 		return nil, false, errors.New("log limit must be between 1 and 1000")
 	}
-	where, parameters, err := store.logFilter(projectID, filter)
-	if err != nil {
-		return nil, false, err
-	}
-	parameters["limit"] = strconv.Itoa(filter.Limit + 1)
-	keys, err := store.readLogKeys(ctx, fmt.Sprintf(listLogKeysSQL, strings.Join(where, " AND "), client.FinalSettings), parameters)
+	keys, err := store.pageKeys(ctx, projectID, filter, filter.Limit+1)
 	if err != nil {
 		return nil, false, err
 	}
 	if len(keys) == 0 {
 		return []query.LogRecord{}, false, nil
 	}
-	where, parameters, err = client.Scope(projectID, filter.EnvironmentID)
+	more := len(keys) > filter.Limit
+	keys = keys[:min(len(keys), filter.Limit)]
+	where, parameters, err := client.Scope(projectID, filter.EnvironmentID)
 	if err != nil {
 		return nil, false, err
 	}
-	where = client.AddTime(where, parameters, "occurred_at", "page_from", ">=", keys[len(keys)-1].OccurredAt)
-	where = client.AddTime(where, parameters, "occurred_at", "page_to", "<=", keys[0].OccurredAt)
-	ids := make([]string, len(keys))
-	for index, key := range keys {
-		ids[index] = key.ID
-	}
-	where = append(where, client.InUUIDs("event_id", "event_", ids, parameters))
-	parameters["limit"] = strconv.Itoa(len(keys))
-	rows, err := store.client.Query(ctx, fmt.Sprintf(listLogsSQL, Columns, strings.Join(where, " AND "), client.FinalSettings), parameters,
-		client.Settings{"max_block_size": 1, "preferred_block_size_bytes": 1 << 20})
+	where = append(where, inKeys(keys, parameters))
+	rows, err := store.client.Query(ctx, fmt.Sprintf(listLogsSQL, Columns, strings.Join(where, " AND ")), parameters,
+		client.Settings{"max_block_size": pageBlockRows, "preferred_block_size_bytes": 1 << 20})
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
-	return readLogPage(rows, filter.Limit)
-}
-
-type logKey struct {
-	OccurredAt time.Time `ch:"occurred_at"`
-	ID         string    `ch:"id"`
-}
-
-func (store *Logs) readLogKeys(ctx context.Context, sql string, parameters map[string]string) ([]logKey, error) {
-	keys, err := client.QueryRows[logKey](ctx, store.client, sql, parameters)
-	if err != nil {
-		return nil, err
-	}
-	for _, key := range keys {
-		if key.OccurredAt.IsZero() || !telemetry.ValidUUID(key.ID) {
-			return nil, errors.New("decode ClickHouse logs")
-		}
-	}
-	return keys, nil
+	records, cut, err := readLogPage(rows)
+	return records, more || cut, err
 }
 
 func (store *Logs) GetLog(ctx context.Context, projectID, environmentID, eventID string) (query.LogRecord, error) {
@@ -113,7 +85,7 @@ func (store *Logs) GetLogSince(ctx context.Context, projectID, environmentID, ev
 	where = append(where, "event_id = {event:UUID}")
 	parameters["event"] = eventID
 	where = client.AddTime(where, parameters, "occurred_at", "retention_cutoff", ">=", since)
-	rows, err := store.readLogs(ctx, fmt.Sprintf(getLogSQL, Columns, strings.Join(where, " AND "), client.FinalSettings), parameters)
+	rows, err := store.readLogs(ctx, fmt.Sprintf(getLogSQL, Columns, strings.Join(where, " AND ")), parameters)
 	if err != nil || len(rows) == 0 {
 		return query.LogRecord{}, err
 	}
@@ -149,7 +121,7 @@ func (store *Logs) LogQuality(ctx context.Context, projectID, environmentID, ser
 	where = client.AddTime(where, parameters, "occurred_at", "from", ">=", from)
 	where = client.AddTime(where, parameters, "occurred_at", "to", "<=", to)
 	where = client.AddEquals(where, parameters, [3]string{"service_name", "service", service})
-	rows, err := client.QueryRows[logCounts](ctx, store.client, fmt.Sprintf(logQualitySQL, strings.Join(where, " AND "), client.FinalSettings), parameters)
+	rows, err := client.QueryRows[logCounts](ctx, store.client, fmt.Sprintf(logQualitySQL, strings.Join(where, " AND ")), parameters)
 	if err != nil {
 		return 0, 0, err
 	}

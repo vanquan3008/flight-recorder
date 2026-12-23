@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,24 +16,36 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
-var errLogBodyLimit = errors.New("log body exceeds byte limit")
+// logSource is a source with its attributes as JSON, which every log record of the group adds to its ID.
+type logSource struct {
+	*source
+	identity string
+}
 
-// logRecord falls back to the observed time; a body over the body limit rejects the record.
-func (normalizer *Normalizer) logRecord(resource *resourcepb.Resource, resourceSchemaURL string, scope *commonpb.InstrumentationScope, scopeSchemaURL string, record *logspb.LogRecord) (telemetry.Event, error) {
-	attributes := newAttributeBuilder(normalizer)
-	if addError := attributes.addAll(resource.GetAttributes(), scope.GetAttributes(), record.GetAttributes()); addError != nil {
-		return telemetry.Event{}, addError
+func (normalizer *Normalizer) logSource(resource *resourcepb.Resource, resourceSchemaURL string, scope *commonpb.InstrumentationScope, scopeSchemaURL string) (*logSource, error) {
+	origin, originError := normalizer.source(resource, resourceSchemaURL, scope, scopeSchemaURL)
+	if originError != nil {
+		return nil, originError
+	}
+	identity, identityError := json.Marshal([]any{origin.resourceAttributes, origin.scopeAttributes})
+	if identityError != nil {
+		return nil, identityError
+	}
+	return &logSource{source: origin, identity: string(identity[1 : len(identity)-1])}, nil
+}
+
+// logRecord falls back to the observed time. Limits shorten a record, and only one without a usable time,
+// severity number, trace or span ID is rejected.
+func (normalizer *Normalizer) logRecord(origin *logSource, record *logspb.LogRecord) (telemetry.Event, error) {
+	normalizer = normalizer.repairing()
+	severityText, eventName := normalizer.label(record.GetSeverityText()), normalizer.label(record.GetEventName())
+	own, ownError := normalizer.repairedAttributes(record.GetAttributes())
+	if ownError != nil {
+		return telemetry.Event{}, ownError
 	}
 	body, bodyText, bodyError := normalizer.logBody(record.GetBody())
 	if bodyError != nil {
 		return telemetry.Event{}, bodyError
-	}
-	if textError := normalizer.validateText(resourceSchemaURL, scope.GetName(), scope.GetVersion(), scopeSchemaURL, record.GetSeverityText(), record.GetEventName()); textError != nil {
-		return telemetry.Event{}, textError
-	}
-	origin, originError := normalizer.source(resource, resourceSchemaURL, scope, scopeSchemaURL, record.GetAttributes())
-	if originError != nil {
-		return telemetry.Event{}, originError
 	}
 	if !validLogRecord(record) {
 		return telemetry.Event{}, errors.New("log identity, severity or timestamp is invalid")
@@ -46,10 +59,10 @@ func (normalizer *Normalizer) logRecord(resource *resourcepb.Resource, resourceS
 		eventType = telemetry.EventException
 	}
 	errorMessage := failure.message
-	if errorMessage == "" && isErrorSeverity(record.GetSeverityText(), record.GetSeverityNumber().String()) {
+	if errorMessage == "" && isErrorSeverity(severityText, record.GetSeverityNumber().String()) {
 		errorMessage = bodyText
 	}
-	severity := strings.TrimSpace(record.GetSeverityText())
+	severity := strings.TrimSpace(severityText)
 	if severity == "" {
 		severity = strings.TrimPrefix(record.GetSeverityNumber().String(), "SEVERITY_NUMBER_")
 	}
@@ -59,7 +72,7 @@ func (normalizer *Normalizer) logRecord(resource *resourcepb.Resource, resourceS
 		Type:              eventType,
 		Timestamp:         timestamp,
 		Severity:          severity,
-		Operation:         scope.GetName(),
+		Operation:         origin.scope.GetName(),
 		ErrorType:         failure.errorType,
 		ErrorMessage:      errorMessage,
 		Stacktrace:        failure.stacktrace,
@@ -67,68 +80,66 @@ func (normalizer *Normalizer) logRecord(resource *resourcepb.Resource, resourceS
 		TraceFlags:        record.GetFlags(),
 		ObservedTimestamp: unixNanos(record.GetObservedTimeUnixNano()),
 		SeverityNumber:    int32(record.GetSeverityNumber()),
-		DroppedAttributes: record.GetDroppedAttributesCount(),
+		DroppedAttributes: record.GetDroppedAttributesCount() + own.dropped + origin.droppedAttributes,
 		LogBody:           body,
-		LogEventName:      record.GetEventName(),
+		LogEventName:      eventName,
 	}
-	normalizer.stamp(&event, origin, attributes.values)
-	identity, identityError := json.Marshal([]any{origin.resourceAttributes, origin.scopeAttributes, origin.recordAttributes, body})
+	normalizer.stamp(&event, origin.source, own.values, origin.merged(own.values))
+	identity, identityError := json.Marshal([]any{own.values, body})
 	if identityError != nil {
 		return telemetry.Event{}, identityError
 	}
-	event.ID = telemetry.DeterministicID(
-		timestamp,
+	event.ID = telemetry.DeterministicID(timestamp, append([]string{
 		timestamp.Format(time.RFC3339Nano),
 		normalizer.configuration.ProjectID,
 		normalizer.configuration.EnvironmentID,
 		event.ServiceName,
-		resourceSchemaURL,
-		scope.GetName(),
-		scope.GetVersion(),
-		scopeSchemaURL,
+		origin.resourceSchemaURL,
+		origin.scope.GetName(),
+		origin.scope.GetVersion(),
+		origin.scopeSchemaURL,
 		traceID,
 		spanID,
 		record.GetSeverityNumber().String(),
-		record.GetSeverityText(),
-		record.GetEventName(),
+		severityText,
+		eventName,
 		strconv.FormatUint(record.GetObservedTimeUnixNano(), 10),
 		strconv.FormatUint(uint64(record.GetFlags()), 10),
 		strconv.FormatUint(uint64(record.GetDroppedAttributesCount()), 10),
-		string(identity),
-	)
+		"[" + origin.identity + "," + string(identity[1:]),
+	}, slices.Concat(origin.lost, normalizer.repairs.identity())...)...)
 	if validationError := event.Validate(); validationError != nil {
 		return telemetry.Event{}, validationError
 	}
 	return event, nil
 }
 
-// logBody converts a body under its own byte limit, and returns the text that describes it.
+// logBody converts a body, cuts it to its own byte limit, and returns the text that describes it. A
+// structured body over the limit becomes its JSON text, cut.
 func (normalizer *Normalizer) logBody(raw *commonpb.AnyValue) (body any, text string, err error) {
 	limit := normalizer.configuration.MaxLogBodyBytes
-	if len(raw.GetStringValue()) > limit {
-		return nil, "", errLogBodyLimit
-	}
 	bodyNormalizer := *normalizer
 	bodyNormalizer.configuration.MaxAttributeValueBytes = limit
 	body, err = newAttributeBuilder(&bodyNormalizer).value(raw, 0)
 	if err != nil {
 		return nil, "", err
 	}
+	if body == nil {
+		return nil, "", nil
+	}
+	if typed, isText := body.(string); isText {
+		text = normalizer.repairs.cut(typed, limit)
+		return text, text, nil
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, "", errors.New("log body is invalid")
 	}
 	if len(encoded) > limit {
-		return nil, "", errLogBodyLimit
+		text = normalizer.repairs.cut(string(encoded), limit)
+		return text, text, nil
 	}
-	switch typed := body.(type) {
-	case nil:
-		return nil, "", nil
-	case string:
-		return typed, typed, nil
-	default:
-		return body, string(encoded), nil
-	}
+	return body, string(encoded), nil
 }
 
 func logTimestamp(record *logspb.LogRecord) uint64 {

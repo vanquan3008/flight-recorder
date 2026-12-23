@@ -116,6 +116,25 @@ func (registry *Registry) ObserveRejected(signal, reason string, count int) {
 	observePositiveVec(registry.ingestion.rejectedRecords, count, nonEmptyOr(signal, "other"), nonEmptyOr(reason, "other"))
 }
 
+// Apply deltas so concurrent admissions and completions cannot publish stale snapshots.
+func (registry *Registry) AddIngestionQueueDepth(delta int) {
+	if registry != nil && registry.ingestion.queueDepth != nil {
+		registry.ingestion.queueDepth.Add(float64(delta))
+	}
+}
+
+func (registry *Registry) AddIngestionBytes(delta int64) {
+	if registry != nil && registry.ingestion.inflightBytes != nil {
+		registry.ingestion.inflightBytes.Add(float64(delta))
+	}
+}
+
+func (registry *Registry) AddIngestionInflight(delta int64) {
+	if registry != nil && registry.ingestion.inflightEvents != nil {
+		registry.ingestion.inflightEvents.Add(float64(delta))
+	}
+}
+
 func (registry *Registry) SetIngestionQueueDepth(depth int) {
 	if registry == nil || registry.ingestion.queueDepth == nil {
 		return

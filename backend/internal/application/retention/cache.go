@@ -17,7 +17,7 @@ type retentionCache struct {
 }
 
 type retentionEntry struct {
-	days    *int32
+	hours   *int32
 	expires time.Time
 }
 
@@ -35,9 +35,9 @@ func (cache *retentionCache) get(ctx context.Context, project string, now time.T
 	generation := cache.generation
 	cache.mu.Unlock()
 	if found && now.Before(entry.expires) {
-		return copyDays(entry.days), nil
+		return copyHours(entry.hours), nil
 	}
-	days, err := load(ctx, project)
+	hours, err := load(ctx, project)
 	if err != nil {
 		return nil, err
 	}
@@ -47,9 +47,9 @@ func (cache *retentionCache) get(ctx context.Context, project string, now time.T
 		if _, exists := cache.entries[project]; !exists && len(cache.entries) >= cache.limit {
 			clear(cache.entries)
 		}
-		cache.entries[project] = retentionEntry{days: copyDays(days), expires: now.Add(cache.ttl)}
+		cache.entries[project] = retentionEntry{hours: copyHours(hours), expires: now.Add(cache.ttl)}
 	}
-	return days, nil
+	return hours, nil
 }
 
 func (cache *retentionCache) forget(project string) {
@@ -62,10 +62,10 @@ func (cache *retentionCache) forget(project string) {
 	delete(cache.entries, project)
 }
 
-func copyDays(days *int32) *int32 {
-	if days == nil {
+func copyHours(hours *int32) *int32 {
+	if hours == nil {
 		return nil
 	}
-	value := *days
+	value := *hours
 	return &value
 }

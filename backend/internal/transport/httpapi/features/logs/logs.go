@@ -4,6 +4,7 @@ package logs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -18,12 +19,16 @@ import (
 )
 
 const (
-	// maxSearchRange bounds a content search, which scans log bodies.
-	maxSearchRange = 24 * time.Hour
+	// maxSearchRange bounds a content search, which reads log bodies its index cannot rule out.
+	maxSearchRange = 7 * 24 * time.Hour
+
+	maxAttributeFilters    = 10
+	maxAttributeFilterSize = 4 << 10
 )
 
 type Backend interface {
 	ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, bool, error)
+	LogHistogram(context.Context, string, query.LogFilter) (query.LogHistogram, error)
 	GetLog(context.Context, string, string, string) (query.LogRecord, error)
 }
 
@@ -39,8 +44,9 @@ func New(backend Backend, logger *slog.Logger) *Handler {
 // Routes are log queries, so they take slots from the log pool.
 func (handler *Handler) Routes() []api.Route {
 	return []api.Route{
-		{Path: "/api/v1/traces/{traceID}/logs", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"traces", "logs"}, OperationID: "listTraceLogs", Query: []string{"Limit", "Cursor", "From", "To", "Service", "LogSeverity", "SpanID", "Search"}, Handler: handler.listForTrace, Response: openapi.Page[query.LogRecord](), LogQuery: true},
-		{Path: "/api/v1/logs", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"logs"}, OperationID: "listLogs", Query: []string{"Limit", "Cursor", "LogListFrom", "To", "Service", "LogSeverity", "TraceID", "SpanID", "Search"}, Handler: handler.list, Response: openapi.Page[query.LogRecord](), LogQuery: true},
+		{Path: "/api/v1/traces/{traceID}/logs", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"traces", "logs"}, OperationID: "listTraceLogs", Query: []string{"Limit", "Cursor", "From", "To", "Service", "LogSeverity", "SpanID", "Search", "Attribute"}, Handler: handler.listForTrace, Response: openapi.Page[query.LogRecord](), LogQuery: true},
+		{Path: "/api/v1/logs", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"logs"}, OperationID: "listLogs", Query: []string{"Limit", "Cursor", "LogListFrom", "To", "Service", "LogSeverity", "TraceID", "SpanID", "Search", "Attribute"}, Handler: handler.list, Response: openapi.Page[query.LogRecord](), LogQuery: true},
+		{Path: "/api/v1/logs/histogram", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"logs"}, OperationID: "logHistogram", Query: []string{"From", "To", "Service", "LogSeverity", "TraceID", "SpanID", "Search", "Attribute"}, Handler: handler.histogram, Response: openapi.Object[query.LogHistogram](), LogQuery: true},
 		{Path: "/api/v1/logs/{eventID}", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"logs"}, OperationID: "getLog", Handler: handler.get, Response: openapi.Object[query.LogRecord](), LogQuery: true},
 	}
 }
@@ -66,6 +72,24 @@ func (handler *Handler) list(responseWriter http.ResponseWriter, request *http.R
 		return
 	}
 	handler.writePage(responseWriter, request, principal, "list logs", filter, cursor)
+}
+
+func (handler *Handler) histogram(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
+	filter, _, parseError := parseFilter(request)
+	if parseError == nil && (filter.From.IsZero() || filter.To.IsZero()) {
+		parseError = errors.New("a log histogram requires from and to")
+	}
+	if parseError != nil {
+		render.WriteInvalidQuery(responseWriter, parseError)
+		return
+	}
+	filter.EnvironmentID = principal.EnvironmentID
+	histogram, queryError := handler.backend.LogHistogram(request.Context(), principal.ProjectID, filter)
+	if queryError != nil {
+		handler.errors.Internal(responseWriter, request, "log histogram", queryError)
+		return
+	}
+	render.WriteJSON(responseWriter, http.StatusOK, histogram)
 }
 
 func (handler *Handler) get(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
@@ -123,7 +147,7 @@ func parseFilter(request *http.Request) (query.LogFilter, render.PageCursor, err
 		return query.LogFilter{}, render.PageCursor{}, errors.New("log content search requires from and to")
 	}
 	if search != "" && to.Sub(from) > maxSearchRange {
-		return query.LogFilter{}, render.PageCursor{}, errors.New("log content search range must not exceed 24 hours")
+		return query.LogFilter{}, render.PageCursor{}, errors.New("log content search range must not exceed 7 days")
 	}
 	cursor, parseError := render.ParsePageCursor(values.Get("cursor"), telemetry.ValidUUID)
 	if parseError != nil {
@@ -137,5 +161,28 @@ func parseFilter(request *http.Request) (query.LogFilter, render.PageCursor, err
 	if parseError != nil {
 		return query.LogFilter{}, render.PageCursor{}, parseError
 	}
-	return query.LogFilter{Service: values.Get("service"), Severity: values.Get("severity"), TraceID: traceID, SpanID: spanID, Search: search, From: from, To: to, Limit: limit}, cursor, nil
+	attributes, parseError := parseAttributes(values["attr"])
+	if parseError != nil {
+		return query.LogFilter{}, render.PageCursor{}, parseError
+	}
+	return query.LogFilter{Service: values.Get("service"), Severity: values.Get("severity"), TraceID: traceID, SpanID: spanID, Search: search, Attributes: attributes, From: from, To: to, Limit: limit}, cursor, nil
+}
+
+// parseAttributes reads filters written as key=value, or key!=value to exclude the value. The first
+// equals sign separates them, so a value may hold more.
+func parseAttributes(filters []string) ([]query.AttributeFilter, error) {
+	if len(filters) > maxAttributeFilters {
+		return nil, fmt.Errorf("at most %d attribute filters are supported", maxAttributeFilters)
+	}
+	var attributes []query.AttributeFilter
+	for _, filter := range filters {
+		key, value, found := strings.Cut(filter, "=")
+		key, exclude := strings.CutSuffix(key, "!")
+		key = strings.TrimSpace(key)
+		if !found || key == "" || value == "" || len(filter) > maxAttributeFilterSize {
+			return nil, errors.New("attr must be key=value or key!=value, at most 4 KiB long")
+		}
+		attributes = append(attributes, query.AttributeFilter{Key: key, Value: value, Exclude: exclude})
+	}
+	return attributes, nil
 }

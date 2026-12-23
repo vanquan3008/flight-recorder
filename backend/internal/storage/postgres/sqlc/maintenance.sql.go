@@ -203,12 +203,12 @@ func (q *Queries) DeleteExpiredWebhookDeliveries(ctx context.Context, arg Delete
 }
 
 const listProjectRetention = `-- name: ListProjectRetention :many
-SELECT id, telemetry_retention_days FROM projects ORDER BY id
+SELECT id, telemetry_retention_hours FROM projects ORDER BY id
 `
 
 type ListProjectRetentionRow struct {
-	ID                     string
-	TelemetryRetentionDays *int32
+	ID                      string
+	TelemetryRetentionHours *int32
 }
 
 // Telemetry retention policies. ClickHouse cleanup holds these locks so a policy cannot change
@@ -222,7 +222,7 @@ func (q *Queries) ListProjectRetention(ctx context.Context) ([]ListProjectRetent
 	items := []ListProjectRetentionRow{}
 	for rows.Next() {
 		var i ListProjectRetentionRow
-		if err := rows.Scan(&i.ID, &i.TelemetryRetentionDays); err != nil {
+		if err := rows.Scan(&i.ID, &i.TelemetryRetentionHours); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -234,14 +234,14 @@ func (q *Queries) ListProjectRetention(ctx context.Context) ([]ListProjectRetent
 }
 
 const lockProjectRetention = `-- name: LockProjectRetention :one
-SELECT telemetry_retention_days FROM projects WHERE id = $1 FOR NO KEY UPDATE
+SELECT telemetry_retention_hours FROM projects WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockProjectRetention(ctx context.Context, projectID string) (*int32, error) {
 	row := q.db.QueryRow(ctx, lockProjectRetention, projectID)
-	var telemetry_retention_days *int32
-	err := row.Scan(&telemetry_retention_days)
-	return telemetry_retention_days, err
+	var telemetry_retention_hours *int32
+	err := row.Scan(&telemetry_retention_hours)
+	return telemetry_retention_hours, err
 }
 
 const lockProjectRetentionCatalog = `-- name: LockProjectRetentionCatalog :exec

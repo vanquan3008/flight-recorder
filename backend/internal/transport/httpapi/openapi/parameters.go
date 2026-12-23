@@ -68,6 +68,10 @@ var parameterComponents = map[string]func() map[string]any{
 	"Search": func() map[string]any {
 		return queryParameter("search", "Text to find in the log body.", stringSchema())
 	},
+	"Attribute": func() map[string]any {
+		return queryParameter("attr", "Log or resource attribute as key=value, or key!=value to exclude the value. Repeat it to combine up to 10 filters; a log must match them all.",
+			map[string]any{"type": "array", "maxItems": 10, "items": map[string]any{"type": "string", "example": "http.route=/checkout"}})
+	},
 	"Metric": func() map[string]any { return queryParameter("metric", "Metric name.", stringSchema()) },
 	"Endpoint": func() map[string]any {
 		return queryParameter("endpoint", "HTTP endpoint (method and route).", stringSchema())

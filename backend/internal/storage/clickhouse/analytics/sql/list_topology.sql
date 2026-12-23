@@ -7,7 +7,7 @@ SELECT
     toInt64(countIf(status_code = 'ERROR')) AS error_count,
     toInt64(avg(duration_ns)) AS average_latency_nanos,
     toInt64(quantileTDigest(0.95)(duration_ns)) AS p95_latency_nanos,
-    arraySlice(arraySort(groupUniqArray(trace_id)), 1, 5) AS trace_ids
+    arraySlice(arrayPartialSort(5, groupUniqArray(trace_id)), 1, 5) AS trace_ids
 FROM (
     SELECT
         parent.service_name AS source_name,

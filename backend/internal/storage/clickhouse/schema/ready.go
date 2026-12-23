@@ -31,7 +31,7 @@ type schemaObject struct {
 	Engine string `ch:"engine"`
 }
 
-// readySchema checks the read columns and the materialized views that feed derived tables.
+// readySchema checks the read columns, the log partitions and the materialized views that feed derived tables.
 func (store *Schema) readySchema(ctx context.Context) error {
 	for _, check := range []string{
 		"SELECT " + logs.Columns + " FROM tracepilot_log_records LIMIT 0",
@@ -43,6 +43,9 @@ func (store *Schema) readySchema(ctx context.Context) error {
 		if err := store.client.Exec(ctx, check, nil); err != nil {
 			return err
 		}
+	}
+	if err := store.checkLogPartition(ctx); err != nil {
+		return err
 	}
 	objects, err := client.QueryRows[schemaObject](ctx, store.client, `SELECT name, engine FROM system.tables
 WHERE database = {database:String} AND name IN ('tracepilot_trace_index_mv', 'tracepilot_span_minute_marks_mv',

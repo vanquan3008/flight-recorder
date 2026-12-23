@@ -2,6 +2,7 @@ package normalize
 
 import (
 	"encoding/json"
+	"strings"
 	"unicode/utf8"
 
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -18,9 +19,6 @@ const (
 
 const truncationMarker = "…[truncated]"
 
-// Over the limit, these are cut instead of rejecting the record.
-var truncatedKeys = map[string]struct{}{exceptionMessage: {}, exceptionStack: {}}
-
 type exception struct {
 	errorType  string
 	message    string
@@ -30,20 +28,6 @@ type exception struct {
 // described reports whether the exception says enough to make its record an exception event.
 func (failure exception) described() bool {
 	return failure.errorType != "" || failure.message != ""
-}
-
-func (builder *attributeBuilder) truncatedText(key string, value *commonpb.AnyValue) (string, bool, error) {
-	if _, truncated := truncatedKeys[key]; !truncated {
-		return "", false, nil
-	}
-	text, isText := value.GetValue().(*commonpb.AnyValue_StringValue)
-	if !isText {
-		return "", false, nil
-	}
-	if containsNUL(text.StringValue) {
-		return "", false, errNULText
-	}
-	return truncateEncoded(builder.normalizer.scrub(text.StringValue), builder.normalizer.configuration.MaxAttributeValueBytes), true, nil
 }
 
 // spanException picks the last escaped exception event, otherwise the last one. Without any such
@@ -73,8 +57,8 @@ func escaped(event *tracepb.Span_Event) bool {
 	return false
 }
 
-// exceptionFrom expects validated attributes (no NUL). The stack trace gets
-// the log body limit and is dropped when redacted.
+// exceptionFrom reads the attributes as they were sent. The stack trace gets the
+// log body limit and is dropped when redacted.
 func (normalizer *Normalizer) exceptionFrom(attributes []*commonpb.KeyValue) exception {
 	var found exception
 	seen := make(map[string]bool, 3)
@@ -103,7 +87,7 @@ func (normalizer *Normalizer) exceptionFrom(attributes []*commonpb.KeyValue) exc
 		case normalizer.redacts(key):
 			*target = redacted
 		default:
-			*target = truncateText(normalizer.scrub(text.StringValue), limit)
+			*target = truncateText(normalizer.scrub(strings.ReplaceAll(text.StringValue, "\x00", "")), limit)
 		}
 	}
 	return found
@@ -122,13 +106,14 @@ func truncateText(value string, limit int) string {
 
 // truncateEncoded limits the JSON-encoded length, which escapes make longer.
 func truncateEncoded(value string, limit int) string {
-	if encodedLength(value) <= limit {
+	// Encoding adds two quotes and turns one byte into at most six.
+	if 6*len(value)+2 <= limit || encodedLength(value) <= limit {
 		return value
 	}
 	if encodedLength(truncationMarker) > limit {
 		return ""
 	}
-	low, high := 0, len(value)
+	low, high := 0, min(len(value), limit) // Encoding never makes text shorter.
 	for low < high {
 		middle := (low + high + 1) / 2
 		end := middle

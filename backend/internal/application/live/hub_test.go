@@ -253,3 +253,36 @@ func TestStreamHubCloseRejectsNewSubscribers(t *testing.T) {
 		t.Fatal("closing the stream hub did not signal subscribers")
 	}
 }
+
+func TestUnwatchedBatchesAreNotConverted(t *testing.T) {
+	hub := NewHub()
+	_, stop, _ := hub.Subscribe("project", "other-environment")
+	defer stop()
+	batch := make([]telemetry.Event, 100)
+	for index := range batch {
+		batch[index] = telemetry.Event{Signal: telemetry.SignalLog, ProjectID: "project", EnvironmentID: "environment", LogBody: "message"}
+	}
+	if allocations := testing.AllocsPerRun(10, func() { hub.BroadcastEvents(batch) }); allocations != 0 {
+		t.Fatalf("an unwatched batch made %.0f allocations", allocations)
+	}
+}
+
+// One batch can hold several environments; each stream still gets exactly its own.
+func TestMixedBatchReachesOnlyTheWatchedEnvironment(t *testing.T) {
+	hub := NewHub()
+	events, stop, _ := hub.Subscribe("project", "watched")
+	defer stop()
+	var batch []telemetry.Event
+	for index, environment := range []string{"ignored", "watched", "ignored", "watched"} {
+		batch = append(batch, telemetry.Event{ID: fmt.Sprint(index), Signal: telemetry.SignalLog, ProjectID: "project", EnvironmentID: environment})
+	}
+	hub.BroadcastEvents(batch)
+	for _, want := range []string{"1", "3"} {
+		if record := (<-events).Payload.(query.LogRecord); record.EventID != want {
+			t.Fatalf("received %s, want %s", record.EventID, want)
+		}
+	}
+	if len(events) != 0 {
+		t.Fatal("a stream received another environment's log")
+	}
+}

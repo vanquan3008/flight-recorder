@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,11 @@ type backend struct {
 	filter query.LogFilter
 	rows   []query.LogRecord
 	more   bool
+}
+
+func (backend *backend) LogHistogram(_ context.Context, _ string, filter query.LogFilter) (query.LogHistogram, error) {
+	backend.filter = filter
+	return query.LogHistogram{IntervalSeconds: 60, Buckets: []query.LogBucket{}}, nil
 }
 
 func (backend *backend) ListLogs(_ context.Context, _ string, filter query.LogFilter) ([]query.LogRecord, bool, error) {
@@ -133,6 +139,33 @@ func TestOpenEndedListsReadOnlyTheLastHourExceptForOneTrace(t *testing.T) {
 		from := backend.filter.From
 		if testCase.bounded && (from.Before(earliest) || from.After(latest)) || !testCase.bounded && !from.IsZero() {
 			t.Fatalf("%s: from = %s", testCase.name, from)
+		}
+	}
+}
+
+func TestAttributeFiltersAreParsed(t *testing.T) {
+	filter, _, err := parseFilter(httptest.NewRequest(http.MethodGet, "/api/v1/logs?attr=http.route%3D%2Fpay&attr=user.id!%3D42&attr=sql%3Da%3Db%20", nil))
+	want := []query.AttributeFilter{{Key: "http.route", Value: "/pay"}, {Key: "user.id", Value: "42", Exclude: true}, {Key: "sql", Value: "a=b "}}
+	if err != nil || !slices.Equal(filter.Attributes, want) {
+		t.Fatalf("attributes = %+v, %v", filter.Attributes, err)
+	}
+	for _, invalid := range []string{"attr=novalue", "attr=%3Dx", "attr=!%3Dx", "attr=key%3D", "attr=key%3D" + strings.Repeat("x", maxAttributeFilterSize), strings.Repeat("attr=a%3Db&", maxAttributeFilters+1)} {
+		if _, _, err := parseFilter(httptest.NewRequest(http.MethodGet, "/api/v1/logs?"+invalid, nil)); err == nil {
+			t.Errorf("accepted %.40q", invalid)
+		}
+	}
+}
+
+func TestHistogramNeedsATimeRange(t *testing.T) {
+	for path, status := range map[string]int{
+		"/api/v1/logs/histogram":                                                              http.StatusBadRequest,
+		"/api/v1/logs/histogram?from=2026-08-20T12:00:00Z":                                    http.StatusBadRequest,
+		"/api/v1/logs/histogram?from=2026-08-20T12:00:00Z&to=2026-08-20T13:00:00Z&attr=a%3Db": http.StatusOK,
+	} {
+		source, recorder := &backend{}, httptest.NewRecorder()
+		New(source, nil).histogram(recorder, httptest.NewRequest(http.MethodGet, path, nil), principal)
+		if recorder.Code != status || (status == http.StatusOK && (source.filter.EnvironmentID != "environment" || len(source.filter.Attributes) != 1)) {
+			t.Errorf("%s: status %d, filter %+v", path, recorder.Code, source.filter)
 		}
 	}
 }

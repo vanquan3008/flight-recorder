@@ -22,13 +22,42 @@ func (store *Logs) logFilter(projectID string, filter query.LogFilter) ([]string
 		where = append(where, "lowerUTF8(body) LIKE {search:String}")
 		parameters["search"] = logSearchPattern(filter.Search)
 	}
+	for index, attribute := range filter.Attributes {
+		where = append(where, attributePredicate(attribute, strconv.Itoa(index), parameters))
+	}
 	where = client.AddTime(where, parameters, "occurred_at", "from", ">=", filter.From)
 	where = client.AddTime(where, parameters, "occurred_at", "to", "<=", filter.To)
 	if !filter.Before.IsZero() {
-		where = append(where, "(occurred_at, toString(event_id)) < ({before:DateTime64(9, 'UTC')}, {cursor:String})")
+		// The first term is implied by the second, but only it narrows the key range that is read.
+		where = append(where, "occurred_at <= {before:DateTime64(9, 'UTC')}",
+			"(occurred_at, event_id) < ({before:DateTime64(9, 'UTC')}, {cursor:UUID})")
 		parameters["before"], parameters["cursor"] = client.Time(filter.Before), filter.CursorID
 	}
 	return where, parameters, nil
+}
+
+// attributePairs is the expression of the attribute_pairs index, spelled as the log table defines it.
+const attributePairs = "arrayMap((k, v) -> concat(k, '=', v), " +
+	"arrayConcat(mapKeys(attributes), mapKeys(resource_attributes)), arrayConcat(mapValues(attributes), mapValues(resource_attributes)))"
+
+// attributePredicate matches an attribute of the log or of its resource by its stored text. indexHint
+// skips the blocks without the pair and is not evaluated per row. An excluded value also keeps the logs
+// that lack the attribute, and no index can help it.
+func attributePredicate(attribute query.AttributeFilter, suffix string, parameters map[string]string) string {
+	key, value := "attribute_key_"+suffix, "attribute_value_"+suffix
+	parameters[key], parameters[value] = attribute.Key, attribute.Value
+	comparison, join := " = ", " OR "
+	if attribute.Exclude {
+		comparison, join = " != ", " AND "
+	}
+	matches := func(column string) string {
+		return column + "[{" + key + ":String}]" + comparison + "{" + value + ":String}"
+	}
+	predicate := "(" + matches("attributes") + join + matches("resource_attributes") + ")"
+	if attribute.Exclude {
+		return predicate
+	}
+	return predicate + " AND indexHint(has(" + attributePairs + ", concat({" + key + ":String}, '=', {" + value + ":String})))"
 }
 
 // logSearchPattern escapes LIKE wildcards and lower-cases the term so the

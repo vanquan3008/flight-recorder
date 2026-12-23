@@ -7,7 +7,12 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 )
 
-const logPageBytes = 4 << 20
+const (
+	logPageBytes = 4 << 20
+	// pageBlockRows bounds what one block of very wide logs holds in memory. The driver decodes whole
+	// blocks, and a page that reaches its byte budget leaves the rest unread.
+	pageBlockRows = 16
+)
 
 type logRows interface {
 	Next() bool
@@ -15,16 +20,18 @@ type logRows interface {
 	Err() error
 }
 
-func readLogPage(rows logRows, limit int) ([]query.LogRecord, bool, error) {
-	records := make([]query.LogRecord, 0, limit)
+// readLogPage reads logs until the page reaches its byte budget, and reports whether it left any out.
+// It drops the copies of a log that a retry stored twice; the sort order puts them together.
+func readLogPage(rows logRows) (records []query.LogRecord, cut bool, err error) {
+	records = []query.LogRecord{}
 	size := 2
 	for rows.Next() {
-		if len(records) == limit {
-			return records, true, nil
-		}
 		var row storedLog
 		if err := rows.Scan(&row); err != nil {
 			return nil, false, err
+		}
+		if len(records) > 0 && records[len(records)-1].EventID == row.EventID {
+			continue
 		}
 		record, err := row.record()
 		if err != nil {

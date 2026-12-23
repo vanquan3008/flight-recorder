@@ -78,10 +78,10 @@ func TestSubmitRejectsWhenQueueStaysFull(t *testing.T) {
 		secondResult <- submitError
 	}()
 	queueDeadline := time.Now().Add(time.Second)
-	for len(ingestionPipeline.queue) != 1 && time.Now().Before(queueDeadline) {
+	for ingestionPipeline.waiting.Load() != 1 && time.Now().Before(queueDeadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if len(ingestionPipeline.queue) != 1 {
+	if ingestionPipeline.waiting.Load() != 1 {
 		t.Fatal("second event did not fill the queue")
 	}
 	if persisted, _, submitError := ingestionPipeline.Submit(context.Background(), []telemetry.Event{{ID: "third"}}); persisted != 0 || !errors.Is(submitError, ErrUnavailable) {
@@ -174,10 +174,10 @@ func TestShutdownDrainsQueuedWork(t *testing.T) {
 		second <- err
 	}()
 	deadline := time.Now().Add(time.Second)
-	for len(ingestionPipeline.queue) != 1 && time.Now().Before(deadline) {
+	for ingestionPipeline.waiting.Load() != 1 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if len(ingestionPipeline.queue) != 1 {
+	if ingestionPipeline.waiting.Load() != 1 {
 		t.Fatal("second event was not queued")
 	}
 

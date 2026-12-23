@@ -108,12 +108,12 @@ WHERE id = @id
 RETURNING *;
 
 -- name: GetProjectRetention :one
-SELECT telemetry_retention_days FROM projects WHERE id = @project_id;
+SELECT telemetry_retention_hours FROM projects WHERE id = @project_id;
 
 -- name: UpdateProjectRetention :one
-UPDATE projects SET telemetry_retention_days = sqlc.narg(retention_days), updated_at = now()
+UPDATE projects SET telemetry_retention_hours = sqlc.narg(retention_hours), updated_at = now()
 WHERE id = @project_id
-RETURNING telemetry_retention_days;
+RETURNING telemetry_retention_hours;
 
 -- name: ListEnvironments :many
 SELECT * FROM environments WHERE project_id = @project_id ORDER BY created_at, id;

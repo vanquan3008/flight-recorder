@@ -24,6 +24,11 @@ type logProbe struct {
 	calls int
 }
 
+func (probe *logProbe) LogHistogram(_ context.Context, _ string, filter query.LogFilter) (query.LogHistogram, error) {
+	probe.from = filter.From
+	return query.LogHistogram{}, nil
+}
+
 func (probe *logProbe) ListLogs(_ context.Context, _ string, filter query.LogFilter) ([]query.LogRecord, bool, error) {
 	probe.from = filter.From
 	probe.calls++
@@ -45,6 +50,10 @@ func TestListLogsAppliesCutoffBeforeReadingTelemetry(t *testing.T) {
 		}
 		if !logs.from.Equal(want) {
 			t.Fatalf("log lower bound = %v, want %v", logs.from, want)
+		}
+		logs.from = time.Time{}
+		if _, err := service.LogHistogram(ctx, "project", query.LogFilter{From: from}); err != nil || !logs.from.Equal(want) {
+			t.Fatalf("histogram lower bound = %v, want %v, %v", logs.from, want, err)
 		}
 	}
 	cutoff.err = errors.New("policy unavailable")
