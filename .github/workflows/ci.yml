@@ -28,11 +28,11 @@ jobs:
         run: npm --prefix frontend ci
       - name: Audit frontend dependencies
         run: npm --prefix frontend audit --audit-level=moderate
-      - name: Type check
-        run: npm --prefix frontend run check
+      - name: Lint
+        run: npm --prefix frontend run lint
       - name: Test
         run: npm --prefix frontend run test
-      - name: Build console
+      - name: Type check and build console
         run: npm --prefix frontend run build
 
   lint:
@@ -40,9 +40,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-go
+      - name: Validate GitHub Actions workflows
+        run: make workflow-check
       - name: Verify generated SQLC
         run: make sqlc-check
-      - uses: ./.github/actions/setup-go
       - name: Format
         run: make fmt-check
       - name: Source size
@@ -65,7 +67,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       TRACEPILOT_DATABASE_URL: postgres://tracepilot:tracepilot-test@127.0.0.1:5432/tracepilot?sslmode=disable
       TRACEPILOT_CLICKHOUSE_ADDRESSES: 127.0.0.1:9000
@@ -116,9 +118,14 @@ jobs:
         env:
           TRACEPILOT_INTEGRATION_TEST: "1"
           TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST: "1"
-        run: go -C backend test -race -coverprofile=coverage.out ./...
+        run: go -C backend test -race -count=1 -coverprofile=coverage.out ./...
       - name: Compile all packages
         run: go -C backend build ./...
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Browser smoke test
         env:
           TRACEPILOT_AUTH_JWT_SECRET: ci-only-jwt-secret-0123456789abcdef0123456789
@@ -128,12 +135,12 @@ jobs:
         run: |
           npm --prefix frontend ci
           npm --prefix frontend exec playwright -- install --with-deps chromium
-          go -C backend run ./cmd/tracepilot serve > tracepilot-e2e.log 2>&1 &
-          server_pid=$!
           npm --prefix frontend run build
+          /tmp/tracepilot serve > tracepilot-e2e.log 2>&1 &
+          server_pid=$!
           npm --prefix frontend exec vite -- preview frontend --host 127.0.0.1 --port 4173 --strictPort > frontend-preview.log 2>&1 &
           preview_pid=$!
-          trap 'kill "$server_pid" "$preview_pid"' EXIT
+          trap 'kill "$server_pid" "$preview_pid" 2>/dev/null || true' EXIT
           for _ in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:8080/health/ready > /dev/null && curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then
               npm --prefix frontend run test:e2e
@@ -143,6 +150,17 @@ jobs:
           done
           cat tracepilot-e2e.log frontend-preview.log
           exit 1
+      - name: Save browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: browser-failure-${{ github.run_attempt }}
+          retention-days: 5
+          if-no-files-found: ignore
+          path: |
+            tracepilot-e2e.log
+            frontend-preview.log
+            frontend/test-results/
       - name: Upload coverage
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
