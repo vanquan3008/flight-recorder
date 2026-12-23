@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding"
 	"errors"
 	"fmt"
@@ -45,12 +46,16 @@ func hasGoModule(directory string) bool {
 }
 
 func readEnvironmentFileAt(path string) (map[string]string, error) {
-	values, err := godotenv.Read(path)
-	if err == nil {
-		return values, nil
-	}
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, nil
+	}
+	if err == nil {
+		// Windows editors may prefix UTF-8 files with a byte order mark.
+		values, parseErr := godotenv.UnmarshalBytes(bytes.TrimPrefix(data, []byte("\uFEFF")))
+		if parseErr == nil {
+			return values, nil
+		}
 	}
 	return nil, fmt.Errorf("%s: invalid or unreadable file", path)
 }
