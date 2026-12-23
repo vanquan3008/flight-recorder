@@ -1,10 +1,8 @@
-import { secondaryButtonClass } from "../../shared/ui/styles";
 import { Columns, Radio, Rows } from "lucide-react";
-import type { FormEvent } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
+import { compactSearchParams, pageItems, queryString, usePagedQuery } from "../../shared/api";
 import { useAuth } from "../../shared/session";
-import { compactSearchParams, pageItems, queryString, useLiveStream, usePagedQuery } from "../../shared/api";
 import type { LogRecord } from "../../shared/types";
 import {
   BackLink,
@@ -16,11 +14,15 @@ import {
   TimeWindowFilter,
   useTimeWindow,
 } from "../../shared/ui";
-import { compareLogs, matchesLogFilters, mergeLogs } from "./log-model";
+import { secondaryButtonClass } from "../../shared/ui/styles";
+import { withAttributeFilter, withoutAttributeFilter } from "./log-attributes";
 import { LogFilters } from "./log-filters";
+import { LogHistogram } from "./log-histogram";
 import { LogTable } from "./log-table";
-import { liveLogRefreshInterval, useLiveLogs } from "./use-live-logs";
+import { useLogStream } from "./use-log-stream";
 
+// The API refuses a body search over a longer range.
+const maxSearchRange = 7 * 24 * 60 * 60_000;
 const filterNames = ["service", "severity", "search", "traceId", "spanId"];
 
 export function LogsPage() {
@@ -28,53 +30,37 @@ export function LogsPage() {
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   const window = useTimeWindow();
-  const [liveTail, setLiveTail] = useState(false);
-  const [liveLogs, setLiveLogs] = useState<LogRecord[]>([]);
-  const [streamGap, setStreamGap] = useState(false);
-  const lastGapRefresh = useRef(0);
   const [density, setDensity] = useState<"compact" | "expanded">("compact");
-
-  const onLiveLog = useCallback((newLog: LogRecord) => {
-    if (!matchesLogFilters(newLog, params)) return;
-    setLiveLogs((prev) => [newLog, ...prev.filter((item) => item.event_id !== newLog.event_id)].slice(0, 100));
-  }, [params]);
 
   const traceID = params.get("traceId") || "";
   const anyTime = Boolean(traceID) && ((!params.has("range") && !params.has("from") && !params.has("to")) || params.get("range") === "any");
   const search = params.get("search")?.trim();
-  const searchNeedsWindow = Boolean(search) && (anyTime || window.duration > 24 * 60 * 60_000);
-  const values = Object.fromEntries(filterNames.map((name) => [name, params.get(name) || undefined]));
+  const searchNeedsWindow = Boolean(search) && (anyTime || window.duration > maxSearchRange);
+  const attributes = params.getAll("attr");
+  const values = { ...Object.fromEntries(filterNames.map((name) => [name, params.get(name) || undefined])), attr: attributes };
   const path = `/api/v1/logs?${queryString({ ...values, from: anyTime ? undefined : window.from, to: anyTime ? undefined : window.to })}`;
   const query = usePagedQuery<LogRecord>(["logs"], path, credential, !searchNeedsWindow);
-  const liveQuery = useLiveLogs(liveTail && !searchNeedsWindow, credential, values, window.duration, anyTime);
-  useEffect(() => {
-    if (!liveTail || !liveQuery.data) return;
-    setLiveLogs((previous) => mergeLogs(previous, liveQuery.data.data)
-      .sort(compareLogs).slice(0, 100));
-  }, [liveTail, liveQuery.data]);
-  const onGap = useCallback((reason?: "connected" | "gap") => {
-    if (reason !== "connected") setStreamGap(true);
-    const now = Date.now();
-    if (searchNeedsWindow || now - lastGapRefresh.current < liveLogRefreshInterval) return;
-    lastGapRefresh.current = now;
-    void liveQuery.refetch({ cancelRefetch: false });
-  }, [liveQuery.refetch, searchNeedsWindow]);
-  const { connected, error: streamError } = useLiveStream({ enabled: liveTail && !searchNeedsWindow, credential, onLog: onLiveLog, onGap });
-  const pagedLogs = pageItems(query.data?.pages);
-  const filteredLive = liveLogs.filter((log) => matchesLogFilters(log, params));
-  const logs = liveTail ? mergeLogs(filteredLive, pagedLogs) : pagedLogs;
-  const active = filterNames.filter((name) => params.get(name));
+  const fixedWindow = !anyTime && params.has("from") && params.has("to");
+  const pagedLogs = useMemo(() => pageItems(query.data?.pages), [query.data?.pages]);
+  const live = useLogStream({ allowed: !searchNeedsWindow && !fixedWindow, credential, params, filters: values, duration: window.duration, anyTime, pagedLogs });
+  const { logs, liveCount, streaming } = live;
+  const active = [...filterNames.filter((name) => params.get(name)), ...attributes];
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setParams(compactSearchParams(event.currentTarget, params, ["range", "from", "to"]), { state });
+    let next = compactSearchParams(event.currentTarget, params, ["range", "from", "to"]);
+    const added = next.get("attr");
+    next.delete("attr");
+    for (const filter of attributes) next.append("attr", filter);
+    if (added) next = withAttributeFilter(next, added);
+    setParams(next, { state });
   };
   const pick = (severity: string) => {
     const next = new URLSearchParams(params);
     if (severity) next.set("severity", severity); else next.delete("severity");
     setParams(next, { state });
   };
-  const clear = () => setParams(new URLSearchParams([...params].filter(([key]) => !filterNames.includes(key))), { state });
+  const clear = () => setParams(new URLSearchParams([...params].filter(([key]) => key !== "attr" && !filterNames.includes(key))), { state });
 
   return (
     <div className="logs-page flex h-full max-h-full min-h-0 w-full max-w-full flex-1 flex-col overflow-hidden">
@@ -85,24 +71,23 @@ export function LogsPage() {
           <div className="header-controls log-header-controls flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"
-              className={`button-secondary ${secondaryButtonClass} compact live-tail-btn h-8 rounded-full px-3 py-0 text-[11.5px] ${liveTail ? "border-accent bg-accent/12 text-accent active" : ""}`}
-              aria-pressed={liveTail}
-              disabled={!liveTail && searchNeedsWindow}
+              className={`button-secondary ${secondaryButtonClass} compact live-tail-btn h-8 rounded-full px-3 py-0 text-[11.5px] ${live.enabled ? "border-accent bg-accent/12 text-accent active" : ""}`}
+              aria-pressed={live.enabled}
+              disabled={fixedWindow || searchNeedsWindow}
+              title={fixedWindow ? "Select a relative time range to use Live tail" : "Follow the latest logs in a rolling time window"}
               onClick={() => {
-                setLiveTail(!liveTail);
-                if (liveTail) {
-                  setLiveLogs([]);
-                  setStreamGap(false);
-                }
+                if (!live.enabled && !anyTime && params.has("to")) window.select(window.range);
+                live.setEnabled(!live.enabled);
               }}
             >
-              <span className={`live-dot inline-block size-1.75 rounded-full ${connected ? "bg-emerald-500 shadow-[0_0_8px_#10b981] motion-safe:animate-pulse connected" : "bg-muted"}`} />
+              <span className={`live-dot inline-block size-1.75 rounded-full ${live.connected ? "bg-emerald-500 shadow-[0_0_8px_#10b981] motion-safe:animate-pulse connected" : "bg-muted"}`} />
               <Radio size={13} aria-hidden="true" />
-              {liveTail ? (connected ? "Live streaming" : streamError ? "Stream unavailable" : "Connecting...") : "Live tail"}
+              {live.enabled ? (live.connected ? "Live streaming" : live.error ? "Stream unavailable" : "Connecting...") : "Live tail"}
             </button>
             <TimeWindowFilter
               range={anyTime ? "any" : window.range}
               select={(range) => range === "any" && anyTime && !searchNeedsWindow ? void query.refetch() : window.select(range)}
+              selectRange={window.selectRange}
               allowAny={Boolean(traceID)}
               from={window.from}
               to={window.to}
@@ -113,18 +98,19 @@ export function LogsPage() {
         Read logs on their own or follow a log to the trace and span that produced it.
       </PageHeader>
 
-      {liveTail && (
+      {live.enabled && (
         <p className="muted text-muted log-note -mt-1 mb-4 text-xs" role="status">
-          Live events appear above historical results. The latest 100 live events are retained; all search filters apply.
+          {anyTime ? "Following this trace across all time." : "The selected time range moves with the current time."} Up to 100 live events appear above historical results.
         </p>
       )}
-      {streamError && <ErrorState error={streamError} />}
-      {liveTail && streamGap && <p role="status" className="muted mb-3 text-xs">Live tail is a preview of recent logs. Results refresh from storage every 5 seconds, including after reconnects or slow delivery. Use historical search to investigate the full window.</p>}
-      {liveTail && liveQuery.isError && <ErrorState error={liveQuery.error} retry={() => void liveQuery.refetch()} />}
+      {live.error && <ErrorState error={live.error} />}
+      {live.enabled && live.gap && <p role="status" className="muted mb-3 text-xs">Live tail is a preview of recent logs. Results refresh from storage every 5 seconds, including after reconnects or slow delivery. Use historical search to investigate the full window.</p>}
+      {live.enabled && live.store.isError && <ErrorState error={live.store.error} retry={() => void live.store.refetch()} />}
 
       <div className="log-toolbar-bar mb-4 flex w-full flex-wrap items-start justify-between gap-3 max-md:mb-3">
-        <LogFilters params={params} formKey={filterNames.map((name) => params.get(name) || "").join("|")} active={active}
-          onSubmit={submit} onPick={pick} onClear={clear} />
+        <LogFilters params={params} formKey={JSON.stringify(values)} active={active}
+          onSubmit={submit} onPick={pick} onClear={clear}
+          attributes={attributes} onRemoveAttribute={(filter) => setParams(withoutAttributeFilter(params, filter), { state })} />
 
         <div className="log-toolbar-actions inline-flex items-center gap-2 max-md:hidden">
           <button
@@ -140,6 +126,9 @@ export function LogsPage() {
         </div>
       </div>
 
+      {!anyTime && !searchNeedsWindow && <LogHistogram filters={values} from={window.from} to={window.to} credential={credential}
+        rolling={streaming} onSelectRange={window.selectRange} />}
+
       <Panel
         fit
         className="log-panel flex min-h-0 flex-1 flex-col overflow-hidden"
@@ -147,16 +136,16 @@ export function LogsPage() {
         meta={
           query.isPending || searchNeedsWindow
             ? undefined
-            : `${logs.length} loaded${liveTail && liveLogs.length > 0 ? ` (${liveLogs.length} live)` : ""}${query.hasNextPage ? " · scroll for more" : ""}`
+            : `${logs.length} loaded${streaming && liveCount > 0 ? ` (${liveCount} live)` : ""}${query.hasNextPage ? " · scroll for more" : ""}`
         }
       >
         {searchNeedsWindow ? (
           <Empty>
-            <span>Body search needs a time range of 24 hours or less.
-              {" "}<button type="button" className="text-accent underline" onClick={() => window.select("24h")}>Use last 24 hours</button>
+            <span>Body search needs a time range of 7 days or less.
+              {" "}<button type="button" className="text-accent underline" onClick={() => window.select("7d")}>Use last 7 days</button>
             </span>
           </Empty>
-        ) : query.isPending ? (
+        ) : query.isPending && logs.length === 0 ? (
           <Loading />
         ) : query.isError && !query.data ? (
           <ErrorState error={query.error} retry={() => void query.refetch()} />
@@ -173,7 +162,7 @@ export function LogsPage() {
             </div>
           </Empty>
         ) : (
-          <LogTable key={path} logs={logs} expanded={density === "expanded"}
+          <LogTable key={streaming ? live.key : path} logs={logs} expanded={density === "expanded"}
             hasMore={query.hasNextPage} loading={query.isFetchingNextPage} limitReached={query.limitReached}
             onLoadMore={query.fetchNextPage} />
         )}

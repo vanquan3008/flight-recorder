@@ -5,7 +5,7 @@ import { App } from "../../app/app";
 const respond = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const existing = { id: "01900000-0000-7000-8000-0000000000aa", name: "checkout-ingest", created_at: "2026-10-01T00:00:00Z", expires_at: "2099-10-01T00:00:00Z" };
 const project = { id: "01900000-0000-7000-8000-0000000000a1", slug: "alpha", name: "Alpha", created_at: "2026-01-01T00:00:00Z" };
-const retention = { retention_days: null, default_age_seconds: 604800, max_days: 106751 };
+const retention = { retention_days: null, retention_hours: 0, default_age_seconds: 604800, max_days: 106751 };
 const session = { user: { id: "u2", email: "user@example.com", display_name: "A User", platform_admin: false, must_change_password: false, created_at: "2026-01-01T00:00:00Z" }, access_token: "test-access-token", expires_at: "2099-01-01T00:00:00Z" };
 
 afterEach(() => { cleanup(); sessionStorage.clear(); window.location.hash = ""; vi.unstubAllGlobals(); });
@@ -40,27 +40,44 @@ it("shows a plain user only their projects, with no way into owner settings", as
   expect(screen.queryByRole("button", { name: "Save retention" })).toBeNull();
 });
 
+it("shows a policy of days and hours to a plain user", async () => {
+  open("#/settings?tab=projects", (path) => {
+    if (path === "/api/v1/auth/refresh") return respond({ ...session, memberships: [{ project, role: "user" }] });
+    if (path.endsWith("/retention")) return respond({ ...retention, retention_days: 1, retention_hours: 6 });
+    if (path === `/api/v1/projects/${project.id}`) return respond({ project, role: "user", environments: [] });
+    return respond({ data: [] });
+  });
+  expect(await screen.findByText("1 day 6 hours")).toBeTruthy();
+});
+
 it("sets project retention, confirms a decrease and restores the default", async () => {
-  const updates: Array<number | null> = [];
+  const updates: Array<{ retention_days: number | null; retention_hours?: number }> = [];
   open("#/settings?tab=projects", (path, init) => {
     if (path === "/api/v1/auth/refresh") return respond({ ...session, memberships: [{ project, role: "owner" }] });
     if (path.endsWith("/retention")) {
-      if (init?.method === "PUT") updates.push(JSON.parse(String(init.body)).retention_days);
-      return respond({ ...retention, retention_days: updates.at(-1) ?? null });
+      if (init?.method === "PUT") updates.push(JSON.parse(String(init.body)));
+      return respond({ ...retention, ...updates.at(-1) });
     }
     if (path === `/api/v1/projects/${project.id}`) return respond({ project, role: "owner", environments: [] });
     return respond({ data: [] });
   });
   fireEvent.change(await screen.findByLabelText("Retention policy"), { target: { value: "custom" } });
+  expect((screen.getByLabelText("Retention days") as HTMLInputElement).value).toBe("7");
+  fireEvent.change(screen.getByLabelText("Retention days"), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save retention" }));
+  expect(screen.getByRole("alert").textContent).toBe("Keep data for at least 1 hour.");
   fireEvent.change(screen.getByLabelText("Retention days"), { target: { value: "3" } });
+  fireEvent.change(screen.getByLabelText("Retention hours"), { target: { value: "12" } });
+  expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save retention" }));
   expect(updates).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Confirm shorter retention" }));
   expect(await screen.findByText("Retention saved.")).toBeTruthy();
-  expect(updates).toEqual([3]);
+  expect(updates).toEqual([{ retention_days: 3, retention_hours: 12 }]);
+  expect((screen.getByLabelText("Retention hours") as HTMLInputElement).value).toBe("12");
   fireEvent.change(screen.getByLabelText("Retention policy"), { target: { value: "system" } });
   fireEvent.click(screen.getByRole("button", { name: "Save retention" }));
-  await waitFor(() => expect(updates).toEqual([3, null]));
+  await waitFor(() => expect(updates.slice(1)).toEqual([{ retention_days: null }]));
 });
 
 it("creates an ingest token, shows its secret once and refreshes the list", async () => {

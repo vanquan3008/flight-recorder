@@ -21,7 +21,7 @@ export function IncidentAnalysisPanels({ incidentID }: { incidentID: string }) {
   const [relationshipPage, setRelationshipPage] = useState(0);
   const evidenceRef = useRef<HTMLElement>(null);
   const selected = useMemo(() => new Set(selectedIDs), [selectedIDs]);
-  const evidence = query.data?.evidence ?? [];
+  const evidence = useMemo(() => query.data?.evidence ?? [], [query.data]);
   const filtered = useMemo(() => {
     const text = search.trim().toLowerCase();
     return evidence.filter((item) => (!selected.size || selected.has(item.id)) && (!text || `${item.id} ${item.metric_name} ${item.entity_id} ${item.series_id ?? ""} ${item.summary}`.toLowerCase().includes(text)));

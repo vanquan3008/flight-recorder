@@ -41,9 +41,11 @@ const radius = 40;
 const circumference = 2 * Math.PI * radius;
 const share = (part: number, whole: number) => whole > 0 ? Math.max(0, Math.min(1, part / whole)) : 0;
 
+const noTelemetry = { logs: 0, uncorrelated_logs: 0, spans: 0, orphan_spans: 0 };
+
 // How much of the telemetry can be followed: logs that carry a trace, spans that find their parent.
 export function QualityDonut({ quality: reported }: { quality: TelemetryQuality }) {
-  const quality = { ...{ logs: 0, uncorrelated_logs: 0, spans: 0, orphan_spans: 0 }, ...reported };
+  const quality = { ...noTelemetry, ...reported };
   if (quality.logs === 0 && quality.spans === 0) return <Empty>No logs or spans in this window.</Empty>;
   const correlated = share(quality.logs - quality.uncorrelated_logs, quality.logs);
   const linked = share(quality.spans - quality.orphan_spans, quality.spans);

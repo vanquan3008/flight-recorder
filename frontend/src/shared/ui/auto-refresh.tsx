@@ -30,12 +30,22 @@ export function AutoRefreshControl() {
       if (document.visibilityState === "hidden") return;
       const range = params.get("range");
       const hasExplicitStart = params.has("from");
-      if (range && range !== "any" && !hasExplicitStart) {
+      const rolling = Boolean(range && range !== "any" && !hasExplicitStart);
+      if (rolling) {
         const next = new URLSearchParams(params);
         next.set("to", new Date().toISOString());
         setParams(next, { replace: true, state });
       }
-      void queryClient.invalidateQueries();
+      // A moving window already starts a new query. Avoid fetching the old
+      // window too, or interrupting a slow request on the next tick.
+      void queryClient.refetchQueries({
+        type: "active",
+        predicate: ({ queryKey }) => {
+          if (queryKey[0] === "live-logs") return false;
+          const path = queryKey.at(-1);
+          return !(rolling && typeof path === "string" && /[?&]to=/.test(path));
+        },
+      }, { cancelRefetch: false });
     }, intervalMs);
     return () => window.clearInterval(id);
   }, [intervalMs, params, setParams, state, queryClient]);

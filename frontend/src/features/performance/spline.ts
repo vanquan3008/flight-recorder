@@ -19,7 +19,7 @@ export function buildSmoothSpline(pts: { x: number; y: number }[], baselineY = 1
     slope[i] = dx[i] !== 0 ? dy[i] / dx[i] : 0;
   }
 
-  const m: number[] = new Array(n).fill(0);
+  const m: number[] = Array.from({ length: n }, () => 0);
   m[0] = slope[0];
   m[n - 1] = slope[n - 2];
   for (let i = 1; i < n - 1; i++) {

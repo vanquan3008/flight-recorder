@@ -57,7 +57,7 @@ export function SpanDetail({ span, traceID, startMs, durationMs, onClose }: Prop
       <h3 className="m-0 text-sm font-semibold leading-snug wrap-anywhere">{info.displayName}</h3>
       <p className="m-0 text-xs text-muted">starts at +{formatMs(startMs)} · {formatMs(durationMs)}</p>
       {facts.length > 0 && <dl aria-label="Span facts" className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[11px]">{facts.map(([label, value]) => <Fragment key={label}><dt className="text-muted">{label}</dt><dd className="m-0 wrap-anywhere">{value}</dd></Fragment>)}</dl>}
-      {dropped.length > 0 && <p role="note" className="m-0 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-[11px] text-muted">The SDK dropped {dropped.map(([name, count]) => `${count} ${name}`).join(", ")} before export.</p>}
+      {dropped.length > 0 && <p role="note" className="m-0 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-[11px] text-muted">Dropped by the SDK or by TracePilot's limits: {dropped.map(([name, count]) => `${count} ${name}`).join(", ")}.</p>}
       <div className="flex items-center gap-2 rounded-lg border border-line-soft bg-surface-sunken px-2.5 py-1"><span className="shrink-0 text-[11px] text-muted">Span ID</span><code className="min-w-0 flex-1 truncate text-[11px]">{span.span_id}</code><CopyButton value={span.span_id} label="Copy span ID" compact /></div>
       <DetailLink to={`/logs?traceId=${traceID}&spanId=${span.span_id}`} className="inline-flex items-center gap-1.5 text-[11px] font-medium text-accent no-underline hover:underline">Logs for this span<ArrowUpRight size={12} /></DetailLink>
     </div>

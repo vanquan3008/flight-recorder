@@ -1,8 +1,9 @@
-/** Builds a query string with a default limit=50 and omits blank values. */
-export function queryString(values: Record<string, string | undefined>): string {
+/** Builds a query string with a default limit=50 and omits blank values. A list repeats its key, untrimmed. */
+export function queryString(values: Record<string, string | string[] | undefined>): string {
   const query = new URLSearchParams({ limit: "50" });
   Object.entries(values).forEach(([key, value]) => {
-    if (value?.trim()) query.set(key, value.trim());
+    if (Array.isArray(value)) value.forEach((item) => query.append(key, item));
+    else if (value?.trim()) query.set(key, value.trim());
   });
   return query.toString();
 }

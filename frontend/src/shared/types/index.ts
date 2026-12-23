@@ -215,7 +215,7 @@ export type ServiceSummary = {
   average_latency_nanos: number;
 };
 
-export type ServiceDependency = {
+type ServiceDependency = {
   service_name: string;
   call_count: number;
 };
@@ -247,7 +247,7 @@ export type MetricPoint = {
   exemplars: MetricExemplar[];
 };
 
-export type ReplayComparison = {
+type ReplayComparison = {
   reason?: string;
   content_type?: string;
   response_bytes?: number;

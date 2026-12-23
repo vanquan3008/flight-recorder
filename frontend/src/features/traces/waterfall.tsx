@@ -10,7 +10,6 @@ import { useVirtualList } from "./use-virtual-list";
 
 type Props = { model: TraceModel; traceID: string; focus: string; onFocus: (service: string) => void; children?: ReactNode };
 const ROW_HEIGHT = 56;
-const estimateRowHeight = () => ROW_HEIGHT;
 const columns = "grid grid-cols-[minmax(0,1fr)_26%_3.75rem] items-center gap-2 @min-[36rem]/waterfall:grid-cols-[minmax(0,42%)_minmax(0,1fr)_4.5rem]";
 
 export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
@@ -24,15 +23,16 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
   const searchRef = useRef<HTMLInputElement>(null);
   const selectedButton = useRef<HTMLButtonElement | null>(null);
   const useSheet = useMediaQuery("(width < 80rem)");
-  const selectedRow = model.rows.find((row) => row.span.span_id.toLowerCase() === selected);
+  const selectedRow = useMemo(() => selected ? model.rows.find((row) => row.span.span_id.toLowerCase() === selected) : undefined, [model.rows, selected]);
+  const hasChildren = useMemo(() => model.rows.some((row) => row.hasChildren), [model.rows]);
   const filtering = Boolean(search.trim()) || errorsOnly;
   const rows = useMemo(() => {
-    const source = filtering ? model.rows : visibleRows(model.rows, collapsed);
+    if (!filtering) return visibleRows(model.rows, collapsed);
     const text = search.trim().toLowerCase();
-    return source.filter((row) => (!errorsOnly || isError(row.span)) && (!text || `${row.span.name} ${row.span.service_name} ${row.span.span_id}`.toLowerCase().includes(text)));
+    return model.rows.filter((row) => (!errorsOnly || isError(row.span)) && (!text || `${row.span.name} ${row.span.service_name} ${row.span.span_id}`.toLowerCase().includes(text)));
   }, [model.rows, collapsed, search, errorsOnly, filtering]);
   const ticks = useMemo(() => axisTicks(model.totalMs), [model.totalMs]);
-  const { virtualItems, totalHeight, isVirtualized } = useVirtualList({ count: rows.length, estimateHeight: estimateRowHeight, containerRef: viewportRef, overscan: 8 });
+  const { virtualItems, totalHeight, isVirtualized } = useVirtualList({ count: rows.length, rowHeight: ROW_HEIGHT, containerRef: viewportRef, overscan: 8 });
   useEffect(() => {
     if (!selected) return;
     const viewport = viewportRef.current;
@@ -104,11 +104,11 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
     </div>}
     <div className={`grid min-w-0 ${selectedRow && !useSheet ? "grid-cols-[minmax(0,1fr)_clamp(23rem,35%,30rem)]" : "grid-cols-1"}`}>
       <div className="@container/waterfall min-w-0">
-        {(model.rows.some((row) => row.hasChildren) || focus || filtering) && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line-soft px-4 py-1.5 text-xs text-muted">
+        {(hasChildren || focus || filtering) && <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line-soft px-4 py-1.5 text-xs text-muted">
           <span>{filtering ? `${rows.length} matching spans` : "Select a span to inspect its details"}</span>
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             {focus && <button type="button" className="inline-flex min-w-0 items-center gap-1 text-left text-[11px] text-accent" onClick={() => onFocus("")}><span className="wrap-anywhere">Highlighting {focus}</span><X size={12} className="shrink-0" /></button>}
-            {!filtering && model.rows.some((row) => row.hasChildren) && <><button type="button" className="min-h-7 whitespace-nowrap text-[11px] hover:text-text" onClick={() => { resetScroll(); setCollapsed(new Set(model.rows.filter((row) => row.hasChildren).map((row) => row.span.span_id))); }}>Collapse all</button><button type="button" className="min-h-7 whitespace-nowrap text-[11px] hover:text-text" onClick={() => setCollapsed(new Set())}>Expand all</button></>}
+            {!filtering && hasChildren && <><button type="button" className="min-h-7 whitespace-nowrap text-[11px] hover:text-text" onClick={() => { resetScroll(); setCollapsed(new Set(model.rows.filter((row) => row.hasChildren).map((row) => row.span.span_id))); }}>Collapse all</button><button type="button" className="min-h-7 whitespace-nowrap text-[11px] hover:text-text" onClick={() => setCollapsed(new Set())}>Expand all</button></>}
           </div>
         </div>}
         {model.orphans > 0 && <p role="note" className="m-0 border-b border-line-soft bg-amber-500/5 px-4 py-2 text-[11px] text-muted">{model.orphans} {model.orphans === 1 ? "span references a parent that was" : "spans reference parents that were"} not received, so the tree may be incomplete.</p>}

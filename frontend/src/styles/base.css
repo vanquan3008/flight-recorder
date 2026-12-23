@@ -37,6 +37,9 @@
   --color-violet: var(--violet);
   --color-cyan: var(--cyan);
   --color-danger: var(--danger);
+  --color-chart-error: var(--chart-error);
+  --color-chart-warning: var(--chart-warning);
+  --color-chart-other: var(--chart-other);
   --color-warning: var(--warning);
   --color-btn-border: var(--btn-border);
   --color-btn-text: var(--btn-text);
@@ -107,6 +110,9 @@
   --violet: #a78bfa;
   --cyan: #67c7d6;
   --danger: #f08a92;
+  --chart-error: #d9535f;
+  --chart-warning: #c78f2a;
+  --chart-other: #566277;
   --warning: #e8b765;
   --btn-bg: linear-gradient(180deg, #2563eb, #1d54c7);
   --btn-bg-hover: linear-gradient(180deg, #2159d5, #184ab6);
@@ -173,6 +179,9 @@
   --violet: #6d5bd0;
   --cyan: #0a7d90;
   --danger: #bd3e50;
+  --chart-error: #c2334a;
+  --chart-warning: #c08a14;
+  --chart-other: #a9b3c3;
   --warning: #9c6415;
   --btn-bg: linear-gradient(180deg, #2563eb, #1d54c7);
   --btn-bg-hover: linear-gradient(180deg, #2159d5, #184ab6);

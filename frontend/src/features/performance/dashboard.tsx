@@ -72,7 +72,6 @@ export function PerformanceDashboard({ from, to, quality, onZoom }: { from: stri
         id="tab-overview"
         aria-controls="panel-overview"
         aria-selected={tab === "overview"}
-        aria-pressed={tab === "overview"}
         onClick={() => switchTab("overview")}
         className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
           tab === "overview"
@@ -88,7 +87,6 @@ export function PerformanceDashboard({ from, to, quality, onZoom }: { from: stri
         id="tab-endpoints"
         aria-controls="panel-endpoints"
         aria-selected={tab === "endpoints"}
-        aria-pressed={tab === "endpoints"}
         onClick={() => switchTab("endpoints")}
         className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
           tab === "endpoints"
