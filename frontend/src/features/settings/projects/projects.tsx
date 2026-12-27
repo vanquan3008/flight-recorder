@@ -1,5 +1,5 @@
 import { settingsFormClass } from "../form-styles";
-import { FormError, InlineConfirm, SubmitSlot } from "../form-parts";
+import { FormError, SubmitSlot } from "../form-parts";
 import { secondaryButtonClass } from "../../../shared/ui/styles";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
@@ -7,7 +7,7 @@ import { FolderPlus, Info, Layers, Pencil, Plus, Server, ShieldCheck } from "luc
 import { useAuth } from "../../../shared/session";
 import { canManageRole, type Project, type ProjectDetail, roleLabels } from "../../../shared/session";
 import { api } from "../../../shared/api";
-import { DataTable, ErrorState, Loading, Panel, formatTime } from "../../../shared/ui";
+import { InlineConfirm, DataTable, ErrorState, Loading, Panel, formatTime } from "../../../shared/ui";
 import { ProjectRetention } from "./project-retention";
 
 /** Slugs are lowercase words joined by hyphens; the name is a good start for one. */

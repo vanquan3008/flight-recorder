@@ -15,16 +15,18 @@ import (
 
 func (store *IncidentStore) ListIncidents(ctx context.Context, projectID string, filter incident.Filter) ([]incident.Incident, error) {
 	rows, queryError := store.queries.ListIncidents(ctx, sqlcstore.ListIncidentsParams{
-		ProjectID:     projectID,
-		EnvironmentID: filter.EnvironmentID,
-		Service:       pgvalue.OrNil(filter.Service),
-		Severity:      pgvalue.OrNil(filter.Severity),
-		Status:        pgvalue.OrNil(filter.Status),
-		FromTime:      pgvalue.TimeOrNil(filter.From),
-		ToTime:        pgvalue.TimeOrNil(filter.To),
-		Before:        pgvalue.TimeOrNil(filter.Before),
-		CursorID:      pgvalue.OrNil(filter.CursorID),
-		RowLimit:      pgvalue.PageLimit(filter.Limit),
+		ProjectID:      projectID,
+		EnvironmentID:  filter.EnvironmentID,
+		Service:        pgvalue.OrNil(filter.Service),
+		Severity:       pgvalue.OrNil(filter.Severity),
+		Status:         pgvalue.OrNil(filter.Status),
+		AssigneeUserID: pgvalue.OrNil(filter.AssigneeID),
+		Unassigned:     filter.Unassigned,
+		FromTime:       pgvalue.TimeOrNil(filter.From),
+		ToTime:         pgvalue.TimeOrNil(filter.To),
+		Before:         pgvalue.TimeOrNil(filter.Before),
+		CursorID:       pgvalue.OrNil(filter.CursorID),
+		RowLimit:       pgvalue.PageLimit(filter.Limit),
 	})
 	if queryError != nil {
 		return nil, fmt.Errorf("list incidents: %w", queryError)
@@ -113,5 +115,6 @@ func incidentRecord(row sqlcstore.GetIncidentRow) incident.Incident {
 		Fingerprint: row.Fingerprint, Title: row.Title, ErrorType: row.ErrorType, ErrorMessage: row.ErrorMessage,
 		HTTPStatus: pgvalue.IntPointer(row.HTTPStatus), Severity: row.Severity, Status: row.Status,
 		FirstSeenAt: row.FirstSeenAt, LastSeenAt: row.LastSeenAt, OccurrenceCount: row.OccurrenceCount,
+		Assignee: person(row.AssigneeUserID, row.AssigneeName),
 	}
 }

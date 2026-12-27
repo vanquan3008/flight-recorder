@@ -87,6 +87,19 @@ describe("api", () => {
     setAccessToken("");
   });
 
+  it("keeps the session when a confirmation password or code is wrong", async () => {
+    const unauthorized = vi.fn();
+    onUnauthorized(unauthorized);
+    setAccessToken("jwt");
+    for (const code of ["INVALID_CREDENTIALS", "INVALID_MFA_CODE"]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code, message: "wrong" } }), { status: 401 })));
+      await expect(api("/api/v1/auth/mfa/disable", sessionCredential, { method: "POST" })).rejects.toMatchObject({ status: 401, code });
+    }
+    expect(unauthorized).not.toHaveBeenCalled();
+    onUnauthorized(undefined);
+    setAccessToken("");
+  });
+
   it("keeps the original request scope if the project changes during refresh", async () => {
     setAccessToken("jwt-old");
     setProjectContext({ project: "alpha", environment: "staging" });

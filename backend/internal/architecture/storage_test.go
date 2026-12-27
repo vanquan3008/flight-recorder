@@ -12,8 +12,8 @@ const storageModule = moduleRoot + "/internal/storage/postgres"
 
 // storageFeatureImports lists which sibling packages each storage package may
 // use. Every store runs generated sqlc queries; only work that must share
-// another store's transaction crosses stores: ingest opens incidents, and
-// incidents queue webhook deliveries. Write paths may share pgbatch to send
+// another store's transaction crosses stores: ingest and alerts open incidents,
+// and incidents queue webhook deliveries. Write paths may share pgbatch to send
 // generated statements together without moving SQL out of query files.
 var storageFeatureImports = map[string][]string{
 	"pgvalue":     {},
@@ -28,6 +28,7 @@ var storageFeatureImports = map[string][]string{
 	"incidents":   {"pgvalue", "pgbatch", "outbox", "sqlc"},
 	"issues":      {"pgvalue", "sqlc"},
 	"signals":     {"pgvalue", "pgbatch", "incidents", "sqlc"},
+	"alerts":      {"audit", "incidents", "pgvalue", "sqlc"},
 	"analytics":   {"pgvalue", "pgbatch", "incidents", "sqlc"},
 	"identity":    {"audit", "pglock", "pgvalue", "sqlc"},
 	"webhooks":    {"audit", "pgvalue", "sqlc"},

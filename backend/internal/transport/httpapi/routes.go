@@ -10,6 +10,7 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/config"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/access"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/api"
+	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/alerts"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/analysis"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/incidents"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/ingesttokens"
@@ -46,6 +47,10 @@ type Backends struct {
 	Issues           issues.Backend
 	IssueEvents      issues.EventBackend
 	Webhooks         webhooks.Backend
+	Alerts           alerts.Backend
+	// Exports records who exported logs; without it logs cannot be exported.
+	Exports      api.ExportRecorder
+	AlertPreview alerts.Previewer
 }
 
 // featureRoutes builds every feature and returns their combined routes. The router, the OpenAPI
@@ -64,10 +69,11 @@ func (server *Server) featureRoutes(configuration config.Config, dependencies De
 	}
 	features := []interface{ Routes() []api.Route }{
 		traces.New(backends.Traces, logger),
-		logs.New(backends.Logs, logger),
+		logs.New(backends.Logs, backends.Exports, logger),
 		analysis.New(backends.Services, backends.Insights, backends.Performance, logger),
 		incidents.New(backends.Incidents, backends.IncidentTimeline, backends.IncidentAnalysis, dependencies.Replay, configuration.Replay.MaxRequestBytes, logger),
 		issues.New(backends.Issues, backends.IssueEvents, logger),
+		alerts.New(backends.Alerts, backends.AlertPreview, logger),
 		session.New(session.Config{
 			TokenSecret:     []byte(configuration.Auth.JWTSecret),
 			TokenIssuer:     configuration.Auth.EffectiveIssuer(),
@@ -79,6 +85,8 @@ func (server *Server) featureRoutes(configuration config.Config, dependencies De
 			Production:      configuration.App.Production,
 			TLS:             server.tlsCertificate != "",
 			TrustedProxies:  server.trustedProxies,
+			MFAKeys:         configuration.Auth.SigningSecrets(),
+			RequireMFA:      configuration.Auth.RequireMFA,
 		}, backends.Session, server.rateLimiter, logger),
 		projects.New(backends.Projects, backends.ProjectRetention, combinedProjectCache{guard: server.guard, scopes: dependencies.ScopeInvalidator}, configuration.Storage.Retention.MaxAge, logger),
 		members.New(backends.Members, server.guard, logger),

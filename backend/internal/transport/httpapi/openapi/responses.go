@@ -135,6 +135,8 @@ func routeResponses(route Route, registry *schemas) map[string]any {
 		success["content"] = jsonContent(registry.envelope(route.Response.Type, "Page", true))
 	case BodyList:
 		success["content"] = jsonContent(registry.envelope(route.Response.Type, "List", false))
+	case BodyFile:
+		success["content"] = map[string]any{"application/x-ndjson": map[string]any{"schema": stringSchema()}, "text/csv": map[string]any{"schema": stringSchema()}}
 	case BodyEventStream:
 		success["description"] = "Server-Sent Events stream. Each data frame is one JSON event; a comment line is sent every 15 seconds to keep the connection open."
 		success["content"] = map[string]any{"text/event-stream": map[string]any{"schema": map[string]any{"type": "string"}}}

@@ -14,6 +14,7 @@ import {
   TimeWindowFilter,
   useTimeWindow,
 } from "../../shared/ui";
+import { ExportButtons } from "../../shared/ui/export-buttons";
 import { secondaryButtonClass } from "../../shared/ui/styles";
 import { withAttributeFilter, withoutAttributeFilter } from "./log-attributes";
 import { LogFilters } from "./log-filters";
@@ -38,7 +39,8 @@ export function LogsPage() {
   const searchNeedsWindow = Boolean(search) && (anyTime || window.duration > maxSearchRange);
   const attributes = params.getAll("attr");
   const values = { ...Object.fromEntries(filterNames.map((name) => [name, params.get(name) || undefined])), attr: attributes };
-  const path = `/api/v1/logs?${queryString({ ...values, from: anyTime ? undefined : window.from, to: anyTime ? undefined : window.to })}`;
+  const filterQuery = queryString({ ...values, from: anyTime ? undefined : window.from, to: anyTime ? undefined : window.to });
+  const path = `/api/v1/logs?${filterQuery}`;
   const query = usePagedQuery<LogRecord>(["logs"], path, credential, !searchNeedsWindow);
   const fixedWindow = !anyTime && params.has("from") && params.has("to");
   const pagedLogs = useMemo(() => pageItems(query.data?.pages), [query.data?.pages]);
@@ -60,6 +62,11 @@ export function LogsPage() {
     if (severity) next.set("severity", severity); else next.delete("severity");
     setParams(next, { state });
   };
+  // A new search opens a new table, scrolled to the top, once its logs are here. A refresh keeps the scroll and open rows.
+  const searchKey = JSON.stringify([values, anyTime, window.range === "custom" ? [window.from, window.to] : window.range]);
+  const [tableKey, setTableKey] = useState(searchKey);
+  if (!query.isPlaceholderData && tableKey !== searchKey) setTableKey(searchKey);
+
   const clear = () => setParams(new URLSearchParams([...params].filter(([key]) => key !== "attr" && !filterNames.includes(key))), { state });
 
   return (
@@ -133,11 +140,12 @@ export function LogsPage() {
         fit
         className="log-panel flex min-h-0 flex-1 flex-col overflow-hidden"
         title="Logs"
-        meta={
-          query.isPending || searchNeedsWindow
-            ? undefined
-            : `${logs.length} loaded${streaming && liveCount > 0 ? ` (${liveCount} live)` : ""}${query.hasNextPage ? " · scroll for more" : ""}`
-        }
+        meta={query.isPending || searchNeedsWindow ? undefined : (
+          <span className="inline-flex flex-wrap items-center justify-end gap-2.5">
+            <span>{`${logs.length} loaded${streaming && liveCount > 0 ? ` (${liveCount} live)` : ""}${query.hasNextPage ? " · scroll for more" : ""}`}</span>
+            {logs.length > 0 && <ExportButtons path={`/api/v1/logs/export?${filterQuery}`} name="logs" credential={credential} />}
+          </span>
+        )}
       >
         {searchNeedsWindow ? (
           <Empty>
@@ -145,7 +153,7 @@ export function LogsPage() {
               {" "}<button type="button" className="text-accent underline" onClick={() => window.select("7d")}>Use last 7 days</button>
             </span>
           </Empty>
-        ) : query.isPending && logs.length === 0 ? (
+        ) : (query.isPending || query.isPlaceholderData) && logs.length === 0 ? (
           <Loading />
         ) : query.isError && !query.data ? (
           <ErrorState error={query.error} retry={() => void query.refetch()} />
@@ -162,9 +170,9 @@ export function LogsPage() {
             </div>
           </Empty>
         ) : (
-          <LogTable key={streaming ? live.key : path} logs={logs} expanded={density === "expanded"}
+          <div className="stale flex min-h-0 flex-1 flex-col" aria-busy={query.isPlaceholderData && !streaming}><LogTable key={streaming ? live.key : tableKey} logs={logs} liveCount={liveCount} expanded={density === "expanded"}
             hasMore={query.hasNextPage} loading={query.isFetchingNextPage} limitReached={query.limitReached}
-            onLoadMore={query.fetchNextPage} />
+            onLoadMore={query.fetchNextPage} /></div>
         )}
       </Panel>
     </div>

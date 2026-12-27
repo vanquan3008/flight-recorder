@@ -50,6 +50,8 @@ export function LogHistogram(props: Props) {
     const parts = counts(bucket);
     return { errors: sum.errors + parts.errors, warnings: sum.warnings + parts.warnings, other: sum.other + parts.other };
   }, { errors: 0, warnings: 0, other: 0 });
+  // The bars rise when a window or filter brings new ones, not each time a rolling window moves on.
+  const drawing = props.rolling ? "rolling" : `${buckets[0]?.start}:${step}:${peak}`;
   const shown = active === null ? undefined : buckets[active];
   const selected = (index: number) => anchor !== null && active !== null && index >= Math.min(anchor, active) && index <= Math.max(anchor, active);
 
@@ -83,18 +85,19 @@ export function LogHistogram(props: Props) {
       <span className="tabular-nums">{shown ? `${formatTime(shown.start)} · ${count(shown.total)} logs` : query.data ? `Peak ${count(peak === 1 && !totals.errors && !totals.warnings && !totals.other ? 0 : peak)} per bar` : ""}</span>
     </div>
     <div ref={plot} role="group" aria-label="Log count per interval. Use the arrow keys to move and Enter to zoom in."
-      className={`mt-1.5 flex h-14 touch-pan-y items-end gap-0.5 border-b border-line select-none max-md:h-10 max-md:gap-px ${query.isPlaceholderData ? "opacity-60" : ""}`}
+      key={drawing} aria-busy={query.isPlaceholderData}
+      className="stale mt-1.5 flex h-14 touch-pan-y items-end gap-0.5 border-b border-line select-none max-md:h-10 max-md:gap-px"
       onPointerLeave={() => { setActive(null); setAnchor(null); }} onPointerCancel={() => { setActive(null); setAnchor(null); }}
       onPointerUp={() => { if (anchor !== null && active !== null) select(anchor, active); setAnchor(null); }}>
       {buckets.map((bucket, index) => {
         const parts = counts(bucket);
         return <button key={bucket.start} type="button" tabIndex={index === 0 ? 0 : -1}
           aria-label={`${formatTimeParts(bucket.start)?.time ?? bucket.start}: ${count(bucket.total)} logs, ${count(parts.errors)} errors, ${count(parts.warnings)} warnings`}
-          className={`flex h-full min-w-0 flex-1 cursor-pointer flex-col justify-end rounded-t-xs border-0 p-0 ${selected(index) ? "bg-accent/20" : active === index ? "bg-hover" : "bg-transparent"}`}
+          className={`flex h-full min-w-0 flex-1 cursor-pointer flex-col justify-end rounded-t-xs border-0 p-0 transition-colors ${selected(index) ? "bg-accent/20" : active === index ? "bg-hover" : "bg-transparent"}`}
           onPointerEnter={() => setActive(index)} onPointerDown={() => { setAnchor(index); setActive(index); }}
           onFocus={() => setActive(index)} onBlur={() => setActive(null)} onKeyDown={(event) => move(event, index)}
           onClick={(event) => { if (event.detail === 0) select(index, index); }}>
-          {bucket.total > 0 && <span className="mx-auto flex w-full max-w-6 flex-col-reverse gap-px overflow-hidden rounded-t-xs" style={{ height: `${Math.max(4, bucket.total / peak * 100)}%` }}>
+          {bucket.total > 0 && <span className={`mx-auto flex w-full max-w-6 origin-bottom flex-col-reverse gap-px overflow-hidden rounded-t-xs ${props.rolling ? "" : "motion-safe:animate-grow-up"}`} style={{ height: `${Math.max(4, bucket.total / peak * 100)}%` }}>
             {series.map(([name, , color]) => parts[name] > 0 && <span key={name} className={`min-h-0.5 ${color}`} style={{ flex: `${parts[name]} 1 0` }} />)}
           </span>}
         </button>;

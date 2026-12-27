@@ -52,7 +52,7 @@ export function AutoRefreshControl() {
 
   return (
     <label
-      className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-2.5 text-xs font-medium text-slate-600 backdrop-blur-3xl dark:border-white/10 dark:bg-white/5 dark:text-slate-300"
+      className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-line bg-glass-field px-2.5 text-xs font-medium text-muted transition-colors hover:bg-hover"
       title="Auto-refresh interval"
     >
       <Timer size={13} className={intervalMs > 0 ? "text-emerald-500" : "text-slate-400"} aria-hidden="true" />

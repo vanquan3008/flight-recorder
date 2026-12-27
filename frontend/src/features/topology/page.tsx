@@ -1,12 +1,12 @@
 import { secondaryButtonClass } from "../../shared/ui/styles";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../shared/session";
 import { api, queryString } from "../../shared/api";
 import { FlowDiagram, GraphLegend, ServiceGraph, type FlowLink } from "../../shared/charts";
 import type { LogRecord, Page, Topology, TopologyEdge, TopologyNode } from "../../shared/types";
-import { Badge, DataTable, DetailLink, Empty, ErrorState, Loading, PageHeader, Panel, TimeCell, TimeWindowFilter, formatCount, formatDuration, formatTime, useTimeWindow } from "../../shared/ui";
+import { ActivePill, Badge, DataTable, DetailLink, Empty, ErrorState, Loading, PageHeader, Panel, TimeCell, TimeWindowFilter, formatCount, formatDuration, formatTime, useTimeWindow } from "../../shared/ui";
 import { ServiceDrawer } from "./drawer";
 import { FormattedLogLine, normalizeSeverity } from "./log-formatter";
 
@@ -32,7 +32,7 @@ export function TopologyPage() {
     setParams(next, { replace: true });
   };
   const path = `/api/v1/topology?${queryString({ from: window.from, to: window.to, service: serviceFilter || undefined })}`;
-  const query = useQuery({ queryKey: ["topology", path], queryFn: ({ signal }) => api<Topology>(path, credential, { signal }) });
+  const query = useQuery({ queryKey: ["topology", path], queryFn: ({ signal }) => api<Topology>(path, credential, { signal }), placeholderData: keepPreviousData });
   const nodes = query.data?.nodes ?? [];
   const edges = query.data?.edges ?? [];
   const callersOf = (id: string) => edges.filter((edge) => edge.target_node_id === id);
@@ -64,13 +64,14 @@ export function TopologyPage() {
       onChange={(e) => setServiceFilter(e.target.value)}
       className="h-8.5 w-36 rounded-lg border border-glass-field-edge bg-glass-field px-2.5 text-xs text-text placeholder:text-faint"
     />
-    <div className="segmented inline-flex min-w-0 gap-0.5 rounded-lg border border-glass-field-edge bg-glass-field p-0.75 view-switch [&>button]:min-w-16 [&>button]:rounded-md [&>button]:px-4 [&>button]:py-1.25 [&>button]:text-xs [&>button]:font-semibold [&>button]:text-muted [&>button:hover]:text-text [&>button[aria-pressed=true]]:bg-btn [&>button[aria-pressed=true]]:text-btn-text" role="group" aria-label="Topology view">
+    <div className="segmented inline-flex min-w-0 gap-0.5 rounded-lg border border-glass-field-edge bg-glass-field p-0.75 view-switch relative [&>button]:relative [&>button]:min-w-16 [&>button]:transition-colors [&>button]:rounded-md [&>button]:px-4 [&>button]:py-1.25 [&>button]:text-xs [&>button]:font-semibold [&>button]:text-muted [&>button:hover]:text-text [&>button[aria-pressed=true]]:text-btn-text" role="group" aria-label="Topology view">
+      <ActivePill watch={view} selector="[aria-pressed=true]" />
       {(["list", "graph"] as const).map((value) => <button type="button" key={value} aria-pressed={view === value} onClick={() => setView(value)}>{value === "list" ? "List" : "Graph"}</button>)}
     </div>
   </div>;
   const logLink = active ? `/logs?${queryString({ service: active.name, from: window.from, to: window.to })}` : "";
   const detailBody = node && <>
-    <div className="flow-canvas relative m-3 overflow-hidden rounded-2xl border border-glass-divider bg-glass-sunken bg-[radial-gradient(circle_at_1px_1px,color-mix(in_srgb,var(--text)_14%,transparent)_1px,transparent_0)] bg-size-[24px_24px] p-5 shadow-inner">
+    <div className="flow-canvas relative m-3 shrink-0 overflow-hidden rounded-2xl border border-glass-divider bg-glass-sunken bg-[radial-gradient(circle_at_1px_1px,color-mix(in_srgb,var(--text)_14%,transparent)_1px,transparent_0)] bg-size-[24px_24px] p-5 shadow-inner">
       <div className="flow-canvas-hud mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-muted">
         <span className="inline-flex items-center gap-2 rounded-full border border-glass-divider bg-surface-solid px-3 py-1 shadow-xs">
           <i className="size-2 rounded-full bg-accent shadow-[0_0_6px_var(--accent)]" />
@@ -139,9 +140,9 @@ export function TopologyPage() {
               <h2>Services</h2>
               <span className="topology-count font-mono text-[11.5px] font-semibold text-faint">{services.length}</span>
             </header>
-            <ul className="service-list m-0 flex-1 min-h-0 grid list-none content-start gap-0.5 overflow-y-auto p-1.5">{services.map((item) => {
+            <ul className="service-list relative m-0 flex-1 min-h-0 grid list-none content-start gap-0.5 overflow-y-auto p-1.5"><ActivePill as="li" watch={`${node.id}:${services.length}`} selector="[aria-pressed=true]" className="rounded-xl bg-accent/16" />{services.map((item) => {
               const errors = errorsOf(item.id);
-              return <li key={item.id}><button type="button" className="service-row grid w-full grid-cols-[1fr_auto] gap-x-2 gap-y-px rounded-xl px-3 py-2 text-left hover:bg-glass-hover aria-pressed:bg-accent/16" aria-pressed={node.id === item.id} onClick={() => setSelected(item.id)}>
+              return <li key={item.id}><button type="button" className="service-row grid w-full grid-cols-[1fr_auto] gap-x-2 gap-y-px rounded-xl px-3 py-2 text-left transition-colors hover:bg-glass-hover" aria-pressed={node.id === item.id} onClick={() => setSelected(item.id)}>
                 <span className="service-name text-[13px] font-semibold wrap-anywhere">{item.name}</span>{" "}
                 <span className="service-type self-center text-[10px] font-bold tracking-wider text-faint uppercase">{item.type}</span>{" "}
                 <span className="service-meta col-span-full text-[11.5px] text-muted">{callersOf(item.id).length} in · {calleesOf(item.id).length} out{errors > 0 && <span className="service-errors text-danger-fg"> · {formatCount(errors, "error")}</span>}</span>

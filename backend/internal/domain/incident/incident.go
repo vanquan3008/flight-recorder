@@ -28,6 +28,7 @@ type Incident struct {
 	FirstSeenAt     time.Time `json:"first_seen_at"`
 	LastSeenAt      time.Time `json:"last_seen_at"`
 	OccurrenceCount int64     `json:"occurrence_count"`
+	Assignee        *Person   `json:"assignee,omitempty"`
 }
 
 type Filter struct {
@@ -35,11 +36,14 @@ type Filter struct {
 	Service       string
 	Severity      string
 	Status        string
-	From          time.Time
-	To            time.Time
-	Before        time.Time
-	CursorID      string
-	Limit         int
+	// AssigneeID keeps one person's incidents; Unassigned keeps those nobody owns.
+	AssigneeID string
+	Unassigned bool
+	From       time.Time
+	To         time.Time
+	Before     time.Time
+	CursorID   string
+	Limit      int
 }
 
 type Occurrence struct {
@@ -112,7 +116,22 @@ func Candidate(event telemetry.Event) bool {
 	return strings.Contains(severity, "ERROR") || strings.Contains(severity, "FATAL")
 }
 
+// Error types of the events TracePilot's own detectors record.
+const (
+	BaselineErrorType = "OBSERVABILITY_ANOMALY"
+	AlertErrorType    = "ALERT_RULE"
+)
+
+// Detected reports whether a detector wrote the event. Ingested events always carry a signal.
+func Detected(event telemetry.Event) bool {
+	return event.Signal == "" && event.Type == telemetry.EventCustom &&
+		(event.ErrorType == BaselineErrorType || event.ErrorType == AlertErrorType)
+}
+
 func Title(event telemetry.Event) string {
+	if event.ErrorType == AlertErrorType && Detected(event) {
+		return event.ServiceName + ": " + event.Operation // the rule's name
+	}
 	if event.Operation != "" {
 		return event.ServiceName + " " + event.Operation + " failed"
 	}

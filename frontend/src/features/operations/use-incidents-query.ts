@@ -6,6 +6,7 @@ type IncidentFilters = {
   service?: string;
   severity?: string;
   status?: string;
+  assignee?: string;
   from: string;
   to: string;
 };
@@ -16,6 +17,7 @@ export function useIncidentsQuery(filters: IncidentFilters) {
     service: filters.service || undefined,
     severity: filters.severity || undefined,
     status: filters.status || undefined,
+    assignee: filters.assignee || undefined,
     from: filters.from,
     to: filters.to,
   })}`;

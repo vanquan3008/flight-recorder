@@ -293,6 +293,80 @@ func (q *Queries) LockWebhook(ctx context.Context, arg LockWebhookParams) (LockW
 	return i, err
 }
 
+const lockWebhookDelivery = `-- name: LockWebhookDelivery :one
+SELECT delivery.status, delivery.event_type, webhook.enabled
+FROM webhook_deliveries AS delivery
+JOIN webhooks AS webhook ON webhook.project_id = delivery.project_id AND webhook.id = delivery.webhook_id
+WHERE delivery.project_id = $1 AND delivery.webhook_id = $2 AND delivery.id = $3
+FOR UPDATE OF delivery
+`
+
+type LockWebhookDeliveryParams struct {
+	ProjectID string
+	WebhookID string
+	ID        string
+}
+
+type LockWebhookDeliveryRow struct {
+	Status    string
+	EventType string
+	Enabled   bool
+}
+
+func (q *Queries) LockWebhookDelivery(ctx context.Context, arg LockWebhookDeliveryParams) (LockWebhookDeliveryRow, error) {
+	row := q.db.QueryRow(ctx, lockWebhookDelivery, arg.ProjectID, arg.WebhookID, arg.ID)
+	var i LockWebhookDeliveryRow
+	err := row.Scan(&i.Status, &i.EventType, &i.Enabled)
+	return i, err
+}
+
+const requeueWebhookDelivery = `-- name: RequeueWebhookDelivery :one
+UPDATE webhook_deliveries
+SET status = 'pending', max_attempts = attempt + 3, next_attempt_at = now(), updated_at = now()
+WHERE project_id = $1 AND webhook_id = $2 AND id = $3
+RETURNING id, webhook_id, event_type, status, attempt, max_attempts, http_status,
+          COALESCE(last_error, '')::text AS last_error, next_attempt_at, created_at
+`
+
+type RequeueWebhookDeliveryParams struct {
+	ProjectID string
+	WebhookID string
+	ID        string
+}
+
+type RequeueWebhookDeliveryRow struct {
+	ID            string
+	WebhookID     string
+	EventType     string
+	Status        string
+	Attempt       int32
+	MaxAttempts   int32
+	HTTPStatus    *int32
+	LastError     string
+	NextAttemptAt time.Time
+	CreatedAt     time.Time
+}
+
+// Gives a finished delivery another round of attempts. The attempt number keeps growing: it fences
+// leases, so starting over would let a late outcome of an old attempt pass for the new one.
+func (q *Queries) RequeueWebhookDelivery(ctx context.Context, arg RequeueWebhookDeliveryParams) (RequeueWebhookDeliveryRow, error) {
+	row := q.db.QueryRow(ctx, requeueWebhookDelivery, arg.ProjectID, arg.WebhookID, arg.ID)
+	var i RequeueWebhookDeliveryRow
+	err := row.Scan(
+		&i.ID,
+		&i.WebhookID,
+		&i.EventType,
+		&i.Status,
+		&i.Attempt,
+		&i.MaxAttempts,
+		&i.HTTPStatus,
+		&i.LastError,
+		&i.NextAttemptAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const rotateWebhookSecret = `-- name: RotateWebhookSecret :execrows
 UPDATE webhooks SET secret = $1, updated_at = now()
 WHERE project_id = $2 AND id = $3

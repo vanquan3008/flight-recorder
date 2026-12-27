@@ -30,6 +30,7 @@ const (
 	BodyList // {"data": [T]}
 	BodyEmpty
 	BodyEventStream
+	BodyFile // NDJSON or CSV
 )
 
 type Body struct {
@@ -37,9 +38,12 @@ type Body struct {
 	Type reflect.Type
 }
 
-func Object[T any]() Body         { return Body{Kind: BodyObject, Type: reflect.TypeFor[T]()} }
-func Page[T any]() Body           { return Body{Kind: BodyPage, Type: reflect.TypeFor[T]()} }
-func List[T any]() Body           { return Body{Kind: BodyList, Type: reflect.TypeFor[T]()} }
-func Empty() Body                 { return Body{Kind: BodyEmpty} }
+func Object[T any]() Body { return Body{Kind: BodyObject, Type: reflect.TypeFor[T]()} }
+func Page[T any]() Body   { return Body{Kind: BodyPage, Type: reflect.TypeFor[T]()} }
+func List[T any]() Body   { return Body{Kind: BodyList, Type: reflect.TypeFor[T]()} }
+func Empty() Body         { return Body{Kind: BodyEmpty} }
+
+// File is a download in the format the request chose.
+func File() Body                  { return Body{Kind: BodyFile} }
 func EventStream() Body           { return Body{Kind: BodyEventStream} }
 func TypeOf[T any]() reflect.Type { return reflect.TypeFor[T]() }

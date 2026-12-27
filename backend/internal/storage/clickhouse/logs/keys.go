@@ -54,13 +54,13 @@ func (store *Logs) pageKeys(ctx context.Context, projectID string, filter query.
 	}
 }
 
-// inKeys matches exactly these logs through the sort key.
+// inKeys matches exactly these logs through the sort key. The keys travel as one array: ClickHouse
+// analyzes a parameter per key about ten times slower than it reads a full page.
 func inKeys(keys []logKey, parameters map[string]string) string {
-	terms := make([]string, len(keys))
+	list := make([]string, len(keys))
 	for index, key := range keys {
-		at, id := "at_"+strconv.Itoa(index), "event_"+strconv.Itoa(index)
-		parameters[at], parameters[id] = client.Time(key.OccurredAt), key.ID
-		terms[index] = "({" + at + ":DateTime64(9, 'UTC')}, {" + id + ":UUID})"
+		list[index] = "('" + client.Time(key.OccurredAt) + "','" + key.ID + "')"
 	}
-	return "(occurred_at, event_id) IN (" + strings.Join(terms, ", ") + ")"
+	parameters["keys"] = "[" + strings.Join(list, ",") + "]"
+	return "(occurred_at, event_id) IN {keys:Array(Tuple(DateTime64(9, 'UTC'), UUID))}"
 }

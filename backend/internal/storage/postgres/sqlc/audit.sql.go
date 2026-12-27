@@ -55,18 +55,26 @@ SELECT id, project_id, actor_user_id, action, target_type, target_id, detail, cr
        COALESCE(user_agent, '')::text AS user_agent
 FROM audit_events
 WHERE project_id = $1
-  AND ($2::timestamptz IS NULL
-       OR created_at < $2
-       OR (created_at = $2 AND id < $3::uuid))
+  AND ($2::text IS NULL OR starts_with(action, $2))
+  AND ($3::uuid IS NULL OR actor_user_id = $3)
+  AND ($4::timestamptz IS NULL OR created_at >= $4)
+  AND ($5::timestamptz IS NULL OR created_at <= $5)
+  AND ($6::timestamptz IS NULL
+       OR created_at < $6
+       OR (created_at = $6 AND id < $7::uuid))
 ORDER BY created_at DESC, id DESC
-LIMIT $4::integer
+LIMIT $8::integer
 `
 
 type ListAuditEventsParams struct {
-	ProjectID *string
-	Before    *time.Time
-	CursorID  *string
-	RowLimit  int32
+	ProjectID   *string
+	Action      *string
+	ActorUserID *string
+	FromTime    *time.Time
+	ToTime      *time.Time
+	Before      *time.Time
+	CursorID    *string
+	RowLimit    int32
 }
 
 type ListAuditEventsRow struct {
@@ -86,6 +94,10 @@ type ListAuditEventsRow struct {
 func (q *Queries) ListAuditEvents(ctx context.Context, arg ListAuditEventsParams) ([]ListAuditEventsRow, error) {
 	rows, err := q.db.Query(ctx, listAuditEvents,
 		arg.ProjectID,
+		arg.Action,
+		arg.ActorUserID,
+		arg.FromTime,
+		arg.ToTime,
 		arg.Before,
 		arg.CursorID,
 		arg.RowLimit,
@@ -126,17 +138,25 @@ SELECT id, actor_user_id, action, target_type, target_id, detail, created_at,
        COALESCE(user_agent, '')::text AS user_agent
 FROM audit_events
 WHERE project_id IS NULL
-  AND ($1::timestamptz IS NULL
-       OR created_at < $1
-       OR (created_at = $1 AND id < $2::uuid))
+  AND ($1::text IS NULL OR starts_with(action, $1))
+  AND ($2::uuid IS NULL OR actor_user_id = $2)
+  AND ($3::timestamptz IS NULL OR created_at >= $3)
+  AND ($4::timestamptz IS NULL OR created_at <= $4)
+  AND ($5::timestamptz IS NULL
+       OR created_at < $5
+       OR (created_at = $5 AND id < $6::uuid))
 ORDER BY created_at DESC, id DESC
-LIMIT $3::integer
+LIMIT $7::integer
 `
 
 type ListPlatformAuditEventsParams struct {
-	Before   *time.Time
-	CursorID *string
-	RowLimit int32
+	Action      *string
+	ActorUserID *string
+	FromTime    *time.Time
+	ToTime      *time.Time
+	Before      *time.Time
+	CursorID    *string
+	RowLimit    int32
 }
 
 type ListPlatformAuditEventsRow struct {
@@ -155,7 +175,15 @@ type ListPlatformAuditEventsRow struct {
 // Changes that belong to no project, such as account administration, for the super administrator.
 // The project index serves it: its rows with a NULL project_id are in created_at order.
 func (q *Queries) ListPlatformAuditEvents(ctx context.Context, arg ListPlatformAuditEventsParams) ([]ListPlatformAuditEventsRow, error) {
-	rows, err := q.db.Query(ctx, listPlatformAuditEvents, arg.Before, arg.CursorID, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listPlatformAuditEvents,
+		arg.Action,
+		arg.ActorUserID,
+		arg.FromTime,
+		arg.ToTime,
+		arg.Before,
+		arg.CursorID,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

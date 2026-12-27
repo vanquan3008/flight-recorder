@@ -38,8 +38,19 @@ func WriteInvalidQuery(w http.ResponseWriter, cause error) {
 	WriteAPIError(w, http.StatusBadRequest, "INVALID_QUERY", cause.Error())
 }
 
+// StatusClientClosedRequest is what access logs and metrics record when the client left before the
+// answer. It is no server error: a closed tab must not raise the error rate.
+const StatusClientClosedRequest = 499
+
 // WriteInternalErrorContext logs the underlying cause with context and answers with a generic 500 or 504.
 func WriteInternalErrorContext(ctx context.Context, w http.ResponseWriter, logger *slog.Logger, operation string, cause error) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		if logger != nil {
+			logger.DebugContext(ctx, operation, "outcome", "the client closed the request", "error", cause)
+		}
+		w.WriteHeader(StatusClientClosedRequest)
+		return
+	}
 	if logger != nil {
 		reqID := w.Header().Get(RequestIDHeader)
 		if reqID != "" {

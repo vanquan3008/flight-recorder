@@ -2,6 +2,7 @@ import { CalendarRange, RefreshCw } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { pad } from "./formatters";
+import { ActivePill, popoverMotion, usePresence } from "./motion";
 
 const durations = { "15m": 15 * 60_000, "1h": 60 * 60_000, "24h": 24 * 60 * 60_000, "7d": 7 * 24 * 60 * 60_000 };
 type Range = keyof typeof durations;
@@ -74,6 +75,8 @@ export function TimeWindowFilter({
   to?: string;
 }) {
   const [customOpen, setCustomOpen] = useState(false);
+  const { mounted, closing } = usePresence(customOpen);
+  const [turns, setTurns] = useState(0);
   const [customFrom, setCustomFrom] = useState(() => toLocalDateTimeInput(from));
   const [customTo, setCustomTo] = useState(() => toLocalDateTimeInput(to));
   const [customError, setCustomError] = useState("");
@@ -102,11 +105,12 @@ export function TimeWindowFilter({
   return (
     <div className="time-filter relative flex flex-wrap items-center gap-2" title={from && to && range !== "any" ? `${new Date(from).toLocaleString()} – ${new Date(to).toLocaleString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone})` : undefined}>
       <span className="time-filter-label sr-only" aria-hidden="true">Time range</span>
-      <fieldset className="segmented inline-flex min-w-0 gap-0.5 rounded-lg border border-glass-field-edge bg-glass-field p-0.75 m-0" aria-label="Time range">
+      <fieldset className="segmented relative inline-flex min-w-0 gap-0.5 rounded-lg border border-glass-field-edge bg-glass-field p-0.75 m-0" aria-label="Time range">
+        <ActivePill watch={customOpen ? "custom" : range} />
         {shown.map(([value, text, name]) => (
-          <label className="segment relative inline-flex cursor-pointer" key={value}>
+          <label className="segment relative inline-flex cursor-pointer" key={value} data-active={range === value && !customOpen}>
             <input className="peer absolute inset-0 size-full cursor-pointer opacity-0" type="radio" name="time-range" value={value} checked={range === value} aria-label={name} onChange={() => { setCustomOpen(false); select(value); }} />
-            <span className="rounded-md px-2.5 py-1 text-xs font-semibold leading-snug text-muted peer-checked:bg-btn peer-checked:text-btn-text peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-accent">{text}</span>
+            <span className="rounded-md px-2.5 py-1 text-xs font-semibold leading-snug text-muted transition-colors in-data-[active=true]:text-btn-text hover:text-text in-data-[active=true]:hover:text-btn-text peer-focus-visible:outline-2 peer-focus-visible:outline-accent">{text}</span>
           </label>
         ))}
         <button
@@ -114,19 +118,20 @@ export function TimeWindowFilter({
           onClick={toggleCustom}
           aria-label="Custom time range"
           aria-expanded={customOpen}
-          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold leading-snug transition-colors cursor-pointer ${
-            range === "custom" || customOpen ? "bg-btn text-btn-text shadow-sm" : "text-muted hover:text-text"
+          data-active={range === "custom" || customOpen}
+          className={`relative inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold leading-snug transition-colors cursor-pointer ${
+            range === "custom" || customOpen ? "text-btn-text" : "text-muted hover:text-text"
           }`}
         >
           <CalendarRange size={12} aria-hidden="true" />
           <span>Custom</span>
         </button>
       </fieldset>
-      <button type="button" className="refresh inline-flex items-center gap-1.5 rounded-lg border border-glass-field-edge bg-glass-field px-3 py-1.25 text-xs font-semibold hover:bg-glass-field-focus cursor-pointer" aria-label="Refresh window" onClick={() => select(range)}>
-        <RefreshCw size={13} aria-hidden="true" /> Refresh
+      <button type="button" className="refresh group inline-flex items-center gap-1.5 rounded-lg border border-glass-field-edge bg-glass-field px-3 py-1.25 text-xs font-semibold hover:bg-glass-field-focus cursor-pointer" aria-label="Refresh window" onClick={() => { setTurns(turns + 1); select(range); }}>
+        <RefreshCw size={13} aria-hidden="true" className="transition-[rotate] duration-500 ease-enter" style={{ rotate: `${turns * 360}deg` }} /> Refresh
       </button>
-      {customOpen && (
-        <form onSubmit={applyCustom} className="absolute right-0 top-full z-40 mt-2 grid w-72 gap-2.5 rounded-2xl border border-glass-edge bg-surface-solid p-3.5 shadow-xl">
+      {mounted && (
+        <form {...closing} onSubmit={applyCustom} className={`${popoverMotion(closing)} origin-top-right absolute right-0 top-full z-40 mt-2 grid w-72 gap-2.5 rounded-2xl border border-glass-edge bg-surface-solid p-3.5 shadow-xl`}>
           <div className="flex items-center justify-between">
             <strong className="text-xs font-semibold text-text">Custom window</strong>
             <button type="button" onClick={() => setCustomOpen(false)} className="text-[11px] text-muted hover:text-text cursor-pointer">Close</button>

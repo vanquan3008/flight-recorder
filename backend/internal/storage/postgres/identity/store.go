@@ -56,7 +56,7 @@ func userFrom(row sqlcstore.User) auth.User {
 	return auth.User{
 		ID: row.ID, Email: row.Email, DisplayName: row.DisplayName, PlatformAdmin: row.PlatformAdmin,
 		MustChangePassword: row.MustChangePassword, DisabledAt: row.DisabledAt, CreatedAt: row.CreatedAt, LastLoginAt: row.LastLoginAt,
-		TokensValidAfter: row.TokensValidAfter,
+		TokensValidAfter: row.TokensValidAfter, MFAEnabled: row.TotpEnabledAt != nil,
 	}
 }
 

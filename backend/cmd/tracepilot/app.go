@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/vanquan3008/tracepilot/internal/application/alerting"
 	"github.com/vanquan3008/tracepilot/internal/application/intelligence"
 	"github.com/vanquan3008/tracepilot/internal/application/live"
 	"github.com/vanquan3008/tracepilot/internal/application/notification"
@@ -56,6 +57,7 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 	// 1. Export PostgreSQL and ClickHouse pool saturation gauges.
 	selfMetrics.WatchPool(database.PoolSnapshot)
 	selfMetrics.WatchClickHousePool(telemetryStore.PoolStats)
+	selfMetrics.WatchBackups(database.BackupHeartbeats)
 
 	// 2. Initialize optional request replay and shared cache before token/scope consumers.
 	replayService, err := buildReplaySubsystem(ctx, cfg, database, logger)
@@ -80,7 +82,8 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 	}, scopes, selfMetrics)
 	tokens := auth.NewCachedTokenSource(database, cfg.Cache.EffectiveTokenTTL(), cfg.Cache.EffectiveTokenLimit()).
 		WithByteCache(server.cache).
-		WithObserver(selfMetrics)
+		WithObserver(selfMetrics).
+		WithUsage(database)
 	otlpServer := ingestotlp.NewServer(cfg, buildOTLPReceiver(cfg, server.events, server.points, selfMetrics, tokens, scopes))
 	streamHub := live.NewHub(selfMetrics.ObserveLiveDropped)
 	server.events.SetOnPersist(streamHub.BroadcastEvents)
@@ -109,6 +112,8 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 			Traces: queries, Logs: queries, Services: queries, Insights: queries, Performance: queries,
 			Incidents: database, IncidentTimeline: queries, IncidentAnalysis: queries, Webhooks: database,
 			Issues: database, IssueEvents: queries,
+			Exports: database,
+			Alerts:  database, AlertPreview: alerting.NewPreviewer(telemetryStore, policies, time.Now),
 		},
 		TokenInvalidator: tokens,
 		ScopeInvalidator: scopes,
@@ -120,6 +125,9 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 	}
 	if webhooks != nil {
 		dependencies.WebhookTester = webhooks
+	}
+	if counter, shared := server.cache.(cache.Counter); shared {
+		dependencies.RateCounter = counter
 	}
 
 	// 7. Register critical network listeners and resilient background workers for supervision.

@@ -1,12 +1,13 @@
-import { CreateForm, FormError, InlineConfirm } from "../form-parts";
+import { CreateForm, FormError } from "../form-parts";
 import { secondaryButtonClass } from "../../../shared/ui/styles";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useAuth } from "../../../shared/session";
-import { api, APIError, pageItems, queryString, usePagedQuery } from "../../../shared/api";
-import { Badge, Empty, PagedTable, Panel, formatTime } from "../../../shared/ui";
+import { api, APIError, pageItems, usePagedQuery } from "../../../shared/api";
+import { InlineConfirm, Badge, Empty, PagedTable, Panel } from "../../../shared/ui";
 import { SecretNotice } from "../secret-notice";
-import type { Webhook, WebhookDelivery, WebhookTestResult } from "./types";
+import { Deliveries } from "./deliveries";
+import type { Webhook, WebhookTestResult } from "./types";
 
 type Actions = { webhook: Webhook; selected: boolean; editing: boolean; busy: boolean; onSelect: (id: string) => void; onTest: () => void; onEdit: () => void; onToggle: () => void; onRotate: () => void; onDelete: () => void };
 
@@ -131,23 +132,4 @@ function HookActions({ webhook, selected, editing, busy, onSelect, onTest, onEdi
     <button className={`button-secondary ${secondaryButtonClass}`} disabled={busy} onClick={onRotate} aria-label={`Rotate secret for ${webhook.name}`}>Rotate secret</button>
     <InlineConfirm confirming={false} label="Delete" confirmLabel="Confirm delete" ariaLabel={`Delete ${webhook.name}`} onStart={() => setConfirming(true)} onConfirm={onDelete} onCancel={() => setConfirming(false)} />
   </span>;
-}
-
-const deliveryStatuses = ["", "succeeded", "pending", "sending", "failed"] as const;
-
-function Deliveries({ webhook }: { webhook: Webhook }) {
-  const { credential } = useAuth();
-  const [status, setStatus] = useState<string>("");
-  const path = `/api/v1/webhooks/${webhook.id}/deliveries?${queryString({ limit: "50", status: status || undefined })}`;
-  const query = usePagedQuery<WebhookDelivery>(["settings-deliveries", webhook.id, status], path, credential);
-  const rows = pageItems(query.data?.pages);
-  return <Panel title={`Delivery history · ${webhook.name}`} meta={<div className="flex items-center gap-2.5">
-    <select aria-label="Filter deliveries by status" value={status} onChange={(e) => setStatus(e.target.value)} className="rounded-lg border border-glass-field-edge bg-glass-field px-2 py-1 text-xs text-text">
-      {deliveryStatuses.map((s) => <option key={s || "all"} value={s}>{s || "All statuses"}</option>)}
-    </select>
-    <span>{rows.length} loaded</span>
-  </div>}>
-    <PagedTable query={query} rowKeys={rows.map((row) => row.id)} empty="No deliveries yet. An attempt is recorded each time an incident opens." headers={["Created", "Event", "Status", "Attempt", "HTTP", "Next attempt", "Last error"]}
-      rows={rows.map((row) => [formatTime(row.created_at), row.event_type, <Badge value={row.status} />, `${row.attempt}/${row.max_attempts}`, row.http_status ?? "—", formatTime(row.next_attempt_at), row.last_error || "—"])} />
-  </Panel>;
 }

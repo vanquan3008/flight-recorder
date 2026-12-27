@@ -1,3 +1,7 @@
+import type { Person } from "./incident-activity";
+
+export type { IncidentActivity, Person } from "./incident-activity";
+
 export interface Page<T> { data: T[]; next_cursor?: string }
 
 export type PerformanceStats = {
@@ -95,6 +99,7 @@ export type Incident = {
   first_seen_at: string;
   last_seen_at: string;
   occurrence_count: number;
+  assignee?: Person;
 };
 
 export type Issue = {

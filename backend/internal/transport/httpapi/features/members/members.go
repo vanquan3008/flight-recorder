@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
@@ -15,6 +16,7 @@ import (
 )
 
 type Backend interface {
+	api.ExportRecorder
 	GetUserByEmail(context.Context, string) (auth.User, error)
 	ListMembers(context.Context, string) ([]auth.Member, error)
 	AddMember(ctx context.Context, projectID, userID, role string, actor auth.Actor) error
@@ -44,7 +46,8 @@ func (handler *Handler) Routes() []api.Route {
 		{Path: "/api/v1/projects/{projectID}/members", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"projects", "members"}, OperationID: "addProjectMember", RequestBody: true, Handler: handler.add, Request: openapi.TypeOf[addMemberRequest](), Response: openapi.Object[auth.Member]()},
 		{Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodPatch, Scope: auth.ScopeAdmin, Tags: []string{"projects", "members"}, OperationID: "changeProjectMemberRole", RequestBody: true, SuccessStatus: http.StatusOK, Handler: handler.changeRole, Request: openapi.TypeOf[changeMemberRoleRequest](), Response: openapi.Object[memberRoleResponse]()},
 		{Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodDelete, Scope: auth.ScopeWrite, Tags: []string{"projects", "members"}, OperationID: "removeProjectMember", Handler: handler.remove, Response: openapi.Empty()},
-		{Path: "/api/v1/audit-events", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"audit"}, OperationID: "listAuditEvents", Query: []string{"Limit", "Cursor"}, Handler: handler.listAuditEvents, Response: openapi.Page[auth.AuditEvent]()},
+		{Path: "/api/v1/audit-events", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"audit"}, OperationID: "listAuditEvents", Query: slices.Concat([]string{"Limit", "Cursor"}, api.AuditParameters), Handler: handler.listAuditEvents, Response: openapi.Page[auth.AuditEvent]()},
+		{Path: "/api/v1/audit-events/export", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"audit"}, OperationID: "exportAuditEvents", Query: slices.Concat(api.ExportParameters, api.AuditParameters), Handler: handler.exportAuditEvents, Response: openapi.File(), Export: true},
 	}
 }
 
@@ -70,6 +73,10 @@ func (handler *Handler) list(responseWriter http.ResponseWriter, request *http.R
 	if handler.errors.Identity(responseWriter, request, "list members", listError) {
 		return
 	}
+	// Whether a person uses two-step sign-in is for them and the administrator, not for every project owner.
+	for index := range members {
+		members[index].User.MFAEnabled = false
+	}
 	render.WriteJSON(responseWriter, http.StatusOK, map[string]any{"data": members})
 }
 
@@ -93,6 +100,7 @@ func (handler *Handler) add(responseWriter http.ResponseWriter, request *http.Re
 		return
 	}
 	handler.roles.ForgetRole(principal.ProjectID, user.ID)
+	user.MFAEnabled = false
 	render.WriteJSON(responseWriter, http.StatusCreated, auth.Member{User: user, Role: payload.Role, CreatedAt: time.Now().UTC()})
 }
 
@@ -136,13 +144,17 @@ func (handler *Handler) remove(responseWriter http.ResponseWriter, request *http
 }
 
 func (handler *Handler) listAuditEvents(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
-	api.ListPage(responseWriter, request, func(page api.Page) ([]auth.AuditEvent, error) {
-		return handler.backend.ListAuditEvents(request.Context(), principal.ProjectID, auth.AuditFilter{Before: page.Before, CursorID: page.CursorID, Limit: page.Limit})
-	}, func(event auth.AuditEvent) render.PageCursor {
-		return render.PageCursor{At: event.CreatedAt, ID: event.ID}
-	}, func(listError error) {
-		handler.errors.Identity(responseWriter, request, "list audit events", listError)
-	})
+	handler.errors.ListAudit(responseWriter, request, handler.audit(principal))
+}
+
+func (handler *Handler) exportAuditEvents(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
+	handler.errors.ExportAudit(responseWriter, request, principal.ProjectID, principal.Actor(), handler.backend, handler.audit(principal))
+}
+
+func (handler *Handler) audit(principal auth.Principal) api.AuditReader {
+	return func(ctx context.Context, filter auth.AuditFilter) ([]auth.AuditEvent, error) {
+		return handler.backend.ListAuditEvents(ctx, principal.ProjectID, filter)
+	}
 }
 
 // allowedRole answers 400 for an unknown role and 403 for a role the caller cannot grant.

@@ -3,12 +3,15 @@ import { useEffect, useRef } from "react";
 import type { LogRecord } from "../../shared/types";
 import { LogRow, requestColumns } from "./log-row";
 
-type Props = { logs: LogRecord[]; expanded: boolean; hasMore: boolean; loading: boolean; limitReached?: boolean; onLoadMore: () => unknown };
+type Props = { logs: LogRecord[]; expanded: boolean; hasMore: boolean; loading: boolean; /** Logs at the top that came from Live tail. */ liveCount?: number; limitReached?: boolean; onLoadMore: () => unknown };
 const heading = "sticky top-0 z-10 border-b border-line bg-surface-solid px-3 py-3 text-left text-[10px] font-semibold tracking-wider text-muted uppercase";
 
-export function LogTable({ logs, expanded, hasMore, loading, limitReached, onLoadMore }: Props) {
+export function LogTable({ logs, expanded, hasMore, loading, liveCount = 0, limitReached, onLoadMore }: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLTableRowElement>(null);
+  // Logs that arrive after the table opened light up once.
+  const opened = useRef(false);
+  useEffect(() => { opened.current = true; }, []);
   useEffect(() => {
     if (!hasMore || loading || !sentinel.current || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver((entries) => {
@@ -33,7 +36,7 @@ export function LogTable({ logs, expanded, hasMore, loading, limitReached, onLoa
         <th scope="col" className={heading}><span className="sr-only">Copy</span></th>
       </tr></thead>
       <tbody className="max-md:block">
-        {logs.map((log) => <LogRow key={log.event_id} log={log} forceOpen={expanded} />)}
+        {logs.map((log, index) => <LogRow key={log.event_id} log={log} forceOpen={expanded} fresh={opened.current && index < liveCount} />)}
         {hasMore && <tr ref={sentinel} className="border-t border-line-soft max-md:block"><td colSpan={7} className="px-4 py-4 text-center text-xs text-muted max-md:block">
           <button type="button" disabled={loading} onClick={() => void onLoadMore()} className="inline-flex items-center gap-2 rounded-lg border border-line bg-glass-field px-3 py-1.5 text-[11px] font-medium hover:bg-hover">
             {loading ? <><LoaderCircle size={13} className="animate-spin" aria-hidden="true" />Loading more logs…</> : "Load more logs"}

@@ -1,0 +1,102 @@
+/*
+ * Motion. One set of durations and curves for the whole console. Animations move only `transform`,
+ * `opacity` and `clip-path`, stay under 300ms, and play when something appears, never when data refreshes.
+ * base.css turns all of it off for people who ask for reduced motion.
+ */
+@theme {
+  --default-transition-duration: 160ms;
+  --default-transition-timing-function: var(--ease-standard);
+  --ease-standard: cubic-bezier(.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(.16, 1, .3, 1);
+  --ease-exit: cubic-bezier(.4, 0, 1, 1);
+
+  /* Entrances fill backwards only: a filled `transform` would keep a stacking context after it ends. */
+  --animate-appear: appear 240ms var(--ease-enter) backwards;
+  --animate-fade-in: fade-in 160ms ease-out backwards;
+  --animate-fade-out: fade-out 140ms ease-in both;
+  --animate-pop-in: pop-in 180ms var(--ease-enter) backwards;
+  --animate-pop-out: pop-out 120ms var(--ease-exit) both;
+  --animate-sheet-up: sheet-up 280ms var(--ease-enter) backwards;
+  --animate-sheet-down: sheet-down 160ms var(--ease-exit) both;
+  --animate-panel-in: panel-in 240ms var(--ease-enter) backwards;
+  --animate-draw: draw 700ms var(--ease-standard) backwards;
+  --animate-grow-up: grow-up 420ms var(--ease-enter) backwards;
+  --animate-grow-right: grow-right 480ms var(--ease-enter) backwards;
+  --animate-fresh: fresh 1.4s ease-out backwards;
+  --animate-graph-flow: graph-flow .9s linear infinite;
+
+  @keyframes appear { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes fade-in { from { opacity: 0; } }
+  @keyframes fade-out { to { opacity: 0; } }
+  @keyframes pop-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+  @keyframes pop-out { to { opacity: 0; transform: translateY(-4px) scale(.98); } }
+  @keyframes sheet-up { from { transform: translateY(100%); } }
+  @keyframes sheet-down { to { transform: translateY(100%); } }
+  @keyframes panel-in { from { opacity: 0; transform: translateX(16px); } }
+  /* For paths with pathLength={1}. The dash exists only while the line is drawn. */
+  @keyframes draw { from { stroke-dasharray: 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1; stroke-dashoffset: 0; } }
+  @keyframes grow-up { from { transform: scaleY(0); } }
+  @keyframes grow-right { from { transform: scaleX(0); } }
+  @keyframes fresh { from { background-color: color-mix(in srgb, var(--accent) 20%, transparent); } }
+  @keyframes graph-flow { to { stroke-dashoffset: -14; } }
+}
+
+@layer components {
+  /* A page rises in once, when it opens. */
+  .page-flow > * { animation: appear 240ms var(--ease-enter) backwards; }
+
+  /* Cards in a row follow each other in; the delay stops growing after the sixth. */
+  .stagger > * { animation: appear 280ms var(--ease-enter) backwards; animation-delay: calc(min(var(--stagger, 0), 5) * 35ms); }
+  .stagger > :nth-child(2) { --stagger: 1; }
+  .stagger > :nth-child(3) { --stagger: 2; }
+  .stagger > :nth-child(4) { --stagger: 3; }
+  .stagger > :nth-child(5) { --stagger: 4; }
+  .stagger > :nth-child(n + 6) { --stagger: 5; }
+
+  /* Placeholders wait a moment, so a fast answer never flashes them. The sheen is a moving layer, not a repaint. */
+  .loading, .performance-skeleton { animation: appear 240ms var(--ease-enter) 100ms backwards; }
+  .sk { position: relative; display: block; overflow: hidden; height: .75rem; border-radius: .375rem; background: color-mix(in srgb, var(--text) 8%, transparent); }
+  .sk::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 9%, transparent), transparent); animation: sheen 1.5s ease-in-out infinite; }
+
+  /* Earlier results stay readable while new ones load. They dim only if that takes a moment. */
+  .stale { position: relative; transition: opacity 160ms ease-out; }
+  .stale[aria-busy="true"] { opacity: .55; transition-delay: 120ms; }
+  /* A cover blocks clicks. `pointer-events: none` is inherited, so it would restyle every row underneath. */
+  .stale[aria-busy="true"]::after { content: ""; position: absolute; inset: 0; z-index: 20; }
+
+  .fetch-progress { position: absolute; inset: auto 0 -1px; height: 2px; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 200ms ease-out; }
+  .fetch-progress[data-busy="true"] { opacity: 1; transition-delay: 180ms; }
+  .fetch-progress[data-busy="true"]::after { content: ""; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: progress 1.1s ease-in-out infinite; }
+
+  /* The sidebar changes width at once and the content slides into place, instead of a new layout every frame. */
+  .sidebar-collapsing #content { animation: slide-from-right 240ms var(--ease-enter) backwards; }
+  .sidebar-expanding #content { animation: slide-from-left 240ms var(--ease-enter) backwards; }
+  .sidebar-expanding > nav { animation: unfold 240ms var(--ease-enter) backwards; }
+}
+
+@keyframes sheen { to { transform: translateX(100%); } }
+@keyframes progress { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@keyframes slide-from-right { from { transform: translateX(152px); } }
+@keyframes slide-from-left { from { transform: translateX(-152px); } }
+@keyframes unfold { from { clip-path: inset(0 152px 0 0); } to { clip-path: inset(0); } }
+
+/* The search dialog also animates on the way out, where the browser supports it. */
+dialog { opacity: 0; transform: translateY(-8px) scale(.98); transition: opacity 160ms ease-out, transform 200ms var(--ease-enter), overlay 160ms allow-discrete, display 160ms allow-discrete; }
+dialog::backdrop { opacity: 0; transition: opacity 160ms ease-out, overlay 160ms allow-discrete, display 160ms allow-discrete; }
+dialog[open], dialog[open]::backdrop { opacity: 1; transform: none; }
+@starting-style {
+  dialog[open] { opacity: 0; transform: translateY(-8px) scale(.98); }
+  dialog[open]::backdrop { opacity: 0; }
+}
+
+/* Disclosures open to their real height, where the browser can animate to it. */
+@supports (interpolate-size: allow-keywords) {
+  details { interpolate-size: allow-keywords; }
+  details::details-content { height: 0; overflow-y: clip; transition: height 200ms var(--ease-standard), content-visibility 200ms allow-discrete; }
+  details[open]::details-content { height: auto; }
+}
+
+.theme-switching, .theme-switching *, .theme-switching *::before, .theme-switching *::after { transition: none !important; }
+
+/* Light and dark cross-fade instead of every colour changing on its own. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }

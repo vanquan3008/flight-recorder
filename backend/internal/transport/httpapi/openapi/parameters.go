@@ -82,6 +82,21 @@ var parameterComponents = map[string]func() map[string]any{
 	"MaxDuration": func() map[string]any {
 		return queryParameter("maxDuration", "Longest span duration, for example 5s.", map[string]any{"type": "string", "example": "5s"})
 	},
+	"Assignee": func() map[string]any {
+		return queryParameter("assignee", "me, none, or the ID of the user who owns the incident.", stringSchema())
+	},
+	"ExportLimit": func() map[string]any {
+		return queryParameter("limit", "Most rows to export. A file with exactly this many rows may be cut short.", map[string]any{"type": "integer", "minimum": 1, "maximum": 50000, "default": 10000})
+	},
+	"ExportFormat": func() map[string]any {
+		return queryParameter("format", "File format.", map[string]any{"type": "string", "enum": []string{"ndjson", "csv"}, "default": "ndjson"})
+	},
+	"AuditAction": func() map[string]any {
+		return queryParameter("action", "Action, or the start of one: session. matches every sign-in entry.", map[string]any{"type": "string", "example": "ingest_token."})
+	},
+	"AuditActor": func() map[string]any {
+		return queryParameter("actor", "ID of the user who acted.", map[string]any{"type": "string", "format": "uuid"})
+	},
 	"ProjectHeader": func() map[string]any {
 		return map[string]any{"name": HeaderProjectID, "in": "header", "required": true, "description": "Project ID or slug the request reads or changes.", "schema": stringSchema()}
 	},

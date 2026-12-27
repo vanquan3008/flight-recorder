@@ -12,6 +12,8 @@ Lần đầu chạy dự án, hãy bắt đầu với [hướng dẫn cài đặ
 | Thử API | [Kiến trúc HTTP](FLOW.md#http-api-architecture) và [bộ request Postman](tracepilot.postman_collection.json) | Xác minh quyền truy cập đúng project và environment |
 | Đo hiệu năng | [Bài thực hành](#benchmark) và [kế hoạch đánh giá tải](#đánh-giá-tải) | Ghi lại phiên bản, cấu hình, dữ liệu đầu vào và kết quả từng lần đo |
 | Đánh giá MVP | [Tiêu chí phát hành](../README.md#mvp-scope-and-release-criteria) và [mẫu báo cáo kiểm thử](ROADMAP.md#release-evidence) | Ghi rõ phần đã đạt, chưa chạy và giới hạn còn lại |
+| Xử lý sự cố khi vận hành | [Sổ tay xử lý sự cố](RUNBOOK.md) và [sao lưu, khôi phục](../deploy/backup/README.md) | Mỗi cảnh báo có bước xác nhận, xử lý và kiểm tra lại |
+| Chuẩn bị cho doanh nghiệp lớn | [Checklist doanh nghiệp](ENTERPRISE.md) | Biết việc nào chặn mốc nào, và điều kiện để coi là xong |
 | Triển khai hoặc nâng cấp | [Triển khai](../README.md#production-deployment), [migration](../README.md#schema-migrations) và [phục hồi](../README.md#updates-and-recovery) | Kiểm tra dữ liệu sau khởi động lại và phục hồi |
 
 ## Ba phạm vi cấu hình

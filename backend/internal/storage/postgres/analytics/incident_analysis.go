@@ -10,67 +10,33 @@ import (
 
 	"github.com/vanquan3008/tracepilot/internal/config"
 	"github.com/vanquan3008/tracepilot/internal/domain/analysis"
+	"github.com/vanquan3008/tracepilot/internal/domain/incident"
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/incidents"
-	"github.com/vanquan3008/tracepilot/internal/storage/postgres/pgbatch"
 	sqlcstore "github.com/vanquan3008/tracepilot/internal/storage/postgres/sqlc"
 )
 
 const (
 	observabilityOperation = "observability baseline"
-	observabilityErrorType = "OBSERVABILITY_ANOMALY"
 	observabilityMessage   = "Telemetry deviated from its baseline"
 )
 
 // PersistObservabilityIncident atomically stores the detector's occurrence, incident, evidence
-// and outbox entry for one service. The detector's event exists only as that occurrence: its
-// fields are the incident's own, which timelines show for it.
+// and outbox entry for one service.
 func (store *AnalyticsStore) PersistObservabilityIncident(ctx context.Context, ingestion config.IngestionConfig, service string, end time.Time, evidence []analysis.Evidence) error {
-	eventID := telemetry.DeterministicID(end, "observability-detection", ingestion.ProjectID, ingestion.EnvironmentID, service)
-	persistError := pgx.BeginFunc(ctx, store.pool, func(transaction pgx.Tx) error {
-		queries := store.queries.WithTx(transaction)
-		incidentID, reopenID, created, err := incidents.RecordOccurrence(ctx, transaction, ingestion, telemetry.Event{
-			ID: eventID, ProjectID: ingestion.ProjectID, Environment: ingestion.EnvironmentName,
-			ServiceName: service, Type: telemetry.EventCustom, Timestamp: end, Severity: "ERROR", Status: "ERROR",
-			Operation: observabilityOperation, ErrorType: observabilityErrorType, ErrorMessage: observabilityMessage,
-			Attributes: map[string]any{"detector": "baseline"},
-		})
-		if err != nil {
-			return err
-		}
-		if incidentID == "" {
-			// A retry of the same detection: reuse the incident it opened.
-			incidentID, err = queries.GetOccurrenceIncidentID(ctx, sqlcstore.GetOccurrenceIncidentIDParams{ProjectID: ingestion.ProjectID, EventID: eventID})
-			if err != nil {
-				return fmt.Errorf("find idempotent observability incident: %w", err)
-			}
-		}
-		queue := &pgbatch.Queue{}
-		writes := sqlcstore.New(queue)
-		for _, item := range evidence {
-			writes.InsertDetectedEvidence(ctx, sqlcstore.InsertDetectedEvidenceParams{
-				ID:        telemetry.DeterministicID(end, "incident-evidence", incidentID, item.SignalType, item.EntityID, item.MetricName, item.SeriesID),
-				ProjectID: ingestion.ProjectID, EnvironmentID: ingestion.EnvironmentID, IncidentID: incidentID,
-				SignalType: item.SignalType, EntityType: item.EntityType, EntityID: item.EntityID,
-				MetricName: item.MetricName, Direction: item.Direction, ObservedValue: item.ObservedValue,
-				BaselineValue: item.BaselineValue, ChangeRatio: item.ChangeRatio,
-				WindowStartedAt: item.WindowStartedAt, WindowEndedAt: item.WindowEndedAt,
-				TraceIDs: nonNilStrings(item.TraceIDs), Summary: item.Summary, SeriesID: item.SeriesID,
-			})
-		}
-		if err := queue.Send(ctx, transaction); err != nil {
-			return fmt.Errorf("insert incident evidence: %w", err)
-		}
-		if !created && reopenID == "" {
-			return nil
-		}
-		return incidents.EnqueueIncidentOpened(
-			ctx, transaction, ingestion.ProjectID, ingestion.EnvironmentID,
-			incidentID, service, service+" observability baseline failed", "ERROR", reopenID,
-		)
+	event := telemetry.Event{
+		ID:        telemetry.DeterministicID(end, "observability-detection", ingestion.ProjectID, ingestion.EnvironmentID, service),
+		ProjectID: ingestion.ProjectID, Environment: ingestion.EnvironmentName,
+		ServiceName: service, Type: telemetry.EventCustom, Timestamp: end, Severity: "ERROR", Status: "ERROR",
+		Operation: observabilityOperation, ErrorType: incident.BaselineErrorType, ErrorMessage: observabilityMessage,
+		Attributes: map[string]any{"detector": "baseline"},
+	}
+	err := pgx.BeginFunc(ctx, store.pool, func(transaction pgx.Tx) error {
+		_, recordError := incidents.RecordDetection(ctx, transaction, ingestion, event, evidence)
+		return recordError
 	})
-	if persistError != nil {
-		return fmt.Errorf("persist observability incident: %w", persistError)
+	if err != nil {
+		return fmt.Errorf("persist observability incident: %w", err)
 	}
 	return nil
 }
@@ -100,12 +66,4 @@ func (store *AnalyticsStore) IncidentEvidence(ctx context.Context, projectID, en
 		})
 	}
 	return service, evidence, true, nil
-}
-
-// nonNilStrings stores a missing list as an empty array; the column is NOT NULL.
-func nonNilStrings(values []string) []string {
-	if values == nil {
-		return []string{}
-	}
-	return values
 }

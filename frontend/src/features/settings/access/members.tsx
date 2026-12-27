@@ -1,10 +1,10 @@
-import { CreateForm, FormError, InlineConfirm } from "../form-parts";
+import { CreateForm, FormError } from "../form-parts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useAuth } from "../../../shared/session";
 import { canManageRole, type Member, type Role, roleHints, roleLabels, roles } from "../../../shared/session";
 import { api } from "../../../shared/api";
-import { Badge, DataTable, ErrorState, Loading, Panel, formatTime } from "../../../shared/ui";
+import { InlineConfirm, Badge, DataTable, ErrorState, Loading, Panel, formatTime } from "../../../shared/ui";
 
 export function MembersSection() {
   const { credential, session } = useAuth();

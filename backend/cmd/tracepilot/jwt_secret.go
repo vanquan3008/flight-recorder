@@ -21,7 +21,7 @@ func ensureJWTSecret(cfg *config.Config, logger *slog.Logger) error {
 			return fmt.Errorf("generate JWT secret: %w", err)
 		}
 		cfg.Auth.JWTSecret = hex.EncodeToString(secret)
-		log.Warn("generated an ephemeral JWT secret; sessions end when the process restarts")
+		log.Warn("generated an ephemeral JWT secret; when the process restarts, sessions end and two-step sign-in secrets become unreadable")
 	}
 	if cfg.Auth.IngestJWTSecret == "" {
 		cfg.Auth.IngestJWTSecret = cfg.Auth.JWTSecret

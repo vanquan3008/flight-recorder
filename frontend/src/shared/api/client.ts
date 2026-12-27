@@ -41,6 +41,7 @@ export function onUnauthorized(listener: (() => void) | undefined) {
 }
 
 const authPrefix = "/api/v1/auth/";
+const confirmationFailures = new Set(["INVALID_CREDENTIALS", "INVALID_MFA_CODE", "MFA_REQUIRED"]);
 
 function buildRequest(path: string, init: RequestInit, signedIn: boolean, context = requestContext): RequestInit {
   const headers = new Headers(init.headers);
@@ -107,12 +108,14 @@ export async function apiResponse(
   let response = await fetch(apiBase + path, buildRequest(path, init, Boolean(credential), context));
   // An access token lasts minutes. When the server says it ran out, refresh once and repeat the call.
   if (response.status === 401 && credential && path !== `${authPrefix}refresh`) {
-    const expired = (await response.clone().json().catch(() => undefined))?.error?.code === "TOKEN_EXPIRED";
-    if (expired && (await refreshAccess())) {
+    let code = (await response.clone().json().catch(() => undefined))?.error?.code;
+    if (code === "TOKEN_EXPIRED" && (await refreshAccess())) {
       init.signal?.throwIfAborted();
       response = await fetch(apiBase + path, buildRequest(path, init, true, { ...context, token: requestContext.token }));
+      code = response.status === 401 ? (await response.clone().json().catch(() => undefined))?.error?.code : undefined;
     }
-    if (response.status === 401) unauthorizedListener?.();
+    // A mistyped password or code on a confirmation form is refused with 401 too; the session itself is still good.
+    if (response.status === 401 && !confirmationFailures.has(code)) unauthorizedListener?.();
   }
   if (!response.ok) throw await failure(response);
   return response;
@@ -143,8 +146,11 @@ export function usePagedQuery<T>(key: QueryKey, path: string, credential: string
     queryFn: ({ pageParam, signal }) =>
       api<Page<T>>(pageURL(path, pageParam), credential, { signal }),
     getNextPageParam: (lastPage, pages) => pages.length < 20 ? lastPage.next_cursor || undefined : undefined,
+    // New filters keep the earlier rows on screen until theirs arrive, but never those of another list or project.
+    placeholderData: (previous, previousQuery) =>
+      JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify([...key, requestScopeKey()]) ? previous : undefined,
   });
-  return { ...query, limitReached: Boolean(query.data?.pages.length === 20 && query.data.pages.at(-1)?.next_cursor) };
+  return { ...query, hasNextPage: query.hasNextPage && !query.isPlaceholderData, limitReached: Boolean(query.data?.pages.length === 20 && query.data.pages.at(-1)?.next_cursor) };
 }
 
 export function pageItems<T>(pages: Page<T>[] | undefined) {

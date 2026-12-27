@@ -200,3 +200,98 @@ it("shows the super administrator the changes that belong to no project", async 
   const requested = fetch.mock.calls.map(([input]) => new URL(String(input), "http://localhost"));
   expect(requested.some((url) => url.pathname === "/api/v1/platform/audit-events" && url.searchParams.get("limit") === "50")).toBe(true);
 });
+
+it("rotates an ingest token with an overlap and marks the old value as retiring", async () => {
+  const old = { ...existing, last_used_at: "2026-10-02T00:00:00Z" };
+  let rotated = false;
+  const fetch = open("#/settings?tab=tokens", (path, init) => {
+    if (path.endsWith("/rotate")) { rotated = true; return respond({ token: { ...existing, id: "t2" }, jwt: "new.jwt.value" }, 201); }
+    if (path.endsWith("/ingest-tokens")) return respond({ data: rotated ? [{ ...existing, id: "t2" }, { ...old, replaced_by: "t2" }] : [old] });
+    return init ? respond({ data: [] }) : respond({});
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Rotate checkout-ingest" }));
+  fireEvent.change(screen.getByLabelText("Old value stops"), { target: { value: "72" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create new value" }));
+  expect(await screen.findByText("new.jwt.value")).toBeTruthy();
+  expect(await screen.findByText("RETIRING")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Rotate checkout-ingest" })).toHaveLength(1);
+  expect(screen.getByText("Never")).toBeTruthy();
+  const [path, init] = fetch.mock.calls.find(([url]) => String(url).endsWith("/rotate"))!;
+  expect(String(path)).toContain(`/ingest-tokens/${existing.id}/rotate`);
+  expect(JSON.parse(String(init!.body))).toEqual({ overlap_hours: 72 });
+});
+
+it("sends a finished webhook delivery again, but not one still on its way", async () => {
+  const hook = { id: "h1", name: "pager", url: "https://example.com/hook", events: ["incident.opened"], enabled: true, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z" };
+  const delivery = { webhook_id: "h1", event_type: "incident.opened", attempt: 3, max_attempts: 3, next_attempt_at: "2026-10-01T00:00:00Z", created_at: "2026-10-01T00:00:00Z" };
+  const fetch = open("#/settings?tab=webhooks", (path) => {
+    if (path.endsWith("/redeliver")) return respond({ error: { code: "DELIVERY_ACTIVE", message: "This delivery is already on its way" } }, 409);
+    if (path.endsWith("/deliveries")) return respond({ data: [{ ...delivery, id: "d1", status: "failed" }, { ...delivery, id: "d2", status: "pending" }] });
+    return respond({ data: path === "/api/v1/webhooks" ? [hook] : [] });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Deliveries" }));
+  const again = await screen.findAllByText("Send again");
+  expect(again).toHaveLength(1);
+  fireEvent.click(again[0]);
+  expect(await screen.findByText("This delivery is already on its way")).toBeTruthy();
+  expect(fetch.mock.calls.some(([url, init]) => String(url).endsWith("/webhooks/h1/deliveries/d1/redeliver") && init?.method === "POST")).toBe(true);
+});
+
+it("filters the audit log by action, day and person", async () => {
+  const event = { id: "e1", actor_user_id: "01900000-0000-7000-8000-0000000000bb", action: "logs.exported", target_type: "export", target_id: "logs", detail: { format: "csv" }, created_at: "2026-10-01T00:00:00Z" };
+  const fetch = open("#/settings?tab=audit", (path) => respond({ data: path === "/api/v1/audit-events" ? [event] : [] }));
+  const last = () => new URL(String(fetch.mock.calls.filter(([url]) => String(url).startsWith("/api/v1/audit-events")).at(-1)![0]), "http://localhost").searchParams;
+  fireEvent.click(await screen.findByRole("button", { name: "user 01900000" }));
+  await waitFor(() => expect(last().get("actor")).toBe(event.actor_user_id));
+  fireEvent.change(screen.getByLabelText("Action"), { target: { value: "ingest_token." } });
+  fireEvent.change(screen.getByLabelText("From day"), { target: { value: "2026-10-01" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(last().get("action")).toBe("ingest_token."));
+  expect(last().get("from")).toBe(new Date("2026-10-01T00:00:00").toISOString());
+  expect(last().get("actor")).toBe(event.actor_user_id);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  // The unfiltered trail is cached, so clearing shows it without another request.
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Clear" })).toBeNull());
+  expect((screen.getByLabelText("From day") as HTMLInputElement).value).toBe("");
+});
+
+it("sets up two-step sign-in and shows the recovery codes once", async () => {
+  let enabled = false;
+  const fetch = open("#/settings?tab=security", (path, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (path === "/api/v1/auth/refresh" || path === "/api/v1/auth/me") return respond({ ...session, user: { ...session.user, mfa_enabled: enabled }, memberships: [{ project, role: "user" }] });
+    if (path === "/api/v1/auth/mfa/setup") return body.password === " right-password " ? respond({ secret: "JBSWY3DPEHPK3PXP", otpauth_url: "otpauth://totp/TracePilot:user?secret=JBSWY3DPEHPK3PXP" }) : respond({ error: { code: "INVALID_CREDENTIALS", message: "current password is incorrect" } }, 401);
+    if (path === "/api/v1/auth/mfa/enable") { enabled = true; return respond({ recovery_codes: ["aaaaa-bbbbb", "ccccc-ddddd"] }); }
+    if (path === `/api/v1/projects/${project.id}`) return respond({ project, role: "user", environments: [] });
+    return respond({ data: [] });
+  });
+  expect(await screen.findByText("OFF")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Confirm your password to start"), { target: { value: "wrong" } });
+  fireEvent.click(screen.getByRole("button", { name: "Set up two-step sign-in" }));
+  expect(await screen.findByText("current password is incorrect")).toBeTruthy();
+  // A password is sent as typed, spaces included; a code loses the space the app shows in it.
+  fireEvent.change(screen.getByLabelText("Confirm your password to start"), { target: { value: " right-password " } });
+  fireEvent.click(screen.getByRole("button", { name: "Set up two-step sign-in" }));
+  expect(await screen.findByText("JBSW Y3DP EHPK 3PXP")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/Enter the 6-digit code/), { target: { value: "123 456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByText("aaaaa-bbbbb")).toBeTruthy();
+  expect(screen.queryByText("JBSW Y3DP EHPK 3PXP")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "I have stored them" }));
+  expect(await screen.findByRole("button", { name: "Turn off two-step sign-in" })).toBeTruthy();
+  expect(screen.queryByText("aaaaa-bbbbb")).toBeNull();
+  expect(JSON.parse(String(fetch.mock.calls.find(([url]) => String(url).endsWith("/mfa/enable"))![1]!.body))).toEqual({ code: "123456" });
+});
+
+it("lets the administrator reset two-step sign-in for someone who lost their phone", async () => {
+  const other = { ...session.user, id: "01900000-0000-7000-8000-0000000000c1", email: "lan@example.com", display_name: "Lan", mfa_enabled: true };
+  const fetch = open("#/settings?tab=accounts", (path) => {
+    if (path === "/api/v1/auth/refresh") return respond({ ...session, user: { ...session.user, platform_admin: true }, memberships: [{ project, role: "owner" }] });
+    if (path === "/api/v1/users") return respond({ data: [{ ...session.user, platform_admin: true }, other] });
+    if (path.endsWith("/mfa")) return new Response(null, { status: 204 });
+    return respond({ data: [] });
+  });
+  expect(await screen.findByText("2-STEP")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Reset two-step sign-in of lan@example.com" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([url, init]) => String(url).endsWith(`/users/${other.id}/mfa`) && init?.method === "DELETE")).toBe(true));
+});

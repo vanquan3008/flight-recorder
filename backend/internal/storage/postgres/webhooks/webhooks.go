@@ -83,13 +83,17 @@ func (store *WebhookStore) ListWebhookDeliveries(ctx context.Context, projectID 
 	}
 	deliveries := make([]notificationdomain.Delivery, 0, len(rows))
 	for _, row := range rows {
-		deliveries = append(deliveries, notificationdomain.Delivery{
-			ID: row.ID, WebhookID: row.WebhookID, EventType: row.EventType, Status: row.Status,
-			Attempt: int(row.Attempt), MaxAttempts: int(row.MaxAttempts), HTTPStatus: pgvalue.IntPointer(row.HTTPStatus),
-			LastError: row.LastError, NextAttemptAt: row.NextAttemptAt, CreatedAt: row.CreatedAt,
-		})
+		deliveries = append(deliveries, delivery(row))
 	}
 	return deliveries, nil
+}
+
+func delivery(row sqlcstore.ListWebhookDeliveriesRow) notificationdomain.Delivery {
+	return notificationdomain.Delivery{
+		ID: row.ID, WebhookID: row.WebhookID, EventType: row.EventType, Status: row.Status,
+		Attempt: int(row.Attempt), MaxAttempts: int(row.MaxAttempts), HTTPStatus: pgvalue.IntPointer(row.HTTPStatus),
+		LastError: row.LastError, NextAttemptAt: row.NextAttemptAt, CreatedAt: row.CreatedAt,
+	}
 }
 
 func newWebhookSecret() (string, error) {

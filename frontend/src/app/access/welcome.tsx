@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
-import { ArrowRight, Eye, EyeOff, LoaderCircle, Lock, Mail } from "lucide-react";
-import { type FormEvent, useState } from "react";
-import { api, setAccessToken } from "../../shared/api";
+import { ArrowRight, Eye, EyeOff, LoaderCircle, Lock, Mail, ShieldCheck } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
+import { APIError, api, setAccessToken } from "../../shared/api";
 import type { SessionView } from "../../shared/session";
 import { FormAlert, FormField } from "../../shared/ui";
 import { useAuth } from "../../shared/session";
@@ -12,15 +12,22 @@ export function Welcome() {
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // The server asks for the second step only after the password was right.
+  const [needsCode, setNeedsCode] = useState(false);
 
   const request = useMutation({
-    mutationFn: (body: { email: string; password: string }) =>
+    gcTime: 0, // the password does not outlive the form
+    mutationFn: (body: { email: string; password: string; code?: string }) =>
       api<SessionView>("/api/v1/auth/login", "", { method: "POST", body: JSON.stringify(body) }),
     onSuccess: (view: SessionView) => {
       if (view.access_token) setAccessToken(view.access_token);
       signIn?.(view);
     },
+    onError: (error) => { if (error instanceof APIError && error.code === "MFA_REQUIRED") setNeedsCode(true); },
   });
+  const asksForCode = request.error instanceof APIError && request.error.code === "MFA_REQUIRED";
+  // The code field appears below the fields already filled in; move there so the next keystroke lands in it.
+  useEffect(() => { if (needsCode) document.getElementById("code")?.focus(); }, [needsCode]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -28,6 +35,7 @@ export function Welcome() {
     request.mutate({
       email: (email || String(values.get("email") || "")).trim(),
       password: password || String(values.get("password") || ""),
+      ...(needsCode ? { code: String(values.get("code") || "").replace(/\s/g, "") } : {}),
     });
   };
 
@@ -55,7 +63,7 @@ export function Welcome() {
               maxLength={254}
               placeholder="you@company.com"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => { setEmail(e.target.value); setNeedsCode(false); }}
             />
 
             <FormField
@@ -83,7 +91,22 @@ export function Welcome() {
               }
             />
 
-            <FormAlert message={request.error?.message} />
+            {needsCode && <p role="status" className="sr-only">Password accepted. Enter the code from your authenticator app.</p>}
+            {needsCode && (
+              <FormField
+                id="code"
+                name="code"
+                label="Code from your authenticator app"
+                icon={ShieldCheck}
+                required
+                maxLength={32}
+                autoComplete="one-time-code"
+                placeholder="123456"
+                hint="Lost your phone? Enter one of your recovery codes instead."
+              />
+            )}
+
+            <FormAlert message={asksForCode ? undefined : request.error?.message} />
 
             {/* Submit CTA Button */}
             <button

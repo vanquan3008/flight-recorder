@@ -5,6 +5,7 @@ import { CreateProjectForm } from "../../features/settings/projects/projects";
 import { api, sessionCredential } from "../../shared/api";
 import type { SessionView } from "../../shared/session";
 import { FormAlert, FormField, Panel } from "../../shared/ui";
+import { TwoStepSection } from "../../features/settings/access/two-step";
 
 /** An account made by an administrator starts with a temporary password; nothing else works until it is replaced. */
 export function ChangePasswordGate({ onChanged }: { onChanged: (view: SessionView) => void }) {
@@ -112,5 +113,13 @@ export function NoProject() {
       <p className="access-lead m-0 flex items-start gap-2 px-4 pt-4 pb-1 text-[13px] leading-relaxed text-muted">A project receives the telemetry of one product. Create one to start collecting, or ask the owner of an existing project to add you.</p>
       <CreateProjectForm />
     </Panel>
+  </div>;
+}
+
+/** This server requires two-step sign-in for the account; nothing else works until it is on. */
+export function TwoStepGate({ onDone }: { onDone: () => void }) {
+  return <div className="mx-auto my-6 grid w-full max-w-[640px] gap-3">
+    <p className="m-0 text-[13px] leading-relaxed text-muted" role="status">Your organization requires two-step sign-in. Turn it on to continue.</p>
+    <TwoStepSection onStored={onDone} />
   </div>;
 }

@@ -1,0 +1,7 @@
+<!-- Lets ClickHouse write backups to /backups, for the File('/backups/{name}.zip') target. Mount it as
+     /etc/clickhouse-server/config.d/backups.xml and mount storage at /backups. An S3 target needs neither. -->
+<clickhouse>
+    <backups>
+        <allowed_path>/backups/</allowed_path>
+    </backups>
+</clickhouse>

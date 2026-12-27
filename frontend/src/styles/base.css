@@ -1,21 +1,11 @@
 @import "tailwindcss";
+@import "./motion.css";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme {
   --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --shadow-glass: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
-  --animate-appear: appear .25s ease both;
-  --animate-skeleton: skeleton 1.4s ease-in-out infinite;
-  --animate-graph-flow: graph-flow .9s linear infinite;
-  --animate-sheet-up: sheet-up .22s cubic-bezier(.2, .8, .2, 1) both;
-  --animate-fade-in: fade-in .18s ease both;
-  @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
-  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-  @keyframes appear { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-  @keyframes skeleton { from { background-position: 120% 0; } to { background-position: -120% 0; } }
-  @keyframes graph-flow { to { stroke-dashoffset: -14; } }
-
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-solid: var(--surface-solid);
@@ -254,7 +244,7 @@
   :root, :root[data-theme="light"] { --glass: var(--surface-solid); --glass-strong: var(--surface-solid); --glass-nested: var(--surface-raised); --glass-edge: var(--line); }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  *, *::before, *::after, ::backdrop, ::details-content { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-delay: 0s !important; transition-delay: 0s !important; animation-iteration-count: 1 !important; }
 }
 
 /*

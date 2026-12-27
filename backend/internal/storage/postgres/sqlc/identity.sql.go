@@ -10,6 +10,21 @@ import (
 	"time"
 )
 
+const clearTOTP = `-- name: ClearTOTP :execrows
+UPDATE users SET totp_secret = NULL, totp_started_at = NULL, totp_enabled_at = NULL, totp_last_step = 0,
+    totp_failures = 0, totp_locked_until = NULL, updated_at = now()
+WHERE id = $1 AND totp_secret IS NOT NULL
+`
+
+// Clears an active second factor and also a setup that was started and never confirmed.
+func (q *Queries) ClearTOTP(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, clearTOTP, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countOtherActiveOwners = `-- name: CountOtherActiveOwners :one
 SELECT count(*)
 FROM project_members m
@@ -68,6 +83,15 @@ func (q *Queries) DeleteProjectMember(ctx context.Context, arg DeleteProjectMemb
 	return err
 }
 
+const deleteRecoveryCodes = `-- name: DeleteRecoveryCodes :exec
+DELETE FROM mfa_recovery_codes WHERE user_id = $1
+`
+
+func (q *Queries) DeleteRecoveryCodes(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, deleteRecoveryCodes, userID)
+	return err
+}
+
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE token_hash = $1
 `
@@ -100,8 +124,28 @@ func (q *Queries) DeleteUserSessionsExcept(ctx context.Context, arg DeleteUserSe
 	return err
 }
 
+const enableTOTP = `-- name: EnableTOTP :execrows
+UPDATE users SET totp_enabled_at = now(), totp_last_step = $1, totp_failures = 0, totp_locked_until = NULL, updated_at = now()
+WHERE id = $2 AND totp_enabled_at IS NULL AND totp_secret = $3
+`
+
+type EnableTOTPParams struct {
+	Step   int64
+	ID     string
+	Secret *string
+}
+
+// Turns on exactly the secret whose code was checked: a setup restarted meanwhile stays pending.
+func (q *Queries) EnableTOTP(ctx context.Context, arg EnableTOTPParams) (int64, error) {
+	result, err := q.db.Exec(ctx, enableTOTP, arg.Step, arg.ID, arg.Secret)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getIngestToken = `-- name: GetIngestToken :one
-SELECT id, project_id, name, created_by, created_at, expires_at, revoked_at FROM ingest_tokens WHERE id = $1
+SELECT id, project_id, name, created_by, created_at, expires_at, revoked_at, last_used_at, replaced_by FROM ingest_tokens WHERE id = $1
 `
 
 func (q *Queries) GetIngestToken(ctx context.Context, id string) (IngestToken, error) {
@@ -115,6 +159,8 @@ func (q *Queries) GetIngestToken(ctx context.Context, id string) (IngestToken, e
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
@@ -178,7 +224,7 @@ func (q *Queries) GetProjectRetention(ctx context.Context, projectID string) (*i
 }
 
 const getSessionUser = `-- name: GetSessionUser :one
-SELECT s.expires_at, s.max_expires_at, u.id, u.email, u.display_name, u.password_hash, u.platform_admin, u.must_change_password, u.disabled_at, u.tokens_valid_after, u.created_at, u.updated_at, u.last_login_at
+SELECT s.expires_at, s.max_expires_at, u.id, u.email, u.display_name, u.password_hash, u.platform_admin, u.must_change_password, u.disabled_at, u.tokens_valid_after, u.created_at, u.updated_at, u.last_login_at, u.totp_secret, u.totp_started_at, u.totp_enabled_at, u.totp_last_step, u.totp_failures, u.totp_locked_until
 FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = $1
@@ -211,12 +257,18 @@ func (q *Queries) GetSessionUser(ctx context.Context, tokenHash []byte) (GetSess
 		&i.User.CreatedAt,
 		&i.User.UpdatedAt,
 		&i.User.LastLoginAt,
+		&i.User.TotpSecret,
+		&i.User.TotpStartedAt,
+		&i.User.TotpEnabledAt,
+		&i.User.TotpLastStep,
+		&i.User.TotpFailures,
+		&i.User.TotpLockedUntil,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at FROM users WHERE id = $1
+SELECT id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at, totp_secret, totp_started_at, totp_enabled_at, totp_last_step, totp_failures, totp_locked_until FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
@@ -234,12 +286,18 @@ func (q *Queries) GetUser(ctx context.Context, id string) (User, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LastLoginAt,
+		&i.TotpSecret,
+		&i.TotpStartedAt,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
+		&i.TotpFailures,
+		&i.TotpLockedUntil,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at FROM users WHERE email = $1
+SELECT id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at, totp_secret, totp_started_at, totp_enabled_at, totp_last_step, totp_failures, totp_locked_until FROM users WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -257,6 +315,12 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LastLoginAt,
+		&i.TotpSecret,
+		&i.TotpStartedAt,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
+		&i.TotpFailures,
+		&i.TotpLockedUntil,
 	)
 	return i, err
 }
@@ -288,7 +352,7 @@ const insertIngestToken = `-- name: InsertIngestToken :one
 
 INSERT INTO ingest_tokens (id, project_id, name, created_by, expires_at)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, project_id, name, created_by, created_at, expires_at, revoked_at
+RETURNING id, project_id, name, created_by, created_at, expires_at, revoked_at, last_used_at, replaced_by
 `
 
 type InsertIngestTokenParams struct {
@@ -317,6 +381,8 @@ func (q *Queries) InsertIngestToken(ctx context.Context, arg InsertIngestTokenPa
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.ReplacedBy,
 	)
 	return i, err
 }
@@ -363,6 +429,20 @@ func (q *Queries) InsertProjectMember(ctx context.Context, arg InsertProjectMemb
 	return err
 }
 
+const insertRecoveryCodes = `-- name: InsertRecoveryCodes :exec
+INSERT INTO mfa_recovery_codes (user_id, code_hash) SELECT $1, unnest($2::bytea[])
+`
+
+type InsertRecoveryCodesParams struct {
+	UserID     string
+	CodeHashes [][]byte
+}
+
+func (q *Queries) InsertRecoveryCodes(ctx context.Context, arg InsertRecoveryCodesParams) error {
+	_, err := q.db.Exec(ctx, insertRecoveryCodes, arg.UserID, arg.CodeHashes)
+	return err
+}
+
 const insertSession = `-- name: InsertSession :exec
 
 INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at, max_expires_at, user_agent)
@@ -395,7 +475,7 @@ const insertUser = `-- name: InsertUser :one
 
 INSERT INTO users (id, email, display_name, password_hash, platform_admin, must_change_password)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at
+RETURNING id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at, totp_secret, totp_started_at, totp_enabled_at, totp_last_step, totp_failures, totp_locked_until
 `
 
 type InsertUserParams struct {
@@ -430,6 +510,12 @@ func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (User, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LastLoginAt,
+		&i.TotpSecret,
+		&i.TotpStartedAt,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
+		&i.TotpFailures,
+		&i.TotpLockedUntil,
 	)
 	return i, err
 }
@@ -495,7 +581,7 @@ func (q *Queries) ListEnvironments(ctx context.Context, projectID string) ([]Env
 }
 
 const listIngestTokens = `-- name: ListIngestTokens :many
-SELECT id, project_id, name, created_by, created_at, expires_at, revoked_at FROM ingest_tokens
+SELECT id, project_id, name, created_by, created_at, expires_at, revoked_at, last_used_at, replaced_by FROM ingest_tokens
 WHERE project_id = $1
   AND ($2::timestamptz IS NULL
        OR created_at < $2
@@ -533,6 +619,8 @@ func (q *Queries) ListIngestTokens(ctx context.Context, arg ListIngestTokensPara
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.RevokedAt,
+			&i.LastUsedAt,
+			&i.ReplacedBy,
 		); err != nil {
 			return nil, err
 		}
@@ -545,7 +633,7 @@ func (q *Queries) ListIngestTokens(ctx context.Context, arg ListIngestTokensPara
 }
 
 const listProjectMembers = `-- name: ListProjectMembers :many
-SELECT u.id, u.email, u.display_name, u.password_hash, u.platform_admin, u.must_change_password, u.disabled_at, u.tokens_valid_after, u.created_at, u.updated_at, u.last_login_at, m.role, m.created_at AS member_since
+SELECT u.id, u.email, u.display_name, u.password_hash, u.platform_admin, u.must_change_password, u.disabled_at, u.tokens_valid_after, u.created_at, u.updated_at, u.last_login_at, u.totp_secret, u.totp_started_at, u.totp_enabled_at, u.totp_last_step, u.totp_failures, u.totp_locked_until, m.role, m.created_at AS member_since
 FROM project_members m
 JOIN users u ON u.id = m.user_id
 WHERE m.project_id = $1
@@ -579,6 +667,12 @@ func (q *Queries) ListProjectMembers(ctx context.Context, projectID string) ([]L
 			&i.User.CreatedAt,
 			&i.User.UpdatedAt,
 			&i.User.LastLoginAt,
+			&i.User.TotpSecret,
+			&i.User.TotpStartedAt,
+			&i.User.TotpEnabledAt,
+			&i.User.TotpLastStep,
+			&i.User.TotpFailures,
+			&i.User.TotpLockedUntil,
 			&i.Role,
 			&i.MemberSince,
 		); err != nil {
@@ -678,7 +772,7 @@ func (q *Queries) ListUserProjects(ctx context.Context, userID string) ([]ListUs
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at FROM users
+SELECT id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at, totp_secret, totp_started_at, totp_enabled_at, totp_last_step, totp_failures, totp_locked_until FROM users
 WHERE ($1::timestamptz IS NULL
        OR created_at < $1
        OR (created_at = $1 AND id < $2::uuid))
@@ -713,6 +807,12 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.LastLoginAt,
+			&i.TotpSecret,
+			&i.TotpStartedAt,
+			&i.TotpEnabledAt,
+			&i.TotpLastStep,
+			&i.TotpFailures,
+			&i.TotpLockedUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -722,6 +822,33 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, e
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockIngestToken = `-- name: LockIngestToken :one
+SELECT id, project_id, name, created_by, created_at, expires_at, revoked_at, last_used_at, replaced_by FROM ingest_tokens WHERE project_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockIngestTokenParams struct {
+	ProjectID string
+	ID        string
+}
+
+// Locks a token so that two rotations cannot both replace it.
+func (q *Queries) LockIngestToken(ctx context.Context, arg LockIngestTokenParams) (IngestToken, error) {
+	row := q.db.QueryRow(ctx, lockIngestToken, arg.ProjectID, arg.ID)
+	var i IngestToken
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Name,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.ReplacedBy,
+	)
+	return i, err
 }
 
 const lockMemberRole = `-- name: LockMemberRole :one
@@ -743,7 +870,7 @@ func (q *Queries) LockMemberRole(ctx context.Context, arg LockMemberRoleParams) 
 }
 
 const lockUser = `-- name: LockUser :one
-SELECT id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at FROM users WHERE id = $1 FOR UPDATE
+SELECT id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at, totp_secret, totp_started_at, totp_enabled_at, totp_last_step, totp_failures, totp_locked_until FROM users WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockUser(ctx context.Context, id string) (User, error) {
@@ -761,6 +888,12 @@ func (q *Queries) LockUser(ctx context.Context, id string) (User, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LastLoginAt,
+		&i.TotpSecret,
+		&i.TotpStartedAt,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
+		&i.TotpFailures,
+		&i.TotpLockedUntil,
 	)
 	return i, err
 }
@@ -774,6 +907,41 @@ func (q *Queries) PlatformAdminExists(ctx context.Context) (bool, error) {
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const recordIngestTokenUse = `-- name: RecordIngestTokenUse :exec
+UPDATE ingest_tokens SET last_used_at = now()
+WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '5 minutes')
+`
+
+// A busy token is looked up every few seconds by every replica; one write in five minutes is enough
+// to tell a token in use from a forgotten one.
+func (q *Queries) RecordIngestTokenUse(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, recordIngestTokenUse, id)
+	return err
+}
+
+const recordTOTPFailure = `-- name: RecordTOTPFailure :one
+UPDATE users SET
+    totp_failures = CASE WHEN totp_failures + 1 >= $1::int THEN 0 ELSE totp_failures + 1 END,
+    totp_locked_until = CASE WHEN totp_failures + 1 >= $1::int
+        THEN now() + make_interval(secs => $2::double precision) ELSE totp_locked_until END
+WHERE id = $3 AND totp_enabled_at IS NOT NULL
+RETURNING totp_locked_until
+`
+
+type RecordTOTPFailureParams struct {
+	FailureLimit int32
+	LockSeconds  float64
+	ID           string
+}
+
+// Counts a wrong code. The one that reaches the limit locks the second step and starts the count again.
+func (q *Queries) RecordTOTPFailure(ctx context.Context, arg RecordTOTPFailureParams) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, recordTOTPFailure, arg.FailureLimit, arg.LockSeconds, arg.ID)
+	var totp_locked_until *time.Time
+	err := row.Scan(&totp_locked_until)
+	return totp_locked_until, err
 }
 
 const recordUserLogin = `-- name: RecordUserLogin :exec
@@ -808,6 +976,56 @@ func (q *Queries) RenameProject(ctx context.Context, arg RenameProjectParams) (P
 		&i.TelemetryRetentionHours,
 	)
 	return i, err
+}
+
+const replaceIngestToken = `-- name: ReplaceIngestToken :exec
+UPDATE ingest_tokens
+SET replaced_by = $1::uuid, expires_at = LEAST(expires_at, $2::timestamptz)
+WHERE project_id = $3 AND id = $4
+`
+
+type ReplaceIngestTokenParams struct {
+	ReplacedBy string
+	ExpiresAt  time.Time
+	ProjectID  string
+	ID         string
+}
+
+// The replaced token keeps working until the overlap ends, and never longer than it would have.
+func (q *Queries) ReplaceIngestToken(ctx context.Context, arg ReplaceIngestTokenParams) error {
+	_, err := q.db.Exec(ctx, replaceIngestToken,
+		arg.ReplacedBy,
+		arg.ExpiresAt,
+		arg.ProjectID,
+		arg.ID,
+	)
+	return err
+}
+
+const replaceTOTPSecret = `-- name: ReplaceTOTPSecret :exec
+UPDATE users SET totp_secret = $1 WHERE id = $2 AND totp_secret = $3
+`
+
+type ReplaceTOTPSecretParams struct {
+	Secret   *string
+	ID       string
+	Previous *string
+}
+
+// Re-encrypts a secret under the current key after a key rotation.
+func (q *Queries) ReplaceTOTPSecret(ctx context.Context, arg ReplaceTOTPSecretParams) error {
+	_, err := q.db.Exec(ctx, replaceTOTPSecret, arg.Secret, arg.ID, arg.Previous)
+	return err
+}
+
+const resetTOTPFailures = `-- name: ResetTOTPFailures :exec
+UPDATE users SET totp_failures = 0, totp_locked_until = NULL
+WHERE id = $1 AND (totp_failures > 0 OR totp_locked_until IS NOT NULL)
+`
+
+func (q *Queries) ResetTOTPFailures(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, resetTOTPFailures, id)
+	return err
 }
 
 const revokeIngestToken = `-- name: RevokeIngestToken :one
@@ -849,6 +1067,25 @@ func (q *Queries) RotateSession(ctx context.Context, arg RotateSessionParams) (i
 		arg.ExpiresAt,
 		arg.OldTokenHash,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setPendingTOTP = `-- name: SetPendingTOTP :execrows
+UPDATE users SET totp_secret = $1, totp_started_at = now(), totp_last_step = 0, updated_at = now()
+WHERE id = $2 AND totp_enabled_at IS NULL
+`
+
+type SetPendingTOTPParams struct {
+	Secret *string
+	ID     string
+}
+
+// Two-step sign-in. A secret is pending until its first code confirms it.
+func (q *Queries) SetPendingTOTP(ctx context.Context, arg SetPendingTOTPParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setPendingTOTP, arg.Secret, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -928,7 +1165,7 @@ UPDATE users SET
         ELSE tokens_valid_after END,
     updated_at     = now()
 WHERE id = $4
-RETURNING id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at
+RETURNING id, email, display_name, password_hash, platform_admin, must_change_password, disabled_at, tokens_valid_after, created_at, updated_at, last_login_at, totp_secret, totp_started_at, totp_enabled_at, totp_last_step, totp_failures, totp_locked_until
 `
 
 type UpdateUserParams struct {
@@ -959,6 +1196,48 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.LastLoginAt,
+		&i.TotpSecret,
+		&i.TotpStartedAt,
+		&i.TotpEnabledAt,
+		&i.TotpLastStep,
+		&i.TotpFailures,
+		&i.TotpLockedUntil,
 	)
 	return i, err
+}
+
+const useRecoveryCode = `-- name: UseRecoveryCode :execrows
+UPDATE mfa_recovery_codes SET used_at = now() WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
+`
+
+type UseRecoveryCodeParams struct {
+	UserID   string
+	CodeHash []byte
+}
+
+func (q *Queries) UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, useRecoveryCode, arg.UserID, arg.CodeHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const useTOTPStep = `-- name: UseTOTPStep :execrows
+UPDATE users SET totp_last_step = $1, totp_failures = 0, totp_locked_until = NULL
+WHERE id = $2 AND totp_enabled_at IS NOT NULL AND totp_last_step < $1
+`
+
+type UseTOTPStepParams struct {
+	Step int64
+	ID   string
+}
+
+// A code works once: the step it belongs to must be newer than the last one used.
+func (q *Queries) UseTOTPStep(ctx context.Context, arg UseTOTPStepParams) (int64, error) {
+	result, err := q.db.Exec(ctx, useTOTPStep, arg.Step, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
@@ -17,6 +18,8 @@ type stubBackend struct {
 	gotStatus string
 	record    notificationdomain.WebhookRecord
 	recordErr error
+
+	redeliverErr error
 }
 
 func (s *stubBackend) ListWebhooks(context.Context, string, notificationdomain.WebhookFilter) ([]notificationdomain.Webhook, error) {
@@ -39,6 +42,9 @@ func (s *stubBackend) DeleteWebhook(context.Context, string, string, auth.Actor)
 }
 func (s *stubBackend) RotateWebhookSecret(context.Context, string, string, auth.Actor) (string, error) {
 	return "", nil
+}
+func (s *stubBackend) RedeliverWebhook(_ context.Context, _, _, deliveryID string, _ auth.Actor) (notificationdomain.Delivery, error) {
+	return notificationdomain.Delivery{ID: deliveryID, Status: "pending"}, s.redeliverErr
 }
 func (s *stubBackend) ListWebhookDeliveries(_ context.Context, _ string, filter notificationdomain.DeliveryFilter) ([]notificationdomain.Delivery, error) {
 	s.gotStatus = filter.Status
@@ -89,5 +95,28 @@ func TestWebhookProbeAndDeliveryStatusFilter(t *testing.T) {
 	handler.listDeliveries(badRec, badReq, principal)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid delivery status, got %d", badRec.Code)
+	}
+}
+
+func TestRedeliverAnswersWhyADeliveryCannotBeSentAgain(t *testing.T) {
+	const id = "01900000-0000-7000-8000-0000000000aa"
+	for _, test := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{nil, http.StatusAccepted, id},
+		{notificationdomain.ErrDeliveryNotFound, http.StatusNotFound, "NOT_FOUND"},
+		{notificationdomain.ErrDeliveryActive, http.StatusConflict, "DELIVERY_ACTIVE"},
+		{notificationdomain.ErrWebhookDisabled, http.StatusConflict, "WEBHOOK_DISABLED"},
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request.SetPathValue("webhookID", id)
+		request.SetPathValue("deliveryID", id)
+		response := httptest.NewRecorder()
+		New(&stubBackend{redeliverErr: test.err}, nil, nil).redeliver(response, request, auth.Principal{ProjectID: "p"})
+		if response.Code != test.status || !strings.Contains(response.Body.String(), test.code) {
+			t.Errorf("%v: %d %s", test.err, response.Code, response.Body)
+		}
 	}
 }

@@ -1,7 +1,7 @@
 import { SlidersHorizontal, Search, X } from "lucide-react";
 import type { FormEvent } from "react";
 import { useId, useState } from "react";
-import { BottomSheet, severityGroups, useIsMobile } from "../../shared/ui";
+import { ActivePill, BottomSheet, severityGroups, useIsMobile } from "../../shared/ui";
 import { primaryButtonClass, secondaryButtonClass } from "../../shared/ui/styles";
 import { maxAttributeFilters } from "./log-attributes";
 
@@ -29,18 +29,19 @@ export function LogFilters({ params, formKey, active, onSubmit, onPick, onClear,
   const extra = ["service", "traceId", "spanId"].filter((name) => params.get(name)).length + attributes.length;
   const submit = (event: FormEvent<HTMLFormElement>) => { setSheet(false); onSubmit(event); };
 
-  const chips = <div className="severity-chips inline-flex h-9 shrink-0 items-center gap-0.5 self-start rounded-xl border border-glass-field-edge bg-glass-field p-0.75 max-md:h-10 max-md:max-w-full max-md:self-stretch max-md:overflow-x-auto max-md:[scrollbar-width:none]" role="group" aria-label="Quick severity filter">
+  const chips = <div className="severity-chips relative inline-flex h-9 shrink-0 items-center gap-0.5 self-start rounded-xl border border-glass-field-edge bg-glass-field p-0.75 max-md:h-10 max-md:max-w-full max-md:self-stretch max-md:overflow-x-auto max-md:[scrollbar-width:none]" role="group" aria-label="Quick severity filter">
+    <ActivePill watch={value("severity")} selector="[aria-pressed=true]" className="rounded-lg bg-btn shadow-sm" />
     {["", ...severityGroups.slice(2)].map((severity) => {
       const selected = value("severity") === severity;
       return <button type="button" key={severity || "all"} aria-pressed={selected} onClick={() => onPick(severity)}
-        className={`severity-chip inline-flex h-full shrink-0 cursor-pointer items-center justify-center rounded-lg border px-3 text-[11px] leading-none font-bold tracking-wide uppercase transition-colors hover:bg-glass-hover hover:text-text max-md:flex-1 max-md:px-3.5 ${selected ? "border-btn-border bg-btn text-btn-text" : `border-transparent ${tones[severity] ?? "text-muted"}`} ${severity}`}>
+        className={`severity-chip relative inline-flex h-full shrink-0 cursor-pointer items-center justify-center rounded-lg px-3 text-[11px] leading-none font-bold tracking-wide uppercase transition-colors max-md:flex-1 max-md:px-3.5 ${selected ? "text-btn-text" : `hover:text-text ${tones[severity] ?? "text-muted"}`} ${severity}`}>
         {severity || "All"}
       </button>;
     })}
   </div>;
 
   const attributeChips = attributes.length > 0 && <ul aria-label="Attribute filters" className="m-0 flex w-full list-none flex-wrap gap-1.5 p-0">
-    {attributes.map((filter) => <li key={filter} className="inline-flex max-w-full items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 py-1 pr-1 pl-2.5 font-mono text-[11px] text-text [font-variant-ligatures:none]">
+    {attributes.map((filter) => <li key={filter} className="motion-safe:animate-pop-in inline-flex max-w-full items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 py-1 pr-1 pl-2.5 font-mono text-[11px] text-text [font-variant-ligatures:none]">
       <span className="truncate" title={filter}>{filter}</span>
       <button type="button" aria-label={`Remove filter ${filter}`} onClick={() => onRemoveAttribute(filter)} className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-text"><X size={12} aria-hidden="true" /></button>
     </li>)}

@@ -6,14 +6,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vanquan3008/tracepilot/internal/application/alerting"
 	"github.com/vanquan3008/tracepilot/internal/application/detection"
 	"github.com/vanquan3008/tracepilot/internal/config"
+	"github.com/vanquan3008/tracepilot/internal/domain/alert"
 	"github.com/vanquan3008/tracepilot/internal/domain/analysis"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/rollups"
 )
 
 type detectionTelemetry interface {
+	alerting.Telemetry
 	DetectServiceEvidence(context.Context, config.IngestionConfig, time.Time) ([]analysis.DetectedEvidence, error)
 	DetectDependencyEvidence(context.Context, config.IngestionConfig, time.Time) ([]analysis.DetectedEvidence, error)
 	DetectMetricEvidence(context.Context, config.IngestionConfig, time.Time) ([]analysis.DetectedEvidence, error)
@@ -21,7 +24,33 @@ type detectionTelemetry interface {
 }
 
 type incidentPersister interface {
+	alertRuleStore
 	PersistObservabilityIncident(context.Context, config.IngestionConfig, string, time.Time, []analysis.Evidence) error
+}
+
+type alertRuleStore interface {
+	EnabledAlertRules(context.Context, string, string) ([]alert.Rule, error)
+	SaveAlertStep(context.Context, config.IngestionConfig, alert.Rule, *alert.State, alert.Step, alert.Sample, bool) error
+	MarkAlertRulesEvaluated(context.Context, string, []alert.Rule, time.Time) error
+}
+
+// scopedAlertStore saves alerts under the ingestion scope they were evaluated for.
+type scopedAlertStore struct {
+	alertRuleStore
+	ingestion config.IngestionConfig
+}
+
+func (store scopedAlertStore) SaveAlertStep(ctx context.Context, _ alerting.Scope, rule alert.Rule, previous *alert.State, step alert.Step, sample alert.Sample, quiet bool) error {
+	return store.alertRuleStore.SaveAlertStep(ctx, store.ingestion, rule, previous, step, sample, quiet)
+}
+
+// evaluateScope runs the alert rules and the baseline detectors of one environment. A failure of one
+// does not stop the other. Rules go first: people wrote them, so slow detectors must not delay them.
+func evaluateScope(ctx context.Context, telemetry detectionTelemetry, metadata incidentPersister, scope config.IngestionConfig, now time.Time) (int, error) {
+	breaches, alertError := alerting.NewEvaluator(telemetry, scopedAlertStore{alertRuleStore: metadata, ingestion: scope}).
+		Run(ctx, alerting.Scope{ProjectID: scope.ProjectID, EnvironmentID: scope.EnvironmentID}, now)
+	anomalies, detectError := detectionServiceFor(telemetry, metadata, scope).Run(ctx, now)
+	return breaches + anomalies, errors.Join(alertError, detectError)
 }
 
 type incidentStore struct {
@@ -109,7 +138,7 @@ func buildObservabilityDetectionFunc(scopes *scopeCatalog, telemetry detectionTe
 						return
 					}
 					scopeCtx, cancel := context.WithTimeout(ctx, scopeDetectionTimeout)
-					count, evaluateError := detectionServiceFor(telemetry, metadata, scope).Run(scopeCtx, now)
+					count, evaluateError := evaluateScope(scopeCtx, telemetry, metadata, scope, now)
 					cancel()
 					mu.Lock()
 					total += count

@@ -2,12 +2,13 @@ import { Bell, CheckCheck, Radio, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useLiveAlerts } from "../../shared/api";
-import { formatTime } from "../../shared/ui";
+import { formatTime, popoverMotion, usePresence } from "../../shared/ui";
 import { contextURL } from "../../shared/ui/links";
 
 export function LiveAlertsMenu() {
   const { alerts, unreadCount, connected, markAllRead, clearAlerts } = useLiveAlerts();
   const [open, setOpen] = useState(false);
+  const { mounted, closing } = usePresence(open);
   const location = useLocation();
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -38,18 +39,18 @@ export function LiveAlertsMenu() {
         aria-label={unreadCount > 0 ? `Live alerts (${unreadCount} unread)` : "Live alerts"}
         aria-expanded={open}
         title={connected ? "Live incident stream connected" : "Live incident stream reconnecting"}
-        className="relative inline-flex h-[34px] items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-2.5 text-xs font-semibold text-slate-700 backdrop-blur-3xl transition-colors hover:bg-white dark:border-white/10 dark:bg-white/5 dark:text-slate-200 dark:hover:bg-white/10 cursor-pointer"
+        className="relative inline-flex h-[34px] items-center gap-1.5 rounded-full border border-line bg-glass-field px-2.5 text-xs font-semibold text-text transition-colors hover:bg-hover"
       >
         <Bell size={14} className={unreadCount > 0 ? "text-rose-500" : connected ? "text-emerald-500" : "text-slate-400"} aria-hidden="true" />
         {unreadCount > 0 && (
-          <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 py-px font-mono text-[10px] font-bold leading-none text-white">
+          <span className="inline-flex min-w-4 items-center justify-center rounded-full motion-safe:animate-pop-in bg-rose-500 px-1 py-px font-mono text-[10px] font-bold leading-none text-white">
             {unreadCount}
           </span>
         )}
       </button>
 
-      {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-glass-edge bg-surface-solid shadow-xl">
+      {mounted && (
+        <div {...closing} className={`${popoverMotion(closing)} origin-top-right absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-glass-edge bg-surface-solid shadow-xl`}>
           <div className="flex items-center justify-between border-b border-glass-divider px-3.5 py-2.5">
             <div className="flex items-center gap-2">
               <Radio size={13} className={connected ? "text-emerald-500" : "text-amber-500"} aria-hidden="true" />

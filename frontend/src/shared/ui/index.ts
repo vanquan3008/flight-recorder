@@ -9,4 +9,6 @@ export { AutoRefreshControl } from "./auto-refresh";
 export { DetailLink, BackLink } from "./links";
 export { DataTable, LoadMore } from "./table";
 export { BottomSheet } from "./bottom-sheet";
+export { ActivePill, crossfade, popoverMotion, usePresence } from "./motion";
 export { useIsMobile, useMediaQuery, mobileQuery } from "./media";
+export { InlineConfirm } from "./inline-confirm";

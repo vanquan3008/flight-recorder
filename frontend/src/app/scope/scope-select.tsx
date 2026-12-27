@@ -2,12 +2,14 @@ import { Check, ChevronDown, FolderGit2, Layers } from "lucide-react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { popoverMotion, usePresence } from "../../shared/ui";
 
 type Option = { value: string; label: string };
 type Props = { label: "Project" | "Environment"; value: string; options: Option[]; onChange: (value: string) => void };
 
 export function ScopeSelect({ label, value, options, onChange }: Props) {
   const [open, setOpen] = useState(false);
+  const { mounted, closing } = usePresence(open);
   const [active, setActive] = useState(0);
   const [position, setPosition] = useState<CSSProperties>({});
   const trigger = useRef<HTMLButtonElement>(null);
@@ -103,7 +105,7 @@ export function ScopeSelect({ label, value, options, onChange }: Props) {
       <span className="min-w-0 max-w-48 flex-1 truncate text-left font-semibold max-[900px]:max-w-32 max-[620px]:max-w-none">{selectedLabel}</span>
       <ChevronDown size={11} className={`shrink-0 text-faint transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
     </button>
-    {open && createPortal(<div ref={menu} style={position} className="fixed z-100 flex flex-col overflow-hidden rounded-xl border border-line bg-surface-solid text-text shadow-[0_12px_40px_rgba(0,0,0,0.2)]">
+    {mounted && createPortal(<div ref={menu} {...closing} style={position} className={`${popoverMotion(closing)} origin-top fixed z-100 flex flex-col overflow-hidden rounded-xl border border-line bg-surface-solid text-text shadow-[0_12px_40px_rgba(0,0,0,0.2)]`}>
       <div className="flex shrink-0 items-center gap-2 border-b border-line-soft px-3.5 py-3 text-[11px] font-semibold text-muted"><Icon size={14} className={iconTone} />Switch {label.toLowerCase()}</div>
       <div id={id} role="listbox" aria-label={`${label} options`} className="min-h-0 max-h-64 overflow-y-auto p-1.5">
         {options.length ? options.map((option, index) => <div key={option.value} id={`${id}-${index}`} role="option" aria-selected={option.value === value} data-index={index}

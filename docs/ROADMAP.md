@@ -13,6 +13,7 @@ Checked items identify capabilities already present in the repository. Release v
 - [x] Receive OpenTelemetry traces, logs, and metrics over OTLP/HTTP and OTLP/gRPC. Scope ingestion with project tokens and environments.
 - [x] Browse and filter traces and logs, follow the span waterfall and service flow, inspect attributes and events, and correlate logs by trace or span ID.
 - [x] Show service dependencies, request performance, telemetry quality, and incident evidence. Stream scoped logs and incidents through Live Tail.
+- [x] Alert on an error rate, a p95 latency, or missing telemetry with rules per environment. Preview a rule on the last day, snooze it, and turn it off.
 - [x] Manage users, project memberships and roles, environments, ingest tokens, project retention, and audit events.
 - [x] Investigate incidents, deliver signed webhooks when enabled, and replay eligible HTTP requests when enabled.
 - [x] Store telemetry in ClickHouse and application records in PostgreSQL. Provide health endpoints, database integration tests against disposable stores, Playwright browser tests, and the `loadgen` synthetic load tool.
@@ -23,7 +24,7 @@ The refund policy pilot runs `POST /ask` against disposable PostgreSQL and retur
 
 ### Delivery scope
 
-Develop TracePilot into a platform that detects incidents, gathers evidence, routes ownership, and runs controlled response workflows. SSO, OIDC, SAML, and SCIM are outside this delivery scope. Use the existing local accounts and project roles throughout these milestones.
+Develop TracePilot into a platform that detects incidents, gathers evidence, routes ownership, and runs controlled response workflows. SSO, OIDC, SAML, and SCIM are outside this delivery scope. Use the existing local accounts and project roles throughout these milestones. The [enterprise checklist (Vietnamese)](ENTERPRISE.md) lists the work beyond this scope.
 
 This is the product delivery checklist. [Technical qualification](#technical-qualification-roadmap) contains the supporting capacity and replica qualification work. Use the item IDs below in implementation issues and pull requests. Check an item only when its behavior and the applicable verification have passed; the current capabilities above do not establish release readiness.
 
@@ -66,9 +67,9 @@ Priority: P0. Follow the [qualification plan](#technical-qualification-roadmap) 
 - [ ] **BASE-02** Reconcile the ACK, rejection, retry, and visibility contracts for traces, logs, and metrics across code, tests, exported metrics, and documentation. Include a ClickHouse success followed by a PostgreSQL failure and an interrupted client request. [Ingestion contract](FLOW.md#ingestion-contract)
 - [ ] **BASE-03** On the candidate revision, run the backend and frontend checks, the database integration tests against disposable PostgreSQL and ClickHouse, and the Playwright browser tests. Preserve the results with the build ID and configuration. Reproduce project creation, token creation, ingestion, and investigation.
 - [ ] **BASE-04** Seed representative retained volume; run the 60-minute mixed workload twice, then burst and hot-project scenarios. Record offered, persisted, rejected, retryable, and duplicate counts, API p95/p99, visibility delay, queue drain, database waits, CPU, memory, and disk use.
-- [ ] **BASE-05** Exercise both database outages, exporter retry, replica restart, worker lease takeover, and shutdown under load. Verify acknowledged data remains readable and incident occurrences are not duplicated.
-- [ ] **BASE-06** Build an operator dashboard and actionable alerts for ingest failures, queue saturation, storage/query latency, rollup lag, retention failures, and notification backlog. Keep metric labels bounded and document scrape access.
-- [ ] **BASE-07** Define recovery point and recovery time objectives. Automate backup procedures for both databases, state their consistency limits, and restore a fresh disposable stack; compare scoped telemetry, accounts, incidents, audit history, and pending deliveries.
+- [ ] **BASE-05** Exercise both database outages, exporter retry, replica restart, worker lease takeover, and shutdown under load. Verify acknowledged data remains readable and incident occurrences are not duplicated. A short drill passed: 3,500 logs and 35 failures sent through a 15-second hang of each database and a killed backend arrived once each ([runbook](RUNBOOK.md#1-mất-kết-nối-cơ-sở-dữ-liệu)); open: worker lease takeover, pilot load, and longer outages.
+- [ ] **BASE-06** Build an operator dashboard and actionable alerts for ingest failures, queue saturation, storage/query latency, rollup lag, retention failures, and notification backlog. Keep metric labels bounded and document scrape access. The [alert rules, dashboard, and monitoring stack](../README.md#monitor-tracepilot) are written; open: starting the stack against a real deployment, rollup lag, notification backlog, and a drill for each rule.
+- [ ] **BASE-07** Define recovery point and recovery time objectives. Automate backup procedures for both databases, state their consistency limits, and restore a fresh disposable stack; compare scoped telemetry, accounts, incidents, audit history, and pending deliveries. The [backup job](../deploy/backup/README.md) and its restore drill are built and were run on disposable databases; open: objectives agreed with the pilot owner, and a timed restore at pilot volume.
 - [ ] **BASE-08** Rehearse fresh install, migration failure recovery, and application rollback. Use the documented stopped upgrade until previous/new binary schema compatibility is tested; account for the combined connection pools of all replicas.
 
 **Exit criterion.** Two representative load runs meet the recorded budgets, failure scenarios preserve the declared contracts, and a timed restore meets the agreed recovery objectives. Proposed initial read budgets are p95 <= 1 second for trace/log lists and <= 2 seconds for 24-hour topology/performance; confirm these against the pilot workload. Record skipped checks and unresolved limits in [the release evidence report](#release-evidence).
@@ -76,6 +77,8 @@ Priority: P0. Follow the [qualification plan](#technical-qualification-roadmap) 
 ### M1 Local accounts and data controls
 
 Priority: P0. Depends on M0. Retain the current single-super-administrator account model.
+
+Part of ACCESS-04 and ACCESS-06 is built, and [two-step sign-in](FLOW.md#3-accounts-sign-in-and-refresh) is added beyond this milestone's list. [Token rotation](FLOW.md#8-ingest-tokens) has a bounded overlap and a last-used time. Open: a run with a real exporter across the change. [Audit](FLOW.md#audit-trail) covers sign-ins, exports, and alert rules, with filters and [export](FLOW.md#exports). Open: replay and views of sensitive content, and a feed to a SIEM.
 
 - [ ] **ACCESS-01** Document and test a role-to-action matrix for telemetry reads, sensitive content, exports, membership, tokens, rules, incident transitions, replay, and automation. Enforce it at the API boundary and mirror it in the console.
 - [ ] **ACCESS-02** Complete administrator-assisted account recovery with expiring, single-use credentials and forced password replacement. Test expiry, replay, unauthorized reset, and secret leakage in logs or audit details.
@@ -90,6 +93,10 @@ Priority: P0. Depends on M0. Retain the current single-super-administrator accou
 ### M2 Alerting and incident operations
 
 Priority: P1. Depends on M0 and M1. Extend the existing detection, incident, notification, and outbox use cases.
+
+[Alert rules](FLOW.md#alert-rules) cover part of ALERT-01 to ALERT-04. Open: rule versions and recovery thresholds, a stored state for insufficient data and evaluation errors, and maintenance windows.
+
+Part of INC-01 is built: [owner, notes, and activity](FLOW.md#6-incident-lifecycle). Open: an explicit acknowledge step and the rule for concurrent updates. INC-03 is built and tested against PostgreSQL: [delivery history and redelivery](FLOW.md#9-webhooks-and-the-outbox). Open: evidence from a real receiver.
 
 - [ ] **ALERT-01** Add versioned rule CRUD scoped by project/environment/service, with validated thresholds, severity, evaluation windows, pending duration, recovery thresholds, and enable/disable controls. Start with error rate, latency, and missing telemetry.
 - [ ] **ALERT-02** Define and test rule states for pending, firing, recovered, insufficient data, and evaluation error. Specify minimum samples, counter resets, late data, evaluation checkpoints, and restart behavior; missing data must not imply recovery.
@@ -113,7 +120,7 @@ Priority: P1. Depends on M0 and M1; the unified incident view also depends on M2
 - [ ] **UX-05** Measure large-trace rendering. If needed, render the first span page while later pages load, retain selection, show correlated logs promptly, and label incomplete counts and stream gaps.
 - [ ] **UX-06** Add an authenticated deployment-event contract and timeline markers. Compare error rate and latency before/after a release with sample counts and workload context; a nearby deployment is a correlation.
 - [ ] **UX-07** Export a deterministic postmortem draft from incident facts, timeline, evidence links, and actions. Preserve author review and redact protected content.
-- [ ] **ONBOARD-01** Provide runnable onboarding and support procedures for exporter failures, token rotation, retained-data lookup, and project recovery. Instrument an outbound HTTP call and receiving service with W3C context and prove both services' logs/spans share a trace.
+- [ ] **ONBOARD-01** Provide runnable onboarding and support procedures for exporter failures, token rotation, retained-data lookup, and project recovery. Instrument an outbound HTTP call and receiving service with W3C context and prove both services' logs/spans share a trace. The [runbook](RUNBOOK.md) covers the operator procedures; open: onboarding examples and a walkthrough by someone new.
 
 **Exit criterion.** An operator completes a scripted alert-to-evidence investigation and a two-service trace investigation. Record elapsed time and interaction count against the current console, and verify keyboard access, narrow-screen layout, and permission-aware sharing.
 

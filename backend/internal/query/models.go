@@ -118,6 +118,15 @@ type StorageUsage struct {
 	Parts uint64 `ch:"parts"`
 }
 
+// BackupHeartbeat is the last successful backup of one kind: a PostgreSQL base backup or WAL stream,
+// or a ClickHouse full or incremental backup.
+type BackupHeartbeat struct {
+	Store      string
+	Kind       string
+	FinishedAt time.Time
+	Bytes      int64
+}
+
 type LogRecord struct {
 	EventID                string          `json:"event_id"`
 	OccurredAt             time.Time       `json:"occurred_at"`

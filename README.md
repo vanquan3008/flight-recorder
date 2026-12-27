@@ -18,11 +18,17 @@ TracePilot is a self-hosted observability platform for OpenTelemetry traces, log
 - Search logs by text, severity, service, or any attribute, and zoom in from a chart of logs over time.
 - View service topology and performance trends, investigate incidents, and review root-cause evidence.
 - Manage projects, environments, member roles, ingest tokens, and audit history: each project has its own trail, and the super administrator reads the platform trail of account changes.
+- Set alert rules on error rate, latency, or a service that stops sending, and preview them on the last day before saving.
+- Give an incident an owner, keep notes on it, and send a missed webhook again.
+- Rotate ingest tokens without a gap, and see when each was last used.
+- Add two-step sign-in with an authenticator app, and require it for administrators or for everyone.
+- Back up both databases on a schedule, recover PostgreSQL to any moment, and get an alert when backups stop.
+- Export logs and the audit trail, which also records sign-ins and every export, as CSV or JSON.
 - Send signed webhooks and replay HTTP requests when those features are enabled.
 
 ## Architecture
 
-One Go process runs the OTLP receiver, the REST API, and the background workers. ClickHouse stores every log, span, and metric point. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. The exporter receives its acknowledgment only after ClickHouse stores the batch and the PostgreSQL transaction for its failures commits. Redis is optional and backs only the shared ingest-token cache.
+One Go process runs the OTLP receiver, the REST API, and the background workers. ClickHouse stores every log, span, and metric point. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. The exporter receives its acknowledgment only after ClickHouse stores the batch and the PostgreSQL transaction for its failures commits. Redis is optional: it shares the ingest-token cache and the API rate limits between replicas.
 
 ![TracePilot architecture: producers send OTLP through the receiver, normalizer, and pipelines; logs.Persist writes telemetry to ClickHouse and failures to PostgreSQL; the console reads through the scope router and REST handlers, and Live Tail flows through live.Hub to SSE](docs/images/architecture-overview.svg)
 
@@ -36,7 +42,7 @@ See the [application flow](docs/FLOW.md) for each path in detail.
 | Node.js 24 and npm, matching [`frontend/.nvmrc`](frontend/.nvmrc) | Run or build the console from source |
 | PostgreSQL | Store accounts, projects, tokens, incidents, webhooks, and replays |
 | ClickHouse | Store logs, traces, and metrics |
-| Redis (optional) | Distributed cache |
+| Redis (optional) | Ingest-token cache and rate limits shared between replicas |
 
 Provision PostgreSQL and ClickHouse separately. For a fresh setup, create the PostgreSQL database before running migrations. Use database credentials that can apply the schemas. The ClickHouse migration can create its configured database. For development, you can [start ClickHouse locally](#local-clickhouse).
 
@@ -309,6 +315,31 @@ Configure the host HTTPS proxy with [`deploy/nginx.conf.example`](deploy/nginx.c
 
 Before switching exporters, verify HTTPS sign-in and session refresh, an OTLP export with a new token, correlated trace and log reads, and Live Tail.
 
+### Monitor TracePilot
+
+[deploy/monitoring/alerts.yaml](deploy/monitoring/alerts.yaml) holds Prometheus alerting rules for TracePilot itself: process or database down, rejected telemetry, a full queue, storage errors, slow or failing API requests, stopped detection, failing retention, and failing webhooks. Run Prometheus outside TracePilot, because a system cannot report its own outage.
+
+```yaml
+rule_files:
+  - /etc/prometheus/tracepilot-alerts.yaml
+scrape_configs:
+  - job_name: tracepilot # the rules expect this name
+    authorization:
+      credentials_file: /etc/prometheus/tracepilot-metrics-token # TRACEPILOT_HTTP_METRICS_TOKEN
+    static_configs:
+      - targets: ["tracepilot.internal:8080"]
+```
+
+Each alert says what to look at first, and the [runbook](docs/RUNBOOK.md) (Vietnamese) has the steps. The thresholds are starting points: adjust them after a [load test](#load-testing). A test checks that every metric the rules and the dashboard name exists.
+
+[deploy/monitoring/compose.yaml](deploy/monitoring/compose.yaml) starts Prometheus, Alertmanager, and Grafana with these rules and a TracePilot dashboard. Put the metrics token in `deploy/monitoring/metrics-token` and the address alerts go to in `deploy/monitoring/webhook-url`, then:
+
+```bash
+TRACEPILOT_TARGET=tracepilot.internal:8080 GRAFANA_ADMIN_PASSWORD='<password>' docker compose -f deploy/monitoring/compose.yaml up -d
+```
+
+The stack's files are checked for syntax and metric names, but it has not been started in this repository's tests: check the image versions in the file against your registry first.
+
 ### Collector with a disk queue
 
 SDK exporters retry from memory for about a minute, so a longer outage loses telemetry. For heavy load or longer outages, run the OpenTelemetry Collector from [`deploy/collector`](deploy/collector/compose.yaml) next to your applications. It keeps telemetry on disk until TracePilot confirms that it is stored.
@@ -343,6 +374,8 @@ Repeat the startup and telemetry checks before resuming exporters. Roll back the
 
 <details>
 <summary>Database backups and migration recovery</summary>
+
+For scheduled backups with point-in-time recovery, use the [backup job](deploy/backup/README.md). The commands below take one manual backup before an upgrade.
 
 Take backups of both stores after draining ingestion so they reflect the same point in the workflow. Restore to fresh databases and verify them before routing traffic.
 
@@ -545,5 +578,8 @@ Known operational limits are documented in [Application flow](docs/FLOW.md#12-kn
 - [Configuration](docs/FLOW.md#configuration)
 - [HTTP API architecture](docs/FLOW.md#http-api-architecture)
 - [Diagrams and searchable source map](docs/diagrams.html) (open in a browser)
+- [Backups and restore](deploy/backup/README.md)
+- [Operations runbook (Vietnamese)](docs/RUNBOOK.md)
+- [Enterprise checklist (Vietnamese)](docs/ENTERPRISE.md)
 - [Postman API collection](docs/tracepilot.postman_collection.json)
 - [MIT license](LICENSE)

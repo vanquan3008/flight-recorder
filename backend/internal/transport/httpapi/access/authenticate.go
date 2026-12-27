@@ -61,10 +61,19 @@ func allowedWithTemporaryPassword(path string) bool {
 	return path == "/api/v1/auth/me" || path == "/api/v1/auth/password"
 }
 
+// allowedBeforeMFA lists what an account may do while policy still waits for its second factor.
+func allowedBeforeMFA(path string) bool {
+	return allowedWithTemporaryPassword(path) || path == "/api/v1/auth/mfa/setup" || path == "/api/v1/auth/mfa/enable"
+}
+
 func (guard *Guard) principalFor(responseWriter http.ResponseWriter, request *http.Request, scope string, user auth.User) (auth.Principal, bool) {
 	// 1. Enforce temporary-password restriction across all routes
 	if user.MustChangePassword && !allowedWithTemporaryPassword(request.URL.Path) {
 		render.WriteAPIError(responseWriter, http.StatusForbidden, "PASSWORD_CHANGE_REQUIRED", "change your temporary password before continuing")
+		return auth.Principal{}, false
+	}
+	if auth.MFASetupRequired(guard.requireMFA, user) && !allowedBeforeMFA(request.URL.Path) {
+		render.WriteAPIError(responseWriter, http.StatusForbidden, "MFA_SETUP_REQUIRED", "turn on two-step sign-in before continuing")
 		return auth.Principal{}, false
 	}
 

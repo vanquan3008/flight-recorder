@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,22 +35,29 @@ type Backend interface {
 }
 
 type Handler struct {
-	backend Backend
-	errors  api.Errors
+	backend  Backend
+	recorder api.ExportRecorder
+	errors   api.Errors
 }
 
-func New(backend Backend, logger *slog.Logger) *Handler {
-	return &Handler{backend: backend, errors: api.Errors{Logger: logger}}
+// New leaves the export route out when recorder is nil: every export must be on record.
+func New(backend Backend, recorder api.ExportRecorder, logger *slog.Logger) *Handler {
+	return &Handler{backend: backend, recorder: recorder, errors: api.Errors{Logger: logger}}
 }
 
 // Routes are log queries, so they take slots from the log pool.
 func (handler *Handler) Routes() []api.Route {
-	return []api.Route{
+	routes := []api.Route{
 		{Path: "/api/v1/traces/{traceID}/logs", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"traces", "logs"}, OperationID: "listTraceLogs", Query: []string{"Limit", "Cursor", "From", "To", "Service", "LogSeverity", "SpanID", "Search", "Attribute"}, Handler: handler.listForTrace, Response: openapi.Page[query.LogRecord](), LogQuery: true},
 		{Path: "/api/v1/logs", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"logs"}, OperationID: "listLogs", Query: []string{"Limit", "Cursor", "LogListFrom", "To", "Service", "LogSeverity", "TraceID", "SpanID", "Search", "Attribute"}, Handler: handler.list, Response: openapi.Page[query.LogRecord](), LogQuery: true},
 		{Path: "/api/v1/logs/histogram", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"logs"}, OperationID: "logHistogram", Query: []string{"From", "To", "Service", "LogSeverity", "TraceID", "SpanID", "Search", "Attribute"}, Handler: handler.histogram, Response: openapi.Object[query.LogHistogram](), LogQuery: true},
 		{Path: "/api/v1/logs/{eventID}", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"logs"}, OperationID: "getLog", Handler: handler.get, Response: openapi.Object[query.LogRecord](), LogQuery: true},
 	}
+	if handler.recorder != nil {
+		routes = append(routes, api.Route{Path: "/api/v1/logs/export", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"logs"}, OperationID: "exportLogs",
+			Query: slices.Concat(api.ExportParameters, []string{"From", "To", "Service", "LogSeverity", "TraceID", "SpanID", "Search", "Attribute"}), Handler: handler.export, Response: openapi.File(), Export: true})
+	}
+	return routes
 }
 
 func (handler *Handler) listForTrace(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
@@ -56,7 +65,7 @@ func (handler *Handler) listForTrace(responseWriter http.ResponseWriter, request
 	if !ok {
 		return
 	}
-	filter, cursor, parseError := parseFilter(request)
+	filter, cursor, parseError := parseFilter(request.URL.Query())
 	if parseError != nil {
 		render.WriteInvalidQuery(responseWriter, parseError)
 		return
@@ -66,7 +75,7 @@ func (handler *Handler) listForTrace(responseWriter http.ResponseWriter, request
 }
 
 func (handler *Handler) list(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
-	filter, cursor, parseError := parseFilter(request)
+	filter, cursor, parseError := parseFilter(request.URL.Query())
 	if parseError != nil {
 		render.WriteInvalidQuery(responseWriter, parseError)
 		return
@@ -75,7 +84,7 @@ func (handler *Handler) list(responseWriter http.ResponseWriter, request *http.R
 }
 
 func (handler *Handler) histogram(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
-	filter, _, parseError := parseFilter(request)
+	filter, _, parseError := parseFilter(request.URL.Query())
 	if parseError == nil && (filter.From.IsZero() || filter.To.IsZero()) {
 		parseError = errors.New("a log histogram requires from and to")
 	}
@@ -132,8 +141,7 @@ func (handler *Handler) writePage(responseWriter http.ResponseWriter, request *h
 	render.WriteJSON(responseWriter, http.StatusOK, page)
 }
 
-func parseFilter(request *http.Request) (query.LogFilter, render.PageCursor, error) {
-	values := request.URL.Query()
+func parseFilter(values url.Values) (query.LogFilter, render.PageCursor, error) {
 	limit, parseError := render.ParsePageSize(values.Get("limit"))
 	if parseError != nil {
 		return query.LogFilter{}, render.PageCursor{}, parseError

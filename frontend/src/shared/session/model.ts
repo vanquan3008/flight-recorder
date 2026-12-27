@@ -8,6 +8,7 @@ export type Account = {
   display_name: string;
   platform_admin: boolean;
   must_change_password: boolean;
+  mfa_enabled?: boolean;
   disabled_at?: string;
   created_at: string;
   last_login_at?: string;
@@ -19,6 +20,8 @@ export type SessionView = {
   memberships: Membership[];
   access_token?: string;
   expires_at?: string;
+  /** The server lets this account do nothing else until it turns two-step sign-in on. */
+  mfa_setup_required?: boolean;
 };
 
 export type Member = { user: Account; role: Role; created_at: string };
@@ -46,6 +49,9 @@ export type IngestToken = {
   created_at: string;
   expires_at: string;
   revoked_at?: string;
+  last_used_at?: string;
+  /** The token that took over; this one works until it expires. */
+  replaced_by?: string;
 };
 
 export const roles: Role[] = ["owner", "user"];

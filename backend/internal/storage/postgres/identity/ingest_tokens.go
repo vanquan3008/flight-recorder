@@ -16,7 +16,8 @@ import (
 )
 
 func ingestTokenFrom(row sqlcstore.IngestToken) auth.IngestToken {
-	return auth.IngestToken{ID: row.ID, ProjectID: row.ProjectID, Name: row.Name, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt, RevokedAt: row.RevokedAt}
+	return auth.IngestToken{ID: row.ID, ProjectID: row.ProjectID, Name: row.Name, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt, RevokedAt: row.RevokedAt,
+		LastUsedAt: row.LastUsedAt, ReplacedBy: pgvalue.StringOrEmpty(row.ReplacedBy)}
 }
 
 // CreateIngestToken records a telemetry sender's credential and has sign produce its JWT. The JWT is
@@ -71,6 +72,58 @@ func (store *IdentityStore) GetIngestToken(ctx context.Context, tokenID string) 
 		return auth.IngestToken{}, fmt.Errorf("get ingest token: %w", queryError)
 	}
 	return ingestTokenFrom(row), nil
+}
+
+// RotateIngestToken issues a successor with the same name and lifetime. The old token keeps working
+// for overlap, so senders can switch without a gap.
+func (store *IdentityStore) RotateIngestToken(ctx context.Context, projectID, tokenID string, actor auth.Actor, overlap time.Duration, sign func(tokenID string, expiresAt time.Time) (string, error)) (auth.IssuedIngestToken, error) {
+	if overlap < 0 || overlap > auth.MaxTokenOverlap {
+		return auth.IssuedIngestToken{}, fmt.Errorf("%w: overlap must be between 0 and %d hours", auth.ErrInvalidIdentity, int(auth.MaxTokenOverlap.Hours()))
+	}
+	var issued auth.IssuedIngestToken
+	rotateError := store.inTransaction(ctx, func(queries *sqlcstore.Queries) error {
+		old, lockError := queries.LockIngestToken(ctx, sqlcstore.LockIngestTokenParams{ProjectID: projectID, ID: tokenID})
+		if errors.Is(lockError, pgx.ErrNoRows) {
+			return auth.ErrIngestTokenNotFound
+		}
+		if lockError != nil {
+			return lockError
+		}
+		now := time.Now().UTC()
+		if old.ReplacedBy != nil || !ingestTokenFrom(old).Active(now) {
+			return auth.ErrIngestTokenInactive
+		}
+		nextID, overlapEnds := newID(), now.Add(overlap)
+		if replaceError := queries.ReplaceIngestToken(ctx, sqlcstore.ReplaceIngestTokenParams{ProjectID: projectID, ID: tokenID, ReplacedBy: nextID, ExpiresAt: overlapEnds}); replaceError != nil {
+			return replaceError
+		}
+		row, insertError := queries.InsertIngestToken(ctx, sqlcstore.InsertIngestTokenParams{
+			ID: nextID, ProjectID: projectID, Name: old.Name, CreatedBy: pgvalue.OrNil(actor.UserID), ExpiresAt: now.Add(old.ExpiresAt.Sub(old.CreatedAt)),
+		})
+		if insertError != nil {
+			return insertError
+		}
+		issued.Token = ingestTokenFrom(row)
+		var signError error
+		if issued.JWT, signError = sign(row.ID, row.ExpiresAt); signError != nil {
+			return signError
+		}
+		return recordAudit(ctx, queries, projectID, actor, "ingest_token.rotated", "ingest_token", tokenID, map[string]any{
+			"name": row.Name, "replaced_by": nextID, "overlap_hours": overlap.Hours(),
+		})
+	})
+	if rotateError != nil {
+		return auth.IssuedIngestToken{}, fmt.Errorf("rotate ingest token: %w", rotateError)
+	}
+	return issued, nil
+}
+
+// RecordIngestTokenUse notes that a sender used the token, at most once in five minutes.
+func (store *IdentityStore) RecordIngestTokenUse(ctx context.Context, tokenID string) error {
+	if updateError := store.queries.RecordIngestTokenUse(ctx, tokenID); updateError != nil {
+		return fmt.Errorf("record ingest token use: %w", updateError)
+	}
+	return nil
 }
 
 // RevokeIngestToken stops a token from working. It reports ErrIngestTokenNotFound when the token is not

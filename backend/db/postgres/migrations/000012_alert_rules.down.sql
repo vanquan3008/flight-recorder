@@ -1,0 +1,6 @@
+BEGIN;
+
+DROP TABLE IF EXISTS alert_states;
+DROP TABLE IF EXISTS alert_rules;
+
+COMMIT;

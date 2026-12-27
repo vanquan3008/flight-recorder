@@ -5,6 +5,8 @@ import { DataTable, LoadMore, type TableRow } from "./table";
 
 export type PagedQuery = {
   isPending: boolean;
+  /** Shows the rows of the previous filters while new ones load. */
+  isPlaceholderData?: boolean;
   isError: boolean;
   error: unknown;
   refetch: () => Promise<unknown>;
@@ -61,7 +63,7 @@ export function PaginationBar({ pagination }: { pagination: TablePagination }) {
               aria-label="Rows per page"
               value={pageSize}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              className="bg-white/80 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-sky-500 cursor-pointer"
+              className="bg-white/80 dark:bg-slate-800/80 border border-slate-200 dark:border-white/10 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-accent cursor-pointer"
             >
               {pageSizeOptions.map((size) => (
                 <option key={size} value={size}>
@@ -94,7 +96,7 @@ export function PaginationBar({ pagination }: { pagination: TablePagination }) {
                 onClick={() => onSelectPage(i)}
                 className={`w-7 h-7 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   i === pageIndex
-                    ? "bg-sky-500 text-white shadow-xs"
+                    ? "bg-btn text-btn-text shadow-xs"
                     : "border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300"
                 }`}
                 aria-label={`Page ${i + 1}`}
@@ -145,10 +147,10 @@ export function PagedTable({
   empty: ReactNode;
   pagination?: TablePagination;
 }) {
-  if (query.isPending) return <Loading />;
+  if (query.isPending || (query.isPlaceholderData && !rows.length)) return <Loading />;
   if (query.isError) return <ErrorState error={query.error} retry={() => void query.refetch()} />;
   return (
-    <>
+    <div className="stale flex min-h-0 flex-1 flex-col" aria-busy={Boolean(query.isPlaceholderData)}>
       <DataTable headers={headers} rows={rows} rowKeys={rowKeys} empty={empty} />
       {query.limitReached && <p className="empty m-0 p-8 text-center text-sm text-muted" role="note">The loaded page limit has been reached. Narrow the filters or time range to inspect more data.</p>}
       {pagination ? (
@@ -156,6 +158,6 @@ export function PagedTable({
       ) : (
         <LoadMore hasMore={query.hasNextPage} loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} />
       )}
-    </>
+    </div>
   );
 }

@@ -20,6 +20,13 @@ type PasswordStore interface {
 	SetPassword(context.Context, string, string, bool, string, auth.Actor) error
 }
 
+// DeniedError refuses a sign-in with ErrInvalidCredentials, and tells the audit trail alone which
+// account was tried. UserID is empty when the address belongs to none.
+type DeniedError struct{ UserID string }
+
+func (*DeniedError) Error() string { return auth.ErrInvalidCredentials.Error() }
+func (*DeniedError) Unwrap() error { return auth.ErrInvalidCredentials }
+
 func Authenticate(ctx context.Context, store CredentialReader, email, password string) (auth.User, error) {
 	credentials, err := store.GetCredentials(ctx, strings.ToLower(strings.TrimSpace(email)))
 	hash := auth.DummyPasswordHash()
@@ -30,8 +37,11 @@ func Authenticate(ctx context.Context, store CredentialReader, email, password s
 	}
 	// Unknown accounts still verify a hash so timing does not reveal registered emails.
 	valid := len(password) <= auth.MaxPasswordLength*4 && auth.VerifyPassword(password, hash)
-	if err != nil || !valid || credentials.User.DisabledAt != nil {
-		return auth.User{}, auth.ErrInvalidCredentials
+	if err != nil {
+		return auth.User{}, &DeniedError{}
+	}
+	if !valid || credentials.User.DisabledAt != nil {
+		return auth.User{}, &DeniedError{UserID: credentials.User.ID}
 	}
 	return credentials.User, nil
 }

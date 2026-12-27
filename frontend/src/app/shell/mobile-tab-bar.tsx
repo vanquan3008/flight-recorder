@@ -8,7 +8,7 @@ import { isActivePath, moreItems, primaryTabs } from "./nav-items";
 import { ThemeToggle } from "./theme";
 import { initialOf } from "../scope/use-environments";
 
-const tab = "flex h-14 flex-col items-center justify-center gap-0.5 rounded-xl text-[10.5px] font-semibold no-underline transition-colors";
+const tab = "flex h-14 flex-col items-center justify-center gap-0.5 rounded-xl text-[10.5px] font-semibold no-underline transition-[color,scale] active:scale-95";
 const tone = (active: boolean) => active ? "text-accent [&>svg]:scale-110" : "text-muted hover:text-text";
 
 /** Phone navigation: the investigation path in a bottom bar, everything else (and the account) under More. */
@@ -24,7 +24,7 @@ export function MobileTabBar({ status, dot }: { status: string; dot: string }) {
       <ul className="m-0 grid list-none grid-cols-5 gap-1 p-0">
         {primaryTabs.map(({ to, short, Icon }) => <li key={to}>
           <NavLink to={contextURL(to, search, true)} end={to === "/overview"} className={({ isActive }) => `${tab} ${tone(isActive)}`}>
-            <Icon size={20} strokeWidth={1.9} aria-hidden="true" className="transition-transform" />
+            <Icon size={20} strokeWidth={1.9} aria-hidden="true" className="transition-transform duration-240 ease-enter" />
             <span>{short}</span>
           </NavLink>
         </li>)}

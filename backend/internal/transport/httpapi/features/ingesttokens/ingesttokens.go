@@ -16,6 +16,7 @@ import (
 type Backend interface {
 	CreateIngestToken(ctx context.Context, projectID string, actor auth.Actor, params auth.CreateIngestTokenParams, sign func(tokenID string, expiresAt time.Time) (string, error)) (auth.IssuedIngestToken, error)
 	ListIngestTokens(context.Context, string, auth.IngestTokenFilter) ([]auth.IngestToken, error)
+	RotateIngestToken(ctx context.Context, projectID, tokenID string, actor auth.Actor, overlap time.Duration, sign func(tokenID string, expiresAt time.Time) (string, error)) (auth.IssuedIngestToken, error)
 	RevokeIngestToken(ctx context.Context, projectID, tokenID string, actor auth.Actor) error
 }
 
@@ -49,6 +50,7 @@ func (handler *Handler) Routes() []api.Route {
 	return []api.Route{
 		{Path: "/api/v1/projects/{projectID}/ingest-tokens", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"projects", "ingest-tokens"}, OperationID: "listIngestTokens", Query: []string{"Limit", "Cursor"}, Handler: handler.list, Response: openapi.Page[auth.IngestToken]()},
 		{Path: "/api/v1/projects/{projectID}/ingest-tokens", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"projects", "ingest-tokens"}, OperationID: "createIngestToken", RequestBody: true, Handler: handler.create, Request: openapi.TypeOf[createIngestTokenRequest](), Response: openapi.Object[issuedIngestTokenResponse]()},
+		{Path: "/api/v1/projects/{projectID}/ingest-tokens/{tokenID}/rotate", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"projects", "ingest-tokens"}, OperationID: "rotateIngestToken", RequestBody: true, Handler: handler.rotate, Request: openapi.TypeOf[rotateIngestTokenRequest](), Response: openapi.Object[issuedIngestTokenResponse]()},
 		{Path: "/api/v1/projects/{projectID}/ingest-tokens/{tokenID}", Method: http.MethodDelete, Scope: auth.ScopeAdmin, Tags: []string{"projects", "ingest-tokens"}, OperationID: "revokeIngestToken", Handler: handler.revoke, Response: openapi.Empty()},
 	}
 }
@@ -57,6 +59,13 @@ type createIngestTokenRequest struct {
 	Name      string     `json:"name"`
 	ExpiresAt *time.Time `json:"expires_at"`
 }
+
+// rotateIngestTokenRequest says how long the replaced token keeps working; omitted means a day.
+type rotateIngestTokenRequest struct {
+	OverlapHours *int `json:"overlap_hours"`
+}
+
+const defaultOverlapHours = 24
 
 type issuedIngestTokenResponse struct {
 	JWT   string           `json:"jwt"`
@@ -74,12 +83,40 @@ func (handler *Handler) create(responseWriter http.ResponseWriter, request *http
 	if payload.ExpiresAt != nil {
 		params.ExpiresAt = *payload.ExpiresAt
 	}
-	issued, createError := handler.backend.CreateIngestToken(request.Context(), principal.ProjectID, principal.Actor(), params,
-		func(tokenID string, expiresAt time.Time) (string, error) {
-			return auth.IssueIngestTokenWithOptions(handler.secret, principal.ProjectID, tokenID, time.Now(), expiresAt, handler.issuer, handler.audience)
-		})
+	issued, createError := handler.backend.CreateIngestToken(request.Context(), principal.ProjectID, principal.Actor(), params, handler.signer(principal.ProjectID))
 	if handler.errors.Identity(responseWriter, request, "create ingest token", createError) {
 		return
+	}
+	render.WriteJSON(responseWriter, http.StatusCreated, issuedIngestTokenResponse{Token: issued.Token, JWT: issued.JWT})
+}
+
+func (handler *Handler) signer(projectID string) func(tokenID string, expiresAt time.Time) (string, error) {
+	return func(tokenID string, expiresAt time.Time) (string, error) {
+		return auth.IssueIngestTokenWithOptions(handler.secret, projectID, tokenID, time.Now(), expiresAt, handler.issuer, handler.audience)
+	}
+}
+
+// rotate issues a successor, returned once like a new token, and limits how long the old one works.
+func (handler *Handler) rotate(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
+	tokenID := request.PathValue("tokenID")
+	if !api.RequireProject(responseWriter, principal) || !render.RequireUUID(responseWriter, tokenID) {
+		return
+	}
+	var payload rotateIngestTokenRequest
+	if !api.DecodeBody(responseWriter, request, &payload) {
+		return
+	}
+	hours := defaultOverlapHours
+	if payload.OverlapHours != nil {
+		// Out-of-range hours stay out of range, where the store refuses them, instead of overflowing.
+		hours = min(max(*payload.OverlapHours, -1), int(auth.MaxTokenOverlap.Hours())+1)
+	}
+	issued, rotateError := handler.backend.RotateIngestToken(request.Context(), principal.ProjectID, tokenID, principal.Actor(), time.Duration(hours)*time.Hour, handler.signer(principal.ProjectID))
+	if handler.errors.Identity(responseWriter, request, "rotate ingest token", rotateError) {
+		return
+	}
+	if handler.invalidator != nil {
+		handler.invalidator.Invalidate(tokenID)
 	}
 	render.WriteJSON(responseWriter, http.StatusCreated, issuedIngestTokenResponse{Token: issued.Token, JWT: issued.JWT})
 }

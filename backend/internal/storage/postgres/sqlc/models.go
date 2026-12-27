@@ -8,6 +8,36 @@ import (
 	"time"
 )
 
+type AlertRule struct {
+	ID            string
+	ProjectID     string
+	EnvironmentID string
+	Name          string
+	Service       string
+	Metric        string
+	Threshold     float64
+	WindowMinutes int32
+	ForMinutes    int32
+	MinRequests   int32
+	Severity      string
+	Enabled       bool
+	SnoozedUntil  *time.Time
+	EvaluatedAt   *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type AlertState struct {
+	RuleID      string
+	Service     string
+	Status      string
+	Since       time.Time
+	ClearSince  *time.Time
+	Value       float64
+	EvaluatedAt time.Time
+	IncidentID  *string
+}
+
 type AuditEvent struct {
 	ID          string
 	ProjectID   *string
@@ -20,6 +50,13 @@ type AuditEvent struct {
 	RequestID   *string
 	ClientIP    *string
 	UserAgent   *string
+}
+
+type BackupHeartbeat struct {
+	Store      string
+	Kind       string
+	FinishedAt time.Time
+	SizeBytes  int64
 }
 
 type Environment struct {
@@ -72,6 +109,18 @@ type Incident struct {
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	IssueID         *string
+	AssigneeUserID  *string
+}
+
+type IncidentActivity struct {
+	ID             string
+	ProjectID      string
+	IncidentID     string
+	Kind           string
+	ActorUserID    *string
+	AssigneeUserID *string
+	Body           string
+	CreatedAt      time.Time
 }
 
 type IncidentEvidence struct {
@@ -115,13 +164,15 @@ type IncidentStatusChange struct {
 }
 
 type IngestToken struct {
-	ID        string
-	ProjectID string
-	Name      string
-	CreatedBy *string
-	CreatedAt time.Time
-	ExpiresAt time.Time
-	RevokedAt *time.Time
+	ID         string
+	ProjectID  string
+	Name       string
+	CreatedBy  *string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	RevokedAt  *time.Time
+	LastUsedAt *time.Time
+	ReplacedBy *string
 }
 
 type Issue struct {
@@ -143,6 +194,12 @@ type Issue struct {
 	RegressedAt     *time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+}
+
+type MfaRecoveryCode struct {
+	UserID   string
+	CodeHash []byte
+	UsedAt   *time.Time
 }
 
 type Project struct {
@@ -204,6 +261,12 @@ type User struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	LastLoginAt        *time.Time
+	TotpSecret         *string
+	TotpStartedAt      *time.Time
+	TotpEnabledAt      *time.Time
+	TotpLastStep       int64
+	TotpFailures       int32
+	TotpLockedUntil    *time.Time
 }
 
 type Webhook struct {

@@ -107,3 +107,7 @@ LOCK TABLE projects IN SHARE MODE;
 
 -- name: LockProjectRetention :one
 SELECT telemetry_retention_hours FROM projects WHERE id = @project_id FOR NO KEY UPDATE;
+
+-- Read at scrape time for the backup freshness gauges. The backup job writes the rows.
+-- name: ListBackupHeartbeats :many
+SELECT store, kind, finished_at, size_bytes FROM backup_heartbeats ORDER BY store, kind;

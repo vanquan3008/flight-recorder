@@ -1,0 +1,16 @@
+# Sends every alert to one webhook, and critical ones again every hour until they clear.
+route:
+  receiver: on-call
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: on-call
+      repeat_interval: 1h
+receivers:
+  - name: on-call
+    webhook_configs:
+      - url_file: /etc/alertmanager/webhook-url # for example the alert endpoint of your chat or paging service
+        send_resolved: true

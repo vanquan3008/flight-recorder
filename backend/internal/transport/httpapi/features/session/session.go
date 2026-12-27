@@ -34,6 +34,8 @@ type Backend interface {
 	RevokeSession(context.Context, string) error
 	GetUser(context.Context, string) (auth.User, error)
 	RecordLogin(context.Context, string) error
+	RecordSignInDenied(ctx context.Context, userID, reason string) error
+	sessionapp.MFAStore
 }
 
 // Config signs access tokens and shapes the refresh cookie.
@@ -50,6 +52,11 @@ type Config struct {
 	Production     bool
 	TLS            bool
 	TrustedProxies []netip.Prefix
+
+	// MFAKeys encrypt stored two-step secrets: the current signing secret, then earlier ones.
+	MFAKeys [][]byte
+	// RequireMFA is auth.RequireMFAOff, RequireMFAAdmins or RequireMFAAll.
+	RequireMFA string
 }
 
 type Handler struct {
@@ -68,18 +75,20 @@ func New(configuration Config, backend Backend, limiter *middleware.RequestRateL
 var refreshParameters = []string{"RefreshHeader", "RefreshCookie"}
 
 func (handler *Handler) Routes() []api.Route {
-	return []api.Route{
+	return append(handler.mfaRoutes(), []api.Route{
 		{Path: "/api/v1/auth/refresh", Method: http.MethodPost, Scope: api.ScopePublic, Public: true, Tags: []string{"auth"}, OperationID: "refreshSession", SuccessStatus: http.StatusOK, Handler: handler.refresh, Headers: refreshParameters, Response: openapi.Object[sessionView]()},
 		{Path: "/api/v1/auth/login", Method: http.MethodPost, Scope: api.ScopePublic, Public: true, Tags: []string{"auth"}, OperationID: "login", SuccessStatus: http.StatusOK, RequestBody: true, Handler: handler.login, Request: openapi.TypeOf[loginRequest](), Response: openapi.Object[sessionView]()},
 		{Path: "/api/v1/auth/logout", Method: http.MethodPost, Scope: api.ScopePublic, Public: true, Tags: []string{"auth"}, OperationID: "logout", SuccessStatus: http.StatusNoContent, Handler: handler.logout, Headers: refreshParameters, Response: openapi.Empty()},
 		{Path: "/api/v1/auth/me", Method: http.MethodGet, Scope: auth.ScopeSession, Tags: []string{"auth"}, OperationID: "getCurrentUser", Handler: handler.me, Response: openapi.Object[sessionView]()},
 		{Path: "/api/v1/auth/password", Method: http.MethodPost, Scope: auth.ScopeSession, Tags: []string{"auth"}, OperationID: "changePassword", SuccessStatus: http.StatusOK, RequestBody: true, Handler: handler.changePassword, Request: openapi.TypeOf[changePasswordRequest](), Response: openapi.Object[sessionView]()},
-	}
+	}...)
 }
 
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+	// Code is the second step, for accounts that turned it on: an authenticator or recovery code.
+	Code string `json:"code,omitempty"`
 }
 
 type changePasswordRequest struct {
@@ -94,6 +103,8 @@ type sessionView struct {
 	Memberships []auth.Membership `json:"memberships"`
 	AccessToken string            `json:"access_token,omitempty"`
 	ExpiresAt   *time.Time        `json:"expires_at,omitempty"`
+	// MFASetupRequired tells the console that only setting up two-step sign-in is allowed for now.
+	MFASetupRequired bool `json:"mfa_setup_required,omitempty"`
 }
 
 func (handler *Handler) login(responseWriter http.ResponseWriter, request *http.Request, _ auth.Principal) {
@@ -105,16 +116,31 @@ func (handler *Handler) login(responseWriter http.ResponseWriter, request *http.
 	if len(email) > maxEmailLength {
 		email = email[:maxEmailLength]
 	}
-	if !handler.allowAttempt(responseWriter, "login:"+email, "too many sign-in attempts; try again later") {
+	if !handler.allowAttempt(responseWriter, request, "login:"+email, "too many sign-in attempts; try again later") {
 		return
 	}
 	user, loginError := sessionapp.Authenticate(request.Context(), handler.backend, email, payload.Password)
-	if errors.Is(loginError, auth.ErrInvalidCredentials) {
+	var denied *sessionapp.DeniedError
+	if errors.As(loginError, &denied) {
+		// Recorded for known and unknown addresses alike, so the time it takes reveals neither.
+		if recordError := handler.backend.RecordSignInDenied(request.Context(), denied.UserID, "password"); recordError != nil {
+			handler.logger.WarnContext(request.Context(), "record denied sign-in", "error", recordError)
+		}
 		render.WriteAPIError(responseWriter, http.StatusUnauthorized, "INVALID_CREDENTIALS", auth.ErrInvalidCredentials.Error())
 		return
 	}
 	if loginError != nil {
 		handler.errors.Internal(responseWriter, request, "authenticate", loginError)
+		return
+	}
+	if mfaError := handler.mfa().Check(request.Context(), user, payload.Code); mfaError != nil {
+		// A missing code is the ordinary first step; a wrong one is a refused sign-in by somebody who has the password.
+		if errors.Is(mfaError, auth.ErrInvalidMFACode) || errors.Is(mfaError, auth.ErrMFALocked) {
+			if recordError := handler.backend.RecordSignInDenied(request.Context(), user.ID, "second_factor"); recordError != nil {
+				handler.logger.WarnContext(request.Context(), "record denied sign-in", "error", recordError)
+			}
+		}
+		handler.writeMFAError(responseWriter, request, "check second factor", mfaError)
 		return
 	}
 	refresh, _, sessionError := handler.backend.CreateSession(request.Context(), user.ID, request.UserAgent())
@@ -167,7 +193,7 @@ func (handler *Handler) changePassword(responseWriter http.ResponseWriter, reque
 	if !api.DecodeBody(responseWriter, request, &payload) {
 		return
 	}
-	if !handler.allowAttempt(responseWriter, "password:"+principal.UserID, "too many attempts; try again later") {
+	if !handler.allowAttempt(responseWriter, request, "password:"+principal.UserID, "too many attempts; try again later") {
 		return
 	}
 	changeError := sessionapp.ChangePassword(request.Context(), handler.backend, sessionapp.ChangePasswordCommand{
@@ -207,7 +233,7 @@ func (handler *Handler) sessionFor(responseWriter http.ResponseWriter, request *
 	if handler.errors.Identity(responseWriter, request, "list projects", listError) {
 		return sessionView{}, false
 	}
-	view := sessionView{User: user, Memberships: memberships}
+	view := sessionView{User: user, Memberships: memberships, MFASetupRequired: auth.MFASetupRequired(handler.config.RequireMFA, user)}
 	if !issueToken {
 		return view, true
 	}
@@ -229,8 +255,8 @@ func (handler *Handler) issueAccessToken(user auth.User) (string, time.Time, err
 }
 
 // allowAttempt counts one password attempt against key and answers 429 once the key is out of attempts.
-func (handler *Handler) allowAttempt(responseWriter http.ResponseWriter, key, message string) bool {
-	allowed, retryAfter := handler.limiter.Allow(key, loginAttemptsPerEmail, time.Now())
+func (handler *Handler) allowAttempt(responseWriter http.ResponseWriter, request *http.Request, key, message string) bool {
+	allowed, retryAfter := handler.limiter.Allow(request.Context(), key, loginAttemptsPerEmail, time.Now())
 	if allowed {
 		return true
 	}

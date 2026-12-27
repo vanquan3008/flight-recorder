@@ -36,6 +36,7 @@ export function OverviewPage() {
     performance,
     performancePending,
     isPending,
+    stale,
     error,
     refetch,
   } = useOverviewData(window.from, window.to);
@@ -107,6 +108,7 @@ export function OverviewPage() {
           canCreate={session?.role === "owner"}
           hasTrace={hasTrace}
         />
+        <div className="stale" aria-busy={stale}>
         {showHero && (
           <StatusHero
             status={status}
@@ -117,7 +119,7 @@ export function OverviewPage() {
           />
         )}
         {!quiet && (
-          <div className="stat-grid mb-3.5 grid grid-cols-2 gap-3 max-sm:gap-2 min-[901px]:grid-cols-4">
+          <div className="stat-grid stagger mb-3.5 grid grid-cols-2 gap-3 max-sm:gap-2 min-[901px]:grid-cols-4">
             {cards.map((card) => {
               const { Icon, color } = card;
               const content = (
@@ -130,7 +132,7 @@ export function OverviewPage() {
                       <Icon size={14} />
                     </span>
                   </div>
-                  <strong className="my-0.5 block text-2xl tabular-nums font-bold tracking-tight text-slate-950 dark:text-white">
+                  <strong key={card.value} className="my-0.5 block text-2xl motion-safe:animate-fade-in tabular-nums font-bold tracking-tight text-slate-950 dark:text-white">
                     {card.value.toLocaleString()}
                   </strong>
                   <span title={card.hint} className="text-[11px] font-medium text-faint">
@@ -139,10 +141,10 @@ export function OverviewPage() {
                 </>
               );
               const cardClasses =
-                "stat-card flex min-w-0 flex-col justify-between rounded-xl border border-line bg-surface px-4 py-3 shadow-glass max-sm:px-3 text-inherit no-underline transition-colors";
+                "stat-card flex min-w-0 flex-col justify-between rounded-xl border border-line bg-surface px-4 py-3 shadow-glass max-sm:px-3 text-inherit no-underline";
               return card.path ? (
                 <Link
-                  className={cardClasses + " hover:border-accent/60 hover:bg-info-bg"}
+                  className={cardClasses + " transition-[border-color,background-color,translate,box-shadow] hover:-translate-y-0.5 hover:border-accent/60 hover:bg-info-bg hover:shadow-(--shadow-bento-hover)"}
                   to={contextURL(card.path, location.search, true)}
                   key={card.label}
                 >
@@ -210,6 +212,7 @@ export function OverviewPage() {
             )}
           </div>
         ) : null}
+        </div>
       </div>
 
       {!quiet && (

@@ -42,6 +42,8 @@ type Dependencies struct {
 	TokenInvalidator ingesttokens.Invalidator
 	// ScopeInvalidator drops cached OTLP scope entries when project environments change.
 	ScopeInvalidator projects.Cache
+	// RateCounter shares API rate limits between replicas; nil limits each replica on its own.
+	RateCounter middleware.SharedCounter
 	// StreamHub feeds the live stream and is closed on shutdown.
 	StreamHub *live.Hub
 }
@@ -85,7 +87,7 @@ func New(configuration config.Config, dependencies Dependencies) *Server {
 		tlsCertificate:  configuration.App.TLS.CertificateFile,
 		tlsPrivateKey:   configuration.App.TLS.PrivateKeyFile,
 
-		rateLimiter: middleware.NewRequestRateLimiter(configuration.HTTP.RateLimitWindow),
+		rateLimiter: middleware.NewRequestRateLimiter(configuration.HTTP.RateLimitWindow).WithShared(dependencies.RateCounter),
 		rateLimits: rateLimits{
 			queries: configuration.HTTP.RateLimitRequests,
 			auth:    configuration.HTTP.RateLimitAuthRequests,
@@ -116,6 +118,7 @@ func New(configuration config.Config, dependencies Dependencies) *Server {
 		MaxConcurrentQueries:    configuration.HTTP.MaxConcurrentQueries,
 		MaxConcurrentLogQueries: configuration.HTTP.MaxConcurrentLogQueries,
 		RequestTimeout:          configuration.HTTP.RequestTimeout,
+		RequireMFA:              configuration.Auth.RequireMFA,
 	}, dependencies.Backends.Access, dependencies.Logger, dependencies.Metrics)
 	server.routes = server.featureRoutes(configuration, dependencies)
 
@@ -175,7 +178,7 @@ func (server *Server) rateLimitKey(request *http.Request) (string, int) {
 	switch {
 	case strings.HasSuffix(request.URL.Path, "/replays"):
 		class, limit = "replay", server.rateLimits.replay
-	case strings.HasPrefix(request.URL.Path, "/api/v1/auth/") || strings.HasSuffix(request.URL.Path, "/ingest-tokens"):
+	case strings.HasPrefix(request.URL.Path, "/api/v1/auth/") || strings.Contains(request.URL.Path, "/ingest-tokens"):
 		class, limit = "auth", server.rateLimits.auth
 	}
 	return class + ":" + server.clientAddress(request), limit

@@ -33,7 +33,7 @@ export function Badge({ value }: { value?: string }) {
   const status = label.toUpperCase();
   const tone = ["ERROR", "HIGH", "CRITICAL", "FATAL", "OPEN", "FAILED", "REGRESSED"].includes(status)
     ? "border-rose-500/25 bg-danger-bg text-danger-fg"
-    : ["MEDIUM", "WARN", "WARNING", "INVESTIGATING", "PENDING", "UNRESOLVED"].includes(status)
+    : ["MEDIUM", "WARN", "WARNING", "INVESTIGATING", "PENDING", "UNRESOLVED", "RETIRING"].includes(status)
     ? "border-amber-500/25 bg-warn-bg text-warn-fg"
     : ["LOW", "INFO", "INFORMATION", "OK", "RESOLVED", "DELIVERED", "ACTIVE"].includes(status)
     ? "border-emerald-500/25 bg-ok-bg text-ok-fg" : "border-transparent bg-neutral-bg text-neutral-fg";
@@ -62,9 +62,9 @@ function SkeletonRows() {
     <div className="skeleton-rows grid" aria-hidden="true">
       {skeletonWidths.map((width) => (
         <div className="sk-row grid grid-cols-[64px_minmax(0,1fr)_72px] items-center gap-5 border-t border-glass-divider py-3 max-[620px]:grid-cols-[48px_minmax(0,1fr)]" key={width}>
-          <i className="sk block h-3 rounded-md bg-linear-to-r from-text/7 via-text/14 to-text/7 bg-size-[240%_100%] motion-safe:animate-skeleton sk-pill h-4.5 rounded-full" />
-          <i className="sk block h-3 rounded-md bg-linear-to-r from-text/7 via-text/14 to-text/7 bg-size-[240%_100%] motion-safe:animate-skeleton" style={{ width: `${width}%` }} />
-          <i className="sk block h-3 rounded-md bg-linear-to-r from-text/7 via-text/14 to-text/7 bg-size-[240%_100%] motion-safe:animate-skeleton sk-figure w-14 justify-self-end max-[620px]:hidden" />
+          <i className="sk sk-pill h-4.5 rounded-full" />
+          <i className="sk" style={{ width: `${width}%` }} />
+          <i className="sk sk-figure w-14 justify-self-end max-[620px]:hidden" />
         </div>
       ))}
     </div>
@@ -82,19 +82,19 @@ export function Loading({ page = false }: { page?: boolean }) {
       Loading…
     </span>
   );
-  if (!page) return <div className="loading grid gap-3 px-4 py-4.5 motion-safe:animate-appear" role="status">{label}<SkeletonRows /></div>;
+  if (!page) return <div className="loading grid gap-3 px-4 py-4.5" role="status">{label}<SkeletonRows /></div>;
   return (
-    <div className="loading grid grid-cols-[minmax(0,1fr)] gap-3 px-4 py-4.5 motion-safe:animate-appear loading-page gap-3.5 p-0" role="status">
+    <div className="loading grid grid-cols-[minmax(0,1fr)] gap-3 px-4 py-4.5 loading-page gap-3.5 p-0" role="status">
       <div className="sk-head grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-1 pb-1.5" aria-hidden="true">
-        <i className="sk block h-3 rounded-md bg-linear-to-r from-text/7 via-text/14 to-text/7 bg-size-[240%_100%] motion-safe:animate-skeleton" style={{ width: 240, height: 24 }} />
-        <i className="sk block h-3 rounded-md bg-linear-to-r from-text/7 via-text/14 to-text/7 bg-size-[240%_100%] motion-safe:animate-skeleton" style={{ width: 380, maxWidth: "70%", height: 12 }} />
+        <i className="sk" style={{ width: 240, height: 24 }} />
+        <i className="sk" style={{ width: 380, maxWidth: "70%", height: 12 }} />
       </div>
       <div className="sk-strip border border-glass-edge bg-glass backdrop-glass shadow-glass grid grid-cols-4 overflow-hidden rounded-[18px] max-[900px]:grid-cols-2 [&>div]:grid [&>div]:gap-2.5 [&>div]:border-r [&>div]:border-glass-divider [&>div]:p-4 [&>div:last-child]:border-r-0" aria-hidden="true">
         {[0, 1, 2, 3].map((index) => (
           <div key={index}>
-            <i className="sk block h-3 rounded-md bg-linear-to-r from-text/7 via-text/14 to-text/7 bg-size-[240%_100%] motion-safe:animate-skeleton" style={{ width: "55%", height: 10 }} />
-            <i className="sk block h-3 rounded-md bg-linear-to-r from-text/7 via-text/14 to-text/7 bg-size-[240%_100%] motion-safe:animate-skeleton" style={{ width: "32%", height: 24 }} />
-            <i className="sk block h-3 rounded-md bg-linear-to-r from-text/7 via-text/14 to-text/7 bg-size-[240%_100%] motion-safe:animate-skeleton" style={{ width: "74%", height: 10 }} />
+            <i className="sk" style={{ width: "55%", height: 10 }} />
+            <i className="sk" style={{ width: "32%", height: 24 }} />
+            <i className="sk" style={{ width: "74%", height: 10 }} />
           </div>
         ))}
       </div>

@@ -202,6 +202,36 @@ func (q *Queries) DeleteExpiredWebhookDeliveries(ctx context.Context, arg Delete
 	return result.RowsAffected(), nil
 }
 
+const listBackupHeartbeats = `-- name: ListBackupHeartbeats :many
+SELECT store, kind, finished_at, size_bytes FROM backup_heartbeats ORDER BY store, kind
+`
+
+// Read at scrape time for the backup freshness gauges. The backup job writes the rows.
+func (q *Queries) ListBackupHeartbeats(ctx context.Context) ([]BackupHeartbeat, error) {
+	rows, err := q.db.Query(ctx, listBackupHeartbeats)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BackupHeartbeat{}
+	for rows.Next() {
+		var i BackupHeartbeat
+		if err := rows.Scan(
+			&i.Store,
+			&i.Kind,
+			&i.FinishedAt,
+			&i.SizeBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectRetention = `-- name: ListProjectRetention :many
 SELECT id, telemetry_retention_hours FROM projects ORDER BY id
 `

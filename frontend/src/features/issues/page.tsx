@@ -2,7 +2,7 @@ import { ArrowRight, RotateCcw, Search, Server } from "lucide-react";
 import type { FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { compactSearchParams } from "../../shared/api";
-import { Badge, DetailLink, ErrorState, PageHeader, PagedTable, Panel, TimeCell } from "../../shared/ui";
+import { ActivePill, Badge, DetailLink, ErrorState, PageHeader, PagedTable, Panel, TimeCell } from "../../shared/ui";
 import { secondaryButtonClass } from "../../shared/ui/styles";
 import { releaseRange, useIssuesQuery } from "./use-issues";
 
@@ -42,10 +42,11 @@ export function IssuesPage() {
           Each issue is one failure in your code, grouped by its stack trace or message, for as long as it keeps happening.
         </PageHeader>
         <div className="mb-3.5 flex flex-col justify-between gap-3 md:flex-row md:items-center">
-          <div role="tablist" aria-label="Filter issues by status" className="inline-flex items-center gap-1 overflow-x-auto rounded-full border border-line bg-surface-solid p-1">
+          <div role="tablist" aria-label="Filter issues by status" className="relative inline-flex items-center gap-1 overflow-x-auto rounded-full border border-line bg-surface-solid p-1">
+            <ActivePill watch={status} selector="[aria-selected=true]" className="rounded-full bg-btn shadow-sm" />
             {statusTabs.map((tab) => (
               <button key={tab.key} type="button" role="tab" aria-selected={status === tab.key} onClick={() => setStatus(tab.key)}
-                className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${status === tab.key ? "bg-accent text-white" : "text-muted hover:text-text"}`}>
+                className={`relative rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${status === tab.key ? "text-btn-text" : "text-muted hover:text-text"}`}>
                 {tab.label}
               </button>
             ))}
@@ -54,7 +55,7 @@ export function IssuesPage() {
             <div className="relative inline-flex items-center">
               <Search size={14} className="pointer-events-none absolute left-3 text-muted" aria-hidden="true" />
               <input name="service" placeholder="Filter by service…" aria-label="Filter by service" defaultValue={service} key={service}
-                className="h-[34px] w-48 rounded-full border border-line bg-surface-solid pr-3 pl-8 text-xs focus:ring-2 focus:ring-sky-500/35 focus:outline-none md:w-56" />
+                className="h-[34px] w-48 rounded-full border border-line bg-surface-solid pr-3 pl-8 text-xs focus:ring-2 focus:ring-accent/35 focus:outline-none md:w-56" />
             </div>
             <button type="submit" className={secondaryButtonClass}>Apply</button>
             {(service || status) && (

@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, CircleAlert, Layers3, Search, X } from "luci
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
-import { BottomSheet, Empty, useMediaQuery } from "../../shared/ui";
+import { ActivePill, BottomSheet, Empty, useMediaQuery } from "../../shared/ui";
 import { SpanDetail } from "./span-detail";
 import { getSpanDisplayInfo } from "./trace-format";
 import { type TraceModel, axisTicks, formatMs, isError, visibleRows } from "./trace-model";
@@ -70,7 +70,7 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
     const info = getSpanDisplayInfo(row.span);
     const rowStyle = { "--svc": `var(--svc-${row.serviceIndex % 6})`, "--wf-depth": Math.min(row.depth, 8), height: ROW_HEIGHT,
       ...(top !== undefined ? { position: "absolute", top, left: 0, right: 0 } : {}) } as CSSProperties;
-    return <li key={id} data-span-id={id} className={`wf-row border-b border-line-soft ${dim ? "dim opacity-50" : ""} ${selected === id ? "selected bg-hover shadow-[inset_3px_0_var(--color-accent)]" : "hover:bg-hover"} ${failed ? "failed" : ""}`} style={rowStyle}>
+    return <li key={id} data-span-id={id} className={`wf-row border-b border-line-soft transition-[background-color,opacity] ${dim ? "dim opacity-50" : ""} ${selected === id ? "selected bg-hover shadow-[inset_3px_0_var(--color-accent)]" : "hover:bg-hover"} ${failed ? "failed" : ""}`} style={rowStyle}>
       <div className={`${columns} h-full px-3 sm:px-4`}>
         <div className="flex min-w-0 items-center gap-1 pl-[calc(var(--wf-depth)*0.25rem)] @min-[36rem]/waterfall:pl-[calc(var(--wf-depth)*0.625rem)]">
           {row.hasChildren && !filtering ? <button type="button" className="flex h-8 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-text" aria-expanded={!collapsed.has(id)} aria-label={`${collapsed.has(id) ? "Expand" : "Collapse"} ${row.span.name}`} onClick={() => toggle(id)}>{collapsed.has(id) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</button> : <span className="w-5 shrink-0" />}
@@ -81,7 +81,7 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
         </div>
         <div className="wf-rail relative h-full cursor-pointer overflow-hidden" aria-hidden="true" onClick={(event) => selectSpan(id, event.currentTarget.closest("li")?.querySelector<HTMLButtonElement>(".wf-main") ?? null)}>
           {ticks.map((tick) => <span key={tick.fraction} className="pointer-events-none absolute inset-y-0 w-px bg-line-soft" style={{ left: `${tick.fraction * 100}%` }} />)}
-          <span className={`wf-bar absolute top-1/2 h-3 min-w-[3px] -translate-y-1/2 rounded-sm ${failed ? "bg-rose-500" : "bg-(--svc)"} ${selected === id ? "ring-2 ring-accent/30 ring-offset-2 ring-offset-surface-solid" : "opacity-80"}`} style={{ left: `${row.offset * 100}%`, width: `${row.width * 100}%` }} title={`${formatMs(row.startMs)} → ${formatMs(row.startMs + row.durationMs)}`} />
+          <span className={`wf-bar absolute top-1/2 h-3 min-w-[3px] -translate-y-1/2 origin-left rounded-sm transition-opacity motion-safe:animate-grow-right ${failed ? "bg-rose-500" : "bg-(--svc)"} ${selected === id ? "ring-2 ring-accent/30 ring-offset-2 ring-offset-surface-solid" : "opacity-80"}`} style={{ left: `${row.offset * 100}%`, width: `${row.width * 100}%` }} title={`${formatMs(row.startMs)} → ${formatMs(row.startMs + row.durationMs)}`} />
         </div>
         <span className={`text-right font-mono text-[11px] tabular-nums ${failed ? "font-semibold text-rose-600 dark:text-rose-300" : "text-muted"}`}>{formatMs(row.durationMs)}</span>
       </div>
@@ -92,9 +92,10 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
       <div className="flex items-center gap-2"><Layers3 size={16} className="text-muted" /><h2 id="waterfall-title" className="m-0 text-sm font-semibold">Span waterfall</h2><span className="rounded-md bg-neutral-bg px-1.5 py-0.5 text-[10px] font-medium text-muted">{model.rows.length.toLocaleString("en")} {model.rows.length === 1 ? "span" : "spans"}</span></div>
       <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
         <label className="relative min-w-0 flex-[1_1_7rem] sm:w-44"><Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" /><input ref={searchRef} type="search" aria-label="Search spans" placeholder="Search spans…" value={search} onChange={(event) => { resetScroll(); setSearch(event.target.value); }} className="h-9 w-full rounded-lg border border-glass-field-edge bg-glass-field py-1 pr-2 pl-8 text-xs text-text focus:border-accent focus:ring-2 focus:ring-accent/15" /></label>
-        <div className="inline-flex rounded-lg border border-line p-0.5" role="group" aria-label="Span status filter">
-          <button type="button" aria-pressed={!errorsOnly} onClick={() => { resetScroll(); setErrorsOnly(false); }} className={`min-h-7 whitespace-nowrap rounded-md px-2 py-1 text-[11px] ${!errorsOnly ? "bg-btn text-btn-text" : "text-muted"}`}>All spans</button>
-          <button type="button" aria-pressed={errorsOnly} onClick={() => { resetScroll(); setErrorsOnly(true); }} className={`min-h-7 whitespace-nowrap rounded-md px-2 py-1 text-[11px] ${errorsOnly ? "bg-btn text-btn-text" : "text-muted"}`}>Errors <span className="ml-0.5 opacity-70">{model.errors}</span></button>
+        <div className="relative inline-flex rounded-lg border border-line p-0.5" role="group" aria-label="Span status filter">
+          <ActivePill watch={errorsOnly} selector="[aria-pressed=true]" />
+          <button type="button" aria-pressed={!errorsOnly} onClick={() => { resetScroll(); setErrorsOnly(false); }} className={`relative min-h-7 whitespace-nowrap rounded-md px-2 py-1 text-[11px] transition-colors ${!errorsOnly ? "text-btn-text" : "text-muted hover:text-text"}`}>All spans</button>
+          <button type="button" aria-pressed={errorsOnly} onClick={() => { resetScroll(); setErrorsOnly(true); }} className={`relative min-h-7 whitespace-nowrap rounded-md px-2 py-1 text-[11px] transition-colors ${errorsOnly ? "text-btn-text" : "text-muted hover:text-text"}`}>Errors <span className="ml-0.5 opacity-70">{model.errors}</span></button>
         </div>
       </div>
     </header>
@@ -129,7 +130,7 @@ export function Waterfall({ model, traceID, focus, onFocus, children }: Props) {
         ? <BottomSheet open title="Span details" onClose={closeInspector}>
           <div className="-mx-5"><SpanDetail key={selectedRow.span.span_id} span={selectedRow.span} traceID={traceID} startMs={selectedRow.startMs} durationMs={selectedRow.durationMs} /></div>
         </BottomSheet>
-        : <aside className="wf-inspector max-h-[min(42rem,70dvh)] min-w-0 overflow-y-auto border-l border-line bg-surface-sunken/25" aria-label="Selected span inspector" onKeyDown={(event) => { if (event.key === "Escape") closeInspector(); }}>
+        : <aside className="wf-inspector motion-safe:animate-panel-in max-h-[min(42rem,70dvh)] min-w-0 overflow-y-auto border-l border-line bg-surface-sunken/25" aria-label="Selected span inspector" onKeyDown={(event) => { if (event.key === "Escape") closeInspector(); }}>
           <SpanDetail key={selectedRow.span.span_id} span={selectedRow.span} traceID={traceID} startMs={selectedRow.startMs} durationMs={selectedRow.durationMs} onClose={closeInspector} />
         </aside>)}
     </div>

@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { api, queryString } from "../../shared/api";
 import { useAuth } from "../../shared/session";
 import type { Incident, Page, RequestPerformance, TelemetryQuality, TraceSummary } from "../../shared/types";
@@ -6,6 +6,7 @@ import type { Incident, Page, RequestPerformance, TelemetryQuality, TraceSummary
 const latest = <T,>(path: string, credential: string) => ({
   queryKey: ["overview", path],
   queryFn: ({ signal }: { signal: AbortSignal }) => api<Page<T>>(path, credential, { signal }),
+  placeholderData: keepPreviousData,
 });
 
 export function useOverviewData(from: string, to: string) {
@@ -25,12 +26,14 @@ export function useOverviewData(from: string, to: string) {
     queryKey: ["overview", qualityPath],
     queryFn: ({ signal }: { signal: AbortSignal }) => api<TelemetryQuality>(qualityPath, credential, { signal }),
     enabled: !incidents.isPending && !traces.isPending,
+    placeholderData: keepPreviousData,
   });
 
   const performance = useQuery({
     queryKey: ["performance", performancePath],
     queryFn: ({ signal }) => api<RequestPerformance>(performancePath, credential, { signal }),
     enabled: !incidents.isPending && !traces.isPending,
+    placeholderData: keepPreviousData,
   });
 
   const isPending = incidents.isPending || traces.isPending;
@@ -51,6 +54,8 @@ export function useOverviewData(from: string, to: string) {
     performance: performance.data,
     performancePending: performance.isPending,
     isPending,
+    /** A new time range is loading; the figures still belong to the previous one. */
+    stale: incidents.isPlaceholderData || traces.isPlaceholderData,
     error,
     refetch,
   };

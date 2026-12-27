@@ -31,7 +31,7 @@ export function ScopeChip({ environment, onEnvironment, dot }: { environment: st
   if (!session) return null;
   const project = session.project?.project.name ?? "Choose project";
   const environmentLabel = options.find((option) => option.value === environment)?.label ?? environment;
-  const canPickEnvironment = Boolean(projectID) && !session.user.must_change_password;
+  const canPickEnvironment = Boolean(projectID) && !(session.restricted || session.user.must_change_password);
   const projects = session.memberships.map(({ project: item }) => ({ value: item.id, label: item.name }));
 
   return <>

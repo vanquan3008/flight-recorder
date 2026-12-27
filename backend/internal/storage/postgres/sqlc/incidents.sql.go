@@ -62,6 +62,30 @@ func (q *Queries) AddIncidentOccurrences(ctx context.Context, arg AddIncidentOcc
 	return err
 }
 
+const canWorkInProject = `-- name: CanWorkInProject :one
+SELECT EXISTS (
+    SELECT 1 FROM users
+    WHERE users.id = $1 AND disabled_at IS NULL
+      AND (platform_admin OR EXISTS (
+          SELECT 1 FROM project_members AS member
+          WHERE member.project_id = $2 AND member.user_id = users.id
+      ))
+)::boolean
+`
+
+type CanWorkInProjectParams struct {
+	UserID    string
+	ProjectID string
+}
+
+// An active account can own a project's incidents as its member, or as the super administrator.
+func (q *Queries) CanWorkInProject(ctx context.Context, arg CanWorkInProjectParams) (bool, error) {
+	row := q.db.QueryRow(ctx, canWorkInProject, arg.UserID, arg.ProjectID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const findIncidentsInWindows = `-- name: FindIncidentsInWindows :many
 SELECT probe.position::integer AS position, found.id, found.last_seen_at
 FROM generate_subscripts($1::text[], 1) AS probe(position)
@@ -119,11 +143,13 @@ func (q *Queries) FindIncidentsInWindows(ctx context.Context, arg FindIncidentsI
 }
 
 const getIncident = `-- name: GetIncident :one
-SELECT id, primary_service, COALESCE(trace_id, '')::text AS trace_id, COALESCE(request_id, '')::text AS request_id,
+SELECT incidents.id, primary_service, COALESCE(trace_id, '')::text AS trace_id, COALESCE(request_id, '')::text AS request_id,
        fingerprint, title, COALESCE(error_type, '')::text AS error_type, COALESCE(error_message, '')::text AS error_message,
-       http_status, severity, status, first_seen_at, last_seen_at, occurrence_count
+       http_status, severity, status, first_seen_at, last_seen_at, occurrence_count,
+       assignee_user_id, COALESCE(assignee.display_name, '')::text AS assignee_name
 FROM incidents
-WHERE project_id = $1 AND environment_id = $2 AND id = $3
+LEFT JOIN users AS assignee ON assignee.id = incidents.assignee_user_id
+WHERE project_id = $1 AND environment_id = $2 AND incidents.id = $3
 `
 
 type GetIncidentParams struct {
@@ -147,6 +173,8 @@ type GetIncidentRow struct {
 	FirstSeenAt     time.Time
 	LastSeenAt      time.Time
 	OccurrenceCount int64
+	AssigneeUserID  *string
+	AssigneeName    string
 }
 
 func (q *Queries) GetIncident(ctx context.Context, arg GetIncidentParams) (GetIncidentRow, error) {
@@ -167,6 +195,8 @@ func (q *Queries) GetIncident(ctx context.Context, arg GetIncidentParams) (GetIn
 		&i.FirstSeenAt,
 		&i.LastSeenAt,
 		&i.OccurrenceCount,
+		&i.AssigneeUserID,
+		&i.AssigneeName,
 	)
 	return i, err
 }
@@ -262,6 +292,39 @@ func (q *Queries) InsertIncident(ctx context.Context, arg InsertIncidentParams) 
 	return err
 }
 
+const insertIncidentActivity = `-- name: InsertIncidentActivity :one
+INSERT INTO incident_activity (id, project_id, incident_id, kind, actor_user_id, assignee_user_id, body, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING COALESCE((SELECT display_name FROM users WHERE users.id = actor_user_id), '')::text AS actor_name
+`
+
+type InsertIncidentActivityParams struct {
+	ID             string
+	ProjectID      string
+	IncidentID     string
+	Kind           string
+	ActorUserID    *string
+	AssigneeUserID *string
+	Body           string
+	CreatedAt      time.Time
+}
+
+func (q *Queries) InsertIncidentActivity(ctx context.Context, arg InsertIncidentActivityParams) (string, error) {
+	row := q.db.QueryRow(ctx, insertIncidentActivity,
+		arg.ID,
+		arg.ProjectID,
+		arg.IncidentID,
+		arg.Kind,
+		arg.ActorUserID,
+		arg.AssigneeUserID,
+		arg.Body,
+		arg.CreatedAt,
+	)
+	var actor_name string
+	err := row.Scan(&actor_name)
+	return actor_name, err
+}
+
 const insertIncidentOccurrence = `-- name: InsertIncidentOccurrence :exec
 INSERT INTO incident_occurrences (id, project_id, incident_id, event_id, occurred_at)
 VALUES ($1, $2, $3, $4, $5)
@@ -313,6 +376,82 @@ func (q *Queries) InsertIncidentStatusChange(ctx context.Context, arg InsertInci
 		arg.ChangedAt,
 	)
 	return err
+}
+
+const listIncidentActivity = `-- name: ListIncidentActivity :many
+SELECT activity.id, activity.kind, activity.actor_user_id, COALESCE(actor.display_name, '')::text AS actor_name,
+       activity.assignee_user_id, COALESCE(assignee.display_name, '')::text AS assignee_name,
+       activity.body, activity.created_at
+FROM incident_activity AS activity
+JOIN incidents AS scoped_incident
+  ON scoped_incident.project_id = activity.project_id
+ AND scoped_incident.id = activity.incident_id
+ AND scoped_incident.environment_id = $1
+LEFT JOIN users AS actor ON actor.id = activity.actor_user_id
+LEFT JOIN users AS assignee ON assignee.id = activity.assignee_user_id
+WHERE activity.project_id = $2
+  AND activity.incident_id = $3
+  AND ($4::timestamptz IS NULL
+       OR activity.created_at < $4
+       OR (activity.created_at = $4 AND activity.id < $5::uuid))
+ORDER BY activity.created_at DESC, activity.id DESC
+LIMIT $6::integer
+`
+
+type ListIncidentActivityParams struct {
+	EnvironmentID string
+	ProjectID     string
+	IncidentID    string
+	Before        *time.Time
+	CursorID      *string
+	RowLimit      int32
+}
+
+type ListIncidentActivityRow struct {
+	ID             string
+	Kind           string
+	ActorUserID    *string
+	ActorName      string
+	AssigneeUserID *string
+	AssigneeName   string
+	Body           string
+	CreatedAt      time.Time
+}
+
+func (q *Queries) ListIncidentActivity(ctx context.Context, arg ListIncidentActivityParams) ([]ListIncidentActivityRow, error) {
+	rows, err := q.db.Query(ctx, listIncidentActivity,
+		arg.EnvironmentID,
+		arg.ProjectID,
+		arg.IncidentID,
+		arg.Before,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIncidentActivityRow{}
+	for rows.Next() {
+		var i ListIncidentActivityRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.ActorUserID,
+			&i.ActorName,
+			&i.AssigneeUserID,
+			&i.AssigneeName,
+			&i.Body,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listIncidentEvents = `-- name: ListIncidentEvents :many
@@ -527,35 +666,41 @@ func (q *Queries) ListIncidentStatusChanges(ctx context.Context, arg ListInciden
 }
 
 const listIncidents = `-- name: ListIncidents :many
-SELECT id, primary_service, COALESCE(trace_id, '')::text AS trace_id, COALESCE(request_id, '')::text AS request_id,
+SELECT incidents.id, primary_service, COALESCE(trace_id, '')::text AS trace_id, COALESCE(request_id, '')::text AS request_id,
        fingerprint, title, COALESCE(error_type, '')::text AS error_type, COALESCE(error_message, '')::text AS error_message,
-       http_status, severity, status, first_seen_at, last_seen_at, occurrence_count
+       http_status, severity, status, first_seen_at, last_seen_at, occurrence_count,
+       assignee_user_id, COALESCE(assignee.display_name, '')::text AS assignee_name
 FROM incidents
+LEFT JOIN users AS assignee ON assignee.id = incidents.assignee_user_id
 WHERE project_id = $1
   AND environment_id = $2
   AND ($3::text IS NULL OR primary_service = $3)
   AND ($4::text IS NULL OR severity = $4)
   AND ($5::text IS NULL OR status = $5)
-  AND ($6::timestamptz IS NULL OR last_seen_at >= $6)
-  AND ($7::timestamptz IS NULL OR last_seen_at <= $7)
-  AND ($8::timestamptz IS NULL
-       OR last_seen_at < $8
-       OR (last_seen_at = $8 AND id < $9::uuid))
-ORDER BY last_seen_at DESC, id DESC
-LIMIT $10::integer
+  AND ($6::uuid IS NULL OR assignee_user_id = $6)
+  AND (NOT $7::boolean OR assignee_user_id IS NULL)
+  AND ($8::timestamptz IS NULL OR last_seen_at >= $8)
+  AND ($9::timestamptz IS NULL OR last_seen_at <= $9)
+  AND ($10::timestamptz IS NULL
+       OR last_seen_at < $10
+       OR (last_seen_at = $10 AND incidents.id < $11::uuid))
+ORDER BY last_seen_at DESC, incidents.id DESC
+LIMIT $12::integer
 `
 
 type ListIncidentsParams struct {
-	ProjectID     string
-	EnvironmentID string
-	Service       *string
-	Severity      *string
-	Status        *string
-	FromTime      *time.Time
-	ToTime        *time.Time
-	Before        *time.Time
-	CursorID      *string
-	RowLimit      int32
+	ProjectID      string
+	EnvironmentID  string
+	Service        *string
+	Severity       *string
+	Status         *string
+	AssigneeUserID *string
+	Unassigned     bool
+	FromTime       *time.Time
+	ToTime         *time.Time
+	Before         *time.Time
+	CursorID       *string
+	RowLimit       int32
 }
 
 type ListIncidentsRow struct {
@@ -573,6 +718,8 @@ type ListIncidentsRow struct {
 	FirstSeenAt     time.Time
 	LastSeenAt      time.Time
 	OccurrenceCount int64
+	AssigneeUserID  *string
+	AssigneeName    string
 }
 
 func (q *Queries) ListIncidents(ctx context.Context, arg ListIncidentsParams) ([]ListIncidentsRow, error) {
@@ -582,6 +729,8 @@ func (q *Queries) ListIncidents(ctx context.Context, arg ListIncidentsParams) ([
 		arg.Service,
 		arg.Severity,
 		arg.Status,
+		arg.AssigneeUserID,
+		arg.Unassigned,
 		arg.FromTime,
 		arg.ToTime,
 		arg.Before,
@@ -610,6 +759,8 @@ func (q *Queries) ListIncidents(ctx context.Context, arg ListIncidentsParams) ([
 			&i.FirstSeenAt,
 			&i.LastSeenAt,
 			&i.OccurrenceCount,
+			&i.AssigneeUserID,
+			&i.AssigneeName,
 		); err != nil {
 			return nil, err
 		}
@@ -649,6 +800,25 @@ func (q *Queries) ListRecordedOccurrenceEventIDs(ctx context.Context, arg ListRe
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockIncidentAssignee = `-- name: LockIncidentAssignee :one
+SELECT assignee_user_id FROM incidents
+WHERE project_id = $1 AND environment_id = $2 AND id = $3
+FOR UPDATE
+`
+
+type LockIncidentAssigneeParams struct {
+	ProjectID     string
+	EnvironmentID string
+	ID            string
+}
+
+func (q *Queries) LockIncidentAssignee(ctx context.Context, arg LockIncidentAssigneeParams) (*string, error) {
+	row := q.db.QueryRow(ctx, lockIncidentAssignee, arg.ProjectID, arg.EnvironmentID, arg.ID)
+	var assignee_user_id *string
+	err := row.Scan(&assignee_user_id)
+	return assignee_user_id, err
 }
 
 const lockIncidentFingerprints = `-- name: LockIncidentFingerprints :exec
@@ -733,6 +903,28 @@ func (q *Queries) ReopenResolvedIncidents(ctx context.Context, arg ReopenResolve
 	return items, nil
 }
 
+const setIncidentAssignee = `-- name: SetIncidentAssignee :exec
+UPDATE incidents SET assignee_user_id = $1, updated_at = $2
+WHERE project_id = $3 AND id = $4
+`
+
+type SetIncidentAssigneeParams struct {
+	AssigneeUserID *string
+	ChangedAt      time.Time
+	ProjectID      string
+	ID             string
+}
+
+func (q *Queries) SetIncidentAssignee(ctx context.Context, arg SetIncidentAssigneeParams) error {
+	_, err := q.db.Exec(ctx, setIncidentAssignee,
+		arg.AssigneeUserID,
+		arg.ChangedAt,
+		arg.ProjectID,
+		arg.ID,
+	)
+	return err
+}
+
 const setIncidentStatus = `-- name: SetIncidentStatus :exec
 UPDATE incidents SET status = $1, updated_at = $2
 WHERE project_id = $3 AND environment_id = $4 AND id = $5
@@ -755,4 +947,29 @@ func (q *Queries) SetIncidentStatus(ctx context.Context, arg SetIncidentStatusPa
 		arg.ID,
 	)
 	return err
+}
+
+const touchIncident = `-- name: TouchIncident :execrows
+UPDATE incidents SET updated_at = $1
+WHERE project_id = $2 AND environment_id = $3 AND id = $4
+`
+
+type TouchIncidentParams struct {
+	ChangedAt     time.Time
+	ProjectID     string
+	EnvironmentID string
+	ID            string
+}
+
+func (q *Queries) TouchIncident(ctx context.Context, arg TouchIncidentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, touchIncident,
+		arg.ChangedAt,
+		arg.ProjectID,
+		arg.EnvironmentID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

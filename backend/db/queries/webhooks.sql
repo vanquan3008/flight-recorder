@@ -59,3 +59,19 @@ WHERE project_id = @project_id
        OR (created_at = sqlc.narg(before) AND id < sqlc.narg(cursor_id)::uuid))
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: LockWebhookDelivery :one
+SELECT delivery.status, delivery.event_type, webhook.enabled
+FROM webhook_deliveries AS delivery
+JOIN webhooks AS webhook ON webhook.project_id = delivery.project_id AND webhook.id = delivery.webhook_id
+WHERE delivery.project_id = @project_id AND delivery.webhook_id = @webhook_id AND delivery.id = @id
+FOR UPDATE OF delivery;
+
+-- Gives a finished delivery another round of attempts. The attempt number keeps growing: it fences
+-- leases, so starting over would let a late outcome of an old attempt pass for the new one.
+-- name: RequeueWebhookDelivery :one
+UPDATE webhook_deliveries
+SET status = 'pending', max_attempts = attempt + 3, next_attempt_at = now(), updated_at = now()
+WHERE project_id = @project_id AND webhook_id = @webhook_id AND id = @id
+RETURNING id, webhook_id, event_type, status, attempt, max_attempts, http_status,
+          COALESCE(last_error, '')::text AS last_error, next_attempt_at, created_at;

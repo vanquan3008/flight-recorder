@@ -138,6 +138,12 @@ Envelopes are not copied, so occurrences recorded before the upgrade show only t
 trigger that rejects any update, so the trail is append-only.
 `000011_project_retention_hours` counts a project's retention in hours instead of days and keeps the length
 of every policy. Its down migration rounds up to whole days.
+`000012_alert_rules` adds `alert_rules` and `alert_states`. Its down migration deletes every rule; incidents stay.
+`000013_ingest_token_rotation` adds `last_used_at` and `replaced_by` to `ingest_tokens`, and keeps names unique only
+among tokens that have not been replaced. Its down migration renames replaced tokens, which still work until they expire.
+`000014_incident_ownership` adds the incident assignee and `incident_activity`. Its down migration deletes every note and assignment.
+`000015_backup_heartbeats` adds the table the [backup job](../deploy/backup/README.md) reports to.
+`000016_mfa` adds the two-step sign-in columns and recovery codes. Its down migration turns two-step sign-in off for everyone.
 Review the down SQL before rollback. Recreating a dropped table does not restore its rows. The baseline has no down SQL, so a baseline rollback is
 rejected before journal or table changes. Add changes under a new ID and leave applied files intact.
 
@@ -215,11 +221,37 @@ grace period of at least 35 seconds. Exporters retry unacknowledged data.
   **Settings → Accounts** (`POST /api/v1/users`) with a temporary password. Until the person replaces
   it, only `/auth/me` and `/auth/password` answer. Project owners and admins grant access in
   **Settings → Members**. Passwords must be 12–256 characters.
-- **Sign-in.** Limits apply per IP and allow ten attempts per email during the configured window.
+- **Sign-in.** Limits apply per IP and allow ten attempts per email during the configured window, across
+  every replica that shares a Redis cache ([rate limits](#rate-limits)).
   Unknown emails and wrong passwords get the same message and take the same time to check. On success,
   the server creates a refresh session, sets the `tp_refresh` cookie (`HttpOnly`, `SameSite=Strict`,
   path `/api/v1/auth`), and returns the project list and an **access token** (HS256 JWT, valid for 15
-  minutes).
+  minutes). The session and its `session.started` audit entry commit together. A refused sign-in records
+  `session.denied` with the account's ID, or `unknown` when the address belongs to no account. The typed
+  address is never stored, because people sometimes type a password there. Both cases write one row, so
+  the answer takes the same time.
+- **Two-step sign-in.** An account can add a second step in **Settings → Security**: after the password, sign-in asks
+  for the 6-digit code of an authenticator app (TOTP, RFC 6238). `POST /auth/mfa/setup` takes the password again and
+  returns a secret once; `POST /auth/mfa/enable` confirms it with a code and returns eight single-use recovery codes
+  once; `POST /auth/mfa/disable` takes the password and a code. Sign-in then answers 401 `MFA_REQUIRED` to a correct
+  password without a code, and takes the code in the same request as `code`. A wrong code answers 401
+  `INVALID_MFA_CODE` and is audited as a refused sign-in with `reason: second_factor`, which tells a known password
+  from a wrong one. A code works once, and the codes of the 30-second steps before and after the current one are
+  accepted for clocks that differ; spaces in a code are ignored. Five wrong codes in a row lock the second step of
+  that account for 15 minutes (429 `MFA_LOCKED` with `Retry-After`), whichever replica they reach; a right code
+  starts the count again. That leaves somebody who has the password about one chance in 700 a day of guessing a
+  code, and lets them keep the owner out while they try, which the audit trail shows. A setup key that is not
+  confirmed within 15 minutes stops working. The secret is stored encrypted with a key derived from `TRACEPILOT_AUTH_JWT_SECRET`; after
+  that secret rotates, a secret is re-encrypted at its account's next sign-in while the previous one is still
+  configured. Without the key that sealed it, sign-in with a code answers 409 `MFA_RESET_REQUIRED`; a recovery code
+  still works. Recovery codes carry 80 bits and are stored as digests. `TRACEPILOT_AUTH_REQUIRE_MFA` is `off`, `admins`, or `all`: an account
+  the policy covers gets 403 `MFA_SETUP_REQUIRED` everywhere except its own password and two-step settings until it
+  turns two-step sign-in on, and cannot turn it off. The super administrator resets somebody else's lost device, or
+  a setup they never finished, with `DELETE /api/v1/users/{id}/mfa`; their own comes off only with their password
+  and a code. Project owners do not see who uses two-step sign-in: only the account itself and the super
+  administrator do. Turning it on, off, or resetting it is audited. Sessions opened before it was
+  turned on stay signed in. There is no QR code: the console shows the key to type, and a link that opens an
+  authenticator on the same device.
 - The HTTP handler decodes the request, applies rate limits, and calls
   `application/session.Authenticate` through a credential reader interface. The use case normalizes the
   email, verifies the password, and rejects locked accounts. It returns database errors separately from
@@ -243,6 +275,21 @@ grace period of at least 35 seconds. Exporters retry unacknowledged data.
   and refresh.
 
 ## 4. API authentication and authorization
+
+### Rate limits
+
+A client may send `TRACEPILOT_HTTP_RATE_LIMIT_REQUESTS` reads, `..._AUTH_REQUESTS` sign-in, token, and account
+requests, and `..._REPLAY_REQUESTS` replays per `TRACEPILOT_HTTP_RATE_LIMIT_WINDOW`. A refused request gets 429 with
+`Retry-After`.
+
+Each process counts first in memory, so a client it already refuses costs nothing more. With a Redis cache, an
+allowed request is then counted in Redis as well, and the limit holds across replicas. That adds one round trip,
+cut off after 100 ms. If Redis is slow or down, the process uses its own count until the cache's circuit breaker
+closes again: the limit then applies per replica, and no request fails because of it. Redis sees only a hash of the
+client, never an address or email. The windows are fixed, so a client can send up to two limits around the
+boundary of two windows. The limit on failed OTLP authentication stays per process.
+
+### Request steps
 
 In order, the request passes through request ID, security headers, metrics, rate limits for `query`,
 `auth`, and `replay`, access logging, CORS, panic recovery, body limits, and the router.
@@ -269,7 +316,7 @@ The router enforces the **scope** declared in the route table.
    step 2, so account and environment lookups that wait for a pooled connection also end with 504.
    An exhausted slot wait returns 503. An exceeded query deadline returns 504. Public authentication routes under `/auth/*` use
    16 dedicated slots, so telemetry queries cannot exhaust their budget. Prometheus reports wait times
-   and active slots per gate (`query`, `logs`, `auth`) in `tracepilot_concurrency_gate_*` and authentication cache activity in
+   and active slots per gate (`query`, `logs`, `auth`, `export`) in `tracepilot_concurrency_gate_*` and authentication cache activity in
    `tracepilot_auth_cache_requests_total`.
 
 ## 5. OTLP ingestion
@@ -488,10 +535,17 @@ the HTTP caller receives the refund answer. [Run the demo](../README.md#try-the-
 - A `RESOLVED` incident reopens if an occurrence newer than the resolution arrives within the one-hour
   deduplication window. The actor is `system` and the webhook event is `incident.opened` with `reopened:
   true`. An `IGNORED` incident stays ignored when new occurrences arrive.
+- **Owner and notes.** `PUT /api/v1/incidents/{id}/assignee` with `{"user_id": "..."}` gives an incident to an
+  active member of the project, and an empty `user_id` takes the owner away. Anyone with the `write` scope can do
+  both. `POST /api/v1/incidents/{id}/notes` adds a note of up to 4,000 characters. `GET /api/v1/incidents/{id}/activity`
+  pages notes and changes of owner, newest first. Entries cannot be edited or deleted through the API, and retention removes
+  them with the incident. `GET /api/v1/incidents?assignee=` takes `me`, `none`, or a user ID. Someone who leaves the
+  project stays the owner on record until the incident is given to somebody else. Assigning sends no
+  notification.
 - The console loads an incident with two queries, one for incident details and one for analysis. The
   header shows status, severity, service, occurrence count, and first and last seen timestamps.
-  Investigation, Occurrences, Linked telemetry, and Status history support keyboard navigation and store
-  the selected tab in the URL. The three data tabs query the API when opened. Cursor pagination fetches
+  Investigation, Occurrences, Linked telemetry, Notes, and Status history support keyboard navigation and store
+  the selected tab in the URL. The data tabs query the API when opened. Cursor pagination fetches
   25 records at a time, renders the current page, and caches up to 20 loaded pages.
 - Analysis shows up to three hypotheses, eight items of evidence, and eight relationships per page.
   Scores are heuristics for ranking possible causes. Selecting a hypothesis filters evidence by ID.
@@ -548,6 +602,41 @@ time range. The backend reads one ClickHouse row at a time and emits a cursor wh
 would cross the page budget. A single large span can still form its own page. Incident analysis reads its
 evidence from PostgreSQL and the dependencies ClickHouse observed during that evidence window.
 
+### Alert rules
+
+An owner sets rules per environment in **Alerts** or with `/api/v1/alert-rules`; everyone in the project
+can read them. Each change records an audit entry. An environment holds up to 50 rules. A rule watches one
+service, or every service on its own:
+
+| Metric | Fires when | Value |
+| --- | --- | --- |
+| `error_rate` | Failed requests exceed a percentage | Served requests and consumed messages |
+| `latency_p95` | p95 latency exceeds a number of milliseconds | The same, from the minute rollups where they are current |
+| `no_data` | The service sent no span and no log | Needs one service and a window of at least 5 minutes |
+
+Every minute, the detection worker evaluates an environment's rules before the baseline detectors. Rules
+with the same window share one query, so windows are limited to 1, 5, 10, 15, 30, and 60 minutes. The
+[domain package](../backend/internal/domain/alert/) decides each step:
+
+- A breach is `pending` until it has held for `for_minutes`, then `firing`. A window with fewer than
+  `min_requests` is not judged: it ends a pending alert but never a firing one.
+- A firing alert recovers after five minutes within its limit, which keeps a value near the threshold from
+  notifying repeatedly. If evaluation stops for more than five minutes, both waits start over.
+- `alert_states` keeps only pending and firing services. Saving a step locks the rule and is skipped when
+  the rule changed since it was read. A new condition, or turning a rule off, clears its alerts.
+
+Each breached minute of a firing alert adds an occurrence to the rule's incident for that service, in the
+same transaction as the alert's state, so incidents and webhooks behave as in [section 6](#6-incident-lifecycle):
+one `incident.opened` per alert, and a reopen when someone resolves the incident while the breach goes on.
+When the alert recovers, the system resolves an `OPEN` incident and queues `incident.resolved`. An incident
+that someone is investigating, or has ignored, keeps its status. A snoozed rule is still evaluated but opens
+no incident; one that is still firing afterwards opens it then. Deleting a rule keeps its incidents.
+
+`POST /api/v1/alert-rules/preview` replays a definition over the last 24 hours, within the project's
+retention, with the same reads and steps, and stores nothing. It evaluates 30-minute windows every 2 minutes
+and 60-minute windows every 4 to bound the query. Telemetry that arrived late counts in a preview, though
+live evaluation may have missed it.
+
 ## 8. Ingest tokens
 
 A project owner creates tokens with names unique within the project. Tokens expire after one year by
@@ -563,8 +652,20 @@ the receiver uses the project's default.
 The receiver looks up token metadata in a cache with a configured TTL. When the owner revokes a token
 through the API, the replica handling the request clears its local entry and the shared cache entry,
 and reads that token only from PostgreSQL for one TTL, so revocation there does not depend on reaching
-the shared cache. Other replicas may retain local entries until TTL expiry. Separate signing keys let operators rotate
+the shared cache. Other replicas may retain local entries until TTL expiry (30 seconds by default). Separate signing keys let operators rotate
 user account keys without interrupting OTLP exporters.
+
+**Rotation.** `POST /api/v1/projects/{projectID}/ingest-tokens/{tokenID}/rotate` with `{"overlap_hours": 24}` issues a
+successor with the same name and lifetime, and returns its JWT once. The replaced token keeps working for the
+overlap (0 to 168 hours, 24 by default) and never longer than it would have. Its row points at the successor, and the
+console shows it as **Retiring**. A token rotates once: two requests at the same moment produce one successor, and the
+other gets 409 `TOKEN_INACTIVE`. To rotate: rotate, put the new value in the exporter, check that the new token shows
+**Last used** and that the old one stops moving, then revoke the old token or let it expire. After a leak, rotate with an
+overlap of 0 and revoke the old token.
+
+**Last used** is written when a replica reads the token from PostgreSQL rather than its cache, at most once every five
+minutes. It can lag by that much, and costs the ingestion path nothing. A failed write is counted in
+`tracepilot_auth_cache_requests_total{kind="token_usage"}` and never refuses telemetry.
 
 ## 9. Webhooks and the outbox
 
@@ -582,6 +683,12 @@ number fences the lease: a worker whose lease expired and was claimed again cann
 result. A delivery whose webhook secret the configured key cannot decrypt fails on its own, with the
 cause in `last_error`, so it never blocks the deliveries queued behind it. The worker checks the destination URL, requires HTTPS, blocks private and metadata address ranges, skips redirects, and signs the request with HMAC (`X-TracePilot-Signature`, `X-TracePilot-Delivery`, `X-TracePilot-Timestamp`). Failed attempts mark permanent errors (such as SSRF blocks or non-`408`/`429` `4xx` responses) `failed` immediately, honor `Retry-After` on `429`, otherwise apply capped exponential backoff with jitter while the row remains leased in `sending`, until delivery succeeds or reaches `max_attempts`. Administrators can also probe any endpoint immediately via `POST /api/v1/webhooks/{webhookID}/test` and filter history by `status`. Consumers should expect at-least-once delivery.
 
+`POST /api/v1/webhooks/{webhookID}/deliveries/{deliveryID}/redeliver` sends a finished delivery again, whether it failed or
+succeeded, and answers 202. It keeps the delivery's ID and payload, so a receiver that already handled it can skip the
+repeat, and allows three more attempts. A new signature and timestamp are made for each attempt. A delivery still
+pending or being sent answers 409 `DELIVERY_ACTIVE`, and a disabled webhook 409 `WEBHOOK_DISABLED`. The attempt number
+keeps rising, so the late result of an earlier worker cannot overwrite the new one. Each request is audited as `webhook.redelivered`.
+
 Each poll claims up to `NOTIFICATIONS_WORKERS` deliveries and waits for the entire batch to send and
 record its results before polling again. A slow endpoint therefore cannot cause overlapping polls to
 accumulate workers or leases.
@@ -596,7 +703,7 @@ stays the same.
 ### Audit trail
 
 `audit_events` answers who changed what, when, and from where for the control plane: projects,
-environments, retention, members, accounts, ingest tokens, and webhooks. Every store records its entry
+environments, retention, members, accounts, ingest tokens, webhooks, and alert rules. Every store records its entry
 through `storage/postgres/audit` in the transaction of the change, so a change and its entry commit or
 roll back together. The `Origin` middleware attaches the request ID, the client address (from
 `X-Forwarded-For` only behind `TRACEPILOT_HTTP_TRUSTED_PROXIES`), and the user agent (at most 512 bytes) to each
@@ -607,7 +714,35 @@ retention still deletes entries older than `TRACEPILOT_STORAGE_RETENTION_AUDIT_M
 as an owner. Changes that belong to no project, which today are account changes (`user.created`,
 `user.updated`, `user.password_set`, including the `create-admin` entry), form the platform trail:
 the super administrator reads it with `GET /api/v1/platform/audit-events` and in
-**Settings → Platform audit**. Both lists page newest first. Detail never holds secrets or passwords.
+**Settings → Platform audit**, as are changes to two-step sign-in (`user.mfa_enabled`, `user.mfa_disabled`, `user.mfa_reset`). Sign-ins belong to no project either, so `session.started` and `session.denied` are there too.
+Both lists page newest first. Detail never holds secrets or passwords.
+
+Both trails filter by `action` (a prefix, such as `member.` or `session.denied`), `actor` (a user ID), `from`, and `to`. Adding
+`/export` to either path downloads what the filters match.
+
+### Exports
+
+`GET /api/v1/logs/export`, `GET /api/v1/audit-events/export`, and `GET /api/v1/platform/audit-events/export` take the filters of
+their list plus `format` (`ndjson` by default, or `csv`) and `limit` (10,000 rows by default, 50,000 at most). A log export
+needs `from` and `to`, or a `traceId`.
+
+- **Memory.** The server reads one page (1,000 logs or 500 audit entries), writes it, then reads the next. It never holds more than a page.
+- **Isolation.** Exports have four slots per process and five minutes each, apart from the slots searches use. One project
+  takes at most two of them and one person one: a second export by the same person gets 429 `EXPORT_RUNNING`, and one beyond
+  the slots 503 after 500 ms. Within ClickHouse, its pages are ordinary log queries. Access is checked when an export starts,
+  not again during its five minutes.
+- **A partial file never looks complete.** An error after the first row, a panic included, breaks the connection, so the
+  client reports a failed download. The console then saves nothing. This needs HTTP/1.1 or later; an HTTP/1.0 request, and a
+  `HEAD`, get 405. The access log and the request counter still show 200 for a broken export, because the status went out
+  with the first row; the error log line `export stopped early` is the signal.
+- **The limit.** An export that reaches `limit` may leave rows out. The API does not mark it; compare the row count with the
+  limit, as the console does.
+- **Access.** Anyone who can read the project's logs can export them. The `logs.exported` or `audit.exported` entry is written
+  first, and an export that cannot be recorded is refused. It names the format, limit, time range, service, severity
+  (each cut to 120 characters), and trace ID, and says whether text or attributes were searched, but not their values.
+- **Spreadsheets.** A CSV cell that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading `'`, because
+  log text comes from whoever can reach a monitored service. Every cell is quoted, so a spreadsheet that splits on semicolons
+  cannot start a new cell inside log text. Use NDJSON when a program reads the file.
 
 ## 10. Partitioning and retention
 
@@ -749,7 +884,9 @@ flowchart LR
 
 ## 12. Known limits
 
-- Rate limits apply per process. Use additional limits at the reverse proxy for multiple replicas.
+- Rate limits hold across replicas only with a Redis cache, and per process while Redis is down. Failed OTLP
+  authentication is always limited per process. See [rate limits](#rate-limits).
+- Exports cover logs and the audit trail, not traces or metrics, and stop at 50,000 rows. Export a longer period in several time ranges.
 - Live Tail is best-effort and uses memory in the process serving the connection. Events stay within
   that replica.
 - The ingestion queue lives in memory. No acknowledged record depends on it, because the acknowledgment waits for the
@@ -759,8 +896,10 @@ flowchart LR
   content, so it may regroup and resend records without creating duplicates.
 - The queue byte budget estimates queued data. gRPC decodes before queuing and its stream limit applies
   per connection, so process RSS can exceed the queue budget.
-- SSO, MFA, email password reset, and project or environment deletion are outside the current feature
-  set.
+- Alert rules run once a minute on the telemetry stored by then. Spans that arrive after their window closed can
+  still count in longer windows but do not trigger the shorter one again.
+- SSO, email password reset, and project or environment deletion are outside the current feature
+  set. Two-step sign-in has no QR code and no WebAuthn or passkeys.
 - Use the [load test](../README.md#load-testing) to establish capacity on the deployment hardware.
   `ListTraces` picks the page from matching spans first, ordered by each trace's latest matching span,
   then summarizes only those traces. Matching still reads every span in the window, so cost grows with
@@ -903,6 +1042,7 @@ feature packages own their SQL, transactions, mappings, and tests.
 | Audit trail of control-plane changes | `audit/` (written in each change's transaction) | — |
 | Incidents, occurrences, status, notification events | `incidents/` | — |
 | Delivery queue and webhook configuration | `outbox/`, `webhooks/` | — |
+| Alert rules and their state | `alerts/` | `analytics/` (request windows) |
 | Telemetry persistence | `signals/` (incident occurrence links) | `logs/`, `traces/`, `metrics/`, `failures/` |
 | Analysis and detection | `analytics/`, `detection/` (worker lease) | `analytics/`, `detection/`, `rollups/` |
 | Cleanup and retention | `maintenance/` (history, policy locks) | `retention/` (partitions, deletes) |
@@ -913,6 +1053,10 @@ PostgreSQL's `sqlc/`, `pgbatch/`, `pglock/`, and `pgvalue/` remain shared infras
 tests live beside the feature they exercise and use `integration/pgtest` or `integration/chtest` for
 fixtures. PostgreSQL feature suites create separate migrated databases, and ClickHouse tests create a
 database per test. Runtime packages cannot import these test helpers.
+
+### Console motion
+
+Shared motion lives in [motion.css](../frontend/src/styles/motion.css) and [motion.tsx](../frontend/src/shared/ui/motion.tsx). Animations play when something appears, not when data refreshes, and are off when the browser asks for reduced motion. When a filter or time range changes, lists keep the earlier rows, dimmed, until the new ones arrive; rows of another list or project are never kept.
 
 ## HTTP API architecture
 
@@ -1017,7 +1161,9 @@ Every error uses one envelope:
   in `features/webhooks`.
 - `api.Errors.Internal` logs the cause once, with the request context so the line carries
   `request_id`, `trace_id`, and `span_id`. It answers `500 INTERNAL_ERROR`, or
-  `504 QUERY_TIMEOUT` when the deadline expired. The response never includes the cause.
+  `504 QUERY_TIMEOUT` when the deadline expired. The response never includes the cause. A client that
+  leaves before the answer, such as a closed tab, counts as 499 and is logged at debug level with the cause, so it does not
+  raise the error rate. During a slowdown, requests that people abandon are counted this way too, so the 5xx rate understates it.
 
 Handlers return after writing an error. Lower layers wrap errors with context and do not log them.
 

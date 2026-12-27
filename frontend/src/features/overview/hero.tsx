@@ -57,7 +57,7 @@ export function StatusHero({ status, incidents, performance, pending, filters }:
         {incidents.length > shownIncidents && <li className="status-more block border-0 bg-transparent px-1 py-0 [&_a]:text-[11.5px] [&_a]:font-semibold [&_a]:text-accent [&_a]:no-underline"><Link to={contextURL(`/incidents?${filters}`, location.search, true)}>All {incidents.length} incidents →</Link></li>}
       </ul> : <Link className={`status-cta ${primaryButtonClass} mt-2 self-start no-underline`} to={contextURL(`/traces?${filters}`, location.search, true)}>Explore traces →</Link>}
     </div>
-    <div className="status-chart flex min-w-0 flex-col justify-between border-t border-glass-divider bg-surface/22 px-4.5 pt-3.5 pb-2.5 min-[1100px]:border-t-0 min-[1100px]:border-l [&>.performance-trend]:border-0 [&>.performance-trend]:bg-transparent [&>.performance-trend]:p-0 [&_.empty]:py-9">
+    <div className="status-chart flex min-w-0 flex-col justify-center gap-1 border-t border-glass-divider bg-surface/22 px-4.5 pt-3.5 pb-2.5 min-[1100px]:border-t-0 min-[1100px]:border-l [&>.performance-trend]:h-auto [&>.performance-trend]:border-0 [&>.performance-trend]:bg-transparent [&>.performance-trend]:p-0 [&_.empty]:py-9">
       {pending ? <p className="empty m-0 p-8 text-center text-sm text-muted">Loading traffic…</p> : performance ? <PerformanceTrend series={performance.series} kind="rate" /> : <p className="empty m-0 p-8 text-center text-sm text-muted">Traffic is unavailable right now.</p>}
       <Link className="status-chart-link inline-flex items-center gap-1 self-end px-0.5 pt-0.5 pb-1 text-[11.5px] font-semibold text-accent no-underline hover:underline" to={contextURL(`/performance?${filters}`, location.search, true)}>Performance details →</Link>
     </div>
