@@ -2,6 +2,7 @@ import { Activity, ArrowUpRight, Clock3, Hash, Layers3, Server } from "lucide-re
 import type { Incident } from "../../shared/types";
 import { BackLink, Badge, CopyButton, DetailLink, formatTime } from "../../shared/ui";
 import { secondaryButtonClass } from "../../shared/ui/styles";
+import { IncidentOwner } from "./incident-owner";
 
 const incidentTransitions: Record<string, string[]> = {
   OPEN: ["INVESTIGATING", "RESOLVED", "IGNORED"], INVESTIGATING: ["RESOLVED", "IGNORED"],
@@ -9,7 +10,7 @@ const incidentTransitions: Record<string, string[]> = {
 };
 const actions: Record<string, string> = { INVESTIGATING: "Start investigating", RESOLVED: "Resolve incident", IGNORED: "Ignore incident", OPEN: "Reopen incident" };
 
-export function IncidentHeader({ incident, pending, error, onStatus }: { incident: Incident; pending: boolean; error?: Error | null; onStatus: (status: string) => void }) {
+export function IncidentHeader({ incident, pending, error, onStatus, onAssign }: { incident: Incident; pending: boolean; error?: Error | null; onStatus: (status: string) => void; onAssign: (userID: string) => void }) {
   return <header className="min-w-0">
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <BackLink fallback="/incidents" fallbackLabel="incidents" />
@@ -33,8 +34,9 @@ export function IncidentHeader({ incident, pending, error, onStatus }: { inciden
         <div className="flex flex-wrap items-center gap-2" aria-label="Incident status actions">
           {(incidentTransitions[incident.status] ?? []).map((status) => <button key={status} type="button" disabled={pending} onClick={() => onStatus(status)}
             className={`${secondaryButtonClass} ${status === "RESOLVED" ? "border-emerald-500/25 text-ok-fg" : ""}`}>{actions[status]}</button>)}
-          {pending && <span role="status" className="text-xs text-muted">Updating status…</span>}
+          {pending && <span role="status" className="text-xs text-muted">Updating…</span>}
         </div>
+        <IncidentOwner incident={incident} pending={pending} onAssign={onAssign} />
         {incident.trace_id && <DetailLink to={`/traces/${incident.trace_id}`} className="inline-flex items-center gap-1.5 text-xs font-medium text-accent no-underline hover:underline">Open linked trace<ArrowUpRight size={13} /></DetailLink>}
       </div>
       {error && <p role="alert" className="m-0 border-t border-rose-500/20 bg-danger-bg px-5 py-3 text-xs text-danger-fg">{error.message}</p>}

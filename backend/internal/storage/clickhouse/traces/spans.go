@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
+	"github.com/vanquan3008/tracepilot/internal/query"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 )
 
@@ -91,13 +92,13 @@ func eventSpan(event telemetry.Event) (storedSpan, error) {
 		DependencyType: dependencyType, DependencyName: dependencyName,
 	}
 	var err error
-	if row.ResourceAttributes, err = client.AttributeMap(event.ResourceAttributes); err != nil {
+	if row.ResourceAttributes, err = query.AttributeText(event.ResourceAttributes); err != nil {
 		return row, err
 	}
-	if row.ScopeAttributes, err = client.AttributeMap(event.ScopeAttributes); err != nil {
+	if row.ScopeAttributes, err = query.AttributeText(event.ScopeAttributes); err != nil {
 		return row, err
 	}
-	if row.SpanAttributes, err = client.AttributeMap(event.RecordAttributes); err != nil {
+	if row.SpanAttributes, err = query.AttributeText(event.RecordAttributes); err != nil {
 		return row, err
 	}
 	if row.SpanEvents, err = client.JSONArray(event.SpanEvents); err != nil {

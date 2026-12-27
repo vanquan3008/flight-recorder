@@ -13,15 +13,15 @@ func LogRecordOf(event telemetry.Event) (LogRecord, error) {
 	if err != nil {
 		return LogRecord{}, fmt.Errorf("encode log body: %w", telemetry.ErrInvalidEvent)
 	}
-	resource, err := logAttributes(event.ResourceAttributes)
+	resource, err := attributeJSON(event.ResourceAttributes)
 	if err != nil {
 		return LogRecord{}, err
 	}
-	scope, err := logAttributes(event.ScopeAttributes)
+	scope, err := attributeJSON(event.ScopeAttributes)
 	if err != nil {
 		return LogRecord{}, err
 	}
-	attributes, err := logAttributes(event.RecordAttributes)
+	attributes, err := attributeJSON(event.RecordAttributes)
 	if err != nil {
 		return LogRecord{}, err
 	}
@@ -40,7 +40,17 @@ func LogRecordOf(event telemetry.Event) (LogRecord, error) {
 	return record, nil
 }
 
-func logAttributes(values map[string]any) (json.RawMessage, error) {
+func attributeJSON(values map[string]any) (json.RawMessage, error) {
+	text, err := AttributeText(values)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(text)
+}
+
+// AttributeText returns attribute values as the text that is stored, shown, and filtered on: strings as
+// they are, other values as JSON, null as "". The OpenTelemetry ClickHouse exporter does the same.
+func AttributeText(values map[string]any) (map[string]string, error) {
 	result := make(map[string]string, len(values))
 	for key, value := range values {
 		switch typed := value.(type) {
@@ -49,13 +59,12 @@ func logAttributes(values map[string]any) (json.RawMessage, error) {
 		case string:
 			result[key] = typed
 		default:
-			encoded, err := json.Marshal(value)
+			encoded, err := json.Marshal(typed)
 			if err != nil {
-				return nil, fmt.Errorf("encode log attributes: %w", telemetry.ErrInvalidEvent)
+				return nil, fmt.Errorf("encode attribute: %w", telemetry.ErrInvalidEvent)
 			}
 			result[key] = string(encoded)
 		}
 	}
-	encoded, err := json.Marshal(result)
-	return encoded, err
+	return result, nil
 }

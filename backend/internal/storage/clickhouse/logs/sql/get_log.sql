@@ -1,4 +1,4 @@
 SELECT %s
-FROM tracepilot_log_records FINAL
+FROM tracepilot_log_records
 WHERE %s
-LIMIT 1%s
+LIMIT 1

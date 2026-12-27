@@ -36,7 +36,7 @@ func (guard *Guard) watchStream(ctx context.Context, principal auth.Principal, c
 
 func (guard *Guard) streamAllowed(ctx context.Context, principal auth.Principal, claims auth.Claims) bool {
 	user, err := guard.store.GetUser(ctx, principal.UserID)
-	if err != nil || user.ID != claims.Subject || user.DisabledAt != nil || user.MustChangePassword ||
+	if err != nil || user.ID != claims.Subject || user.DisabledAt != nil || user.MustChangePassword || auth.MFASetupRequired(guard.requireMFA, user) ||
 		claims.TokenVersion != user.TokenVersion() || !time.Now().Before(claims.ExpiresAt) {
 		return false
 	}

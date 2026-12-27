@@ -78,10 +78,10 @@ func TestSubmitRejectsWhenQueueStaysFull(t *testing.T) {
 		secondResult <- submitError
 	}()
 	queueDeadline := time.Now().Add(time.Second)
-	for len(ingestionPipeline.queue) != 1 && time.Now().Before(queueDeadline) {
+	for ingestionPipeline.waiting.Load() != 1 && time.Now().Before(queueDeadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if len(ingestionPipeline.queue) != 1 {
+	if ingestionPipeline.waiting.Load() != 1 {
 		t.Fatal("second event did not fill the queue")
 	}
 	if persisted, _, submitError := ingestionPipeline.Submit(context.Background(), []telemetry.Event{{ID: "third"}}); persisted != 0 || !errors.Is(submitError, ErrUnavailable) {
@@ -174,10 +174,10 @@ func TestShutdownDrainsQueuedWork(t *testing.T) {
 		second <- err
 	}()
 	deadline := time.Now().Add(time.Second)
-	for len(ingestionPipeline.queue) != 1 && time.Now().Before(deadline) {
+	for ingestionPipeline.waiting.Load() != 1 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if len(ingestionPipeline.queue) != 1 {
+	if ingestionPipeline.waiting.Load() != 1 {
 		t.Fatal("second event was not queued")
 	}
 
@@ -200,9 +200,20 @@ func TestShutdownDrainsQueuedWork(t *testing.T) {
 }
 
 func BenchmarkSubmitBatch(b *testing.B) {
+	benchmarkSubmitBatch(b, false)
+}
+
+func BenchmarkSubmitBatchMixed(b *testing.B) {
+	benchmarkSubmitBatch(b, true)
+}
+
+func benchmarkSubmitBatch(b *testing.B, mixed bool) {
 	events := make([]telemetry.Event, 256)
 	for index := range events {
 		events[index] = telemetry.Event{ID: "event", ServiceName: "benchmark", Attributes: map[string]any{"index": index}}
+		if mixed && index%2 == 1 {
+			events[index].EnvironmentID = "staging"
+		}
 	}
 	ingestionPipeline := New(Config{QueueSize: 4096, QueueMaxBytes: 64 << 20, BatchSize: 256, Workers: 4, EnqueueTimeout: time.Second, BatchTimeout: time.Second, FlushInterval: time.Millisecond}, func(context.Context, []telemetry.Event) error {
 		return nil

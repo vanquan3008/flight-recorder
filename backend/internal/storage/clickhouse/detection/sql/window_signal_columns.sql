@@ -7,4 +7,4 @@
        sumIf(duration_ns, started_at >= {current:DateTime64(9, 'UTC')}) / current_calls) AS current_latency_nanos,
     if(baseline_calls = 0, 0,
        sumIf(duration_ns, started_at < {current:DateTime64(9, 'UTC')}) / baseline_calls) AS baseline_latency_nanos,
-    arraySlice(arraySort(groupUniqArrayIf(trace_id, started_at >= {current:DateTime64(9, 'UTC')})), 1, 5) AS trace_ids
+    arraySlice(arrayPartialSort(5, groupUniqArrayIf(trace_id, started_at >= {current:DateTime64(9, 'UTC')})), 1, 5) AS trace_ids

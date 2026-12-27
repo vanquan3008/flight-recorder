@@ -74,7 +74,7 @@ func queueIncidentWrite(ctx context.Context, writes *sqlcstore.Queries, ingestio
 
 func queueEventEvidence(ctx context.Context, writes *sqlcstore.Queries, ingestion config.IngestionConfig, incidentID string, event telemetry.Event) {
 	// A detector's summary is derived evidence, not another measured error.
-	if event.Signal == "" && event.Type == telemetry.EventCustom && event.ErrorType == "OBSERVABILITY_ANOMALY" && event.Attributes["detector"] == "baseline" {
+	if incident.Detected(event) {
 		return
 	}
 	traceIDs := []string{}

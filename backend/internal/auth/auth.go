@@ -68,6 +68,10 @@ type IngestToken struct {
 	CreatedAt time.Time  `json:"created_at"`
 	ExpiresAt time.Time  `json:"expires_at"`
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	// LastUsedAt lags by up to five minutes; see RecordIngestTokenUse.
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	// ReplacedBy is the token that took over this one's name; this one works until ExpiresAt.
+	ReplacedBy string `json:"replaced_by,omitempty"`
 }
 
 // Active reports whether the token can still be used at the given moment.

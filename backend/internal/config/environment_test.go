@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestEnvironmentFileWithUTF8BOM(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte("\uFEFFTRACEPILOT_HTTP_ADDRESS=:9200\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	values, err := readEnvironmentFileAt(path)
+	if err != nil || values["TRACEPILOT_HTTP_ADDRESS"] != ":9200" {
+		t.Fatalf("failed to read first variable after BOM: %v", err)
+	}
+}
+
 func TestEnvironmentFileDoesNotMutateProcessAndCanReload(t *testing.T) {
 	clearConfigEnvironment(t)
 	root := t.TempDir()

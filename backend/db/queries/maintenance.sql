@@ -100,10 +100,14 @@ WHERE id IN (
 -- Telemetry retention policies. ClickHouse cleanup holds these locks so a policy cannot change
 -- while the rows it governs are being removed.
 -- name: ListProjectRetention :many
-SELECT id, telemetry_retention_days FROM projects ORDER BY id;
+SELECT id, telemetry_retention_hours FROM projects ORDER BY id;
 
 -- name: LockProjectRetentionCatalog :exec
 LOCK TABLE projects IN SHARE MODE;
 
 -- name: LockProjectRetention :one
-SELECT telemetry_retention_days FROM projects WHERE id = @project_id FOR NO KEY UPDATE;
+SELECT telemetry_retention_hours FROM projects WHERE id = @project_id FOR NO KEY UPDATE;
+
+-- Read at scrape time for the backup freshness gauges. The backup job writes the rows.
+-- name: ListBackupHeartbeats :many
+SELECT store, kind, finished_at, size_bytes FROM backup_heartbeats ORDER BY store, kind;

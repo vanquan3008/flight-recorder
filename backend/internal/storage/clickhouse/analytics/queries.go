@@ -31,3 +31,9 @@ var requestPerformanceSQL string
 
 //go:embed sql/clean_minutes.sql
 var cleanMinutesSQL string
+
+//go:embed sql/request_windows.sql
+var requestWindowsSQL string
+
+//go:embed sql/telemetry_minutes.sql
+var telemetryMinutesSQL string

@@ -57,7 +57,7 @@ func TestRetryConvergesAcrossStorageBoundariesIntegration(t *testing.T) {
 			event.EnvironmentID = scope.EnvironmentID
 			batch := []telemetry.Event{event}
 			fault := interruptedWrite{ch, pg, stage}
-			first := eventWriter{fault, fault}
+			first := eventWriter{telemetry: fault, incidents: fault}
 			if err := first.StoreEvents(ctx, scope, batch); !errors.Is(err, errInterruptedWrite) {
 				t.Fatalf("unexpected first write: %v", err)
 			}
@@ -86,7 +86,7 @@ func TestRetryConvergesAcrossStorageBoundariesIntegration(t *testing.T) {
 			default:
 				check(1, 0)
 			}
-			restarted := eventWriter{ch, pg}
+			restarted := eventWriter{telemetry: ch, incidents: pg}
 			for range 2 {
 				if err := restarted.StoreEvents(ctx, scope, batch); err != nil {
 					t.Fatal(err)

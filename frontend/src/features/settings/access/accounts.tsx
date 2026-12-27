@@ -39,7 +39,11 @@ export function AccountsSection() {
     const values = new FormData(form);
     create.mutate({ email: String(values.get("email") || "").trim(), display_name: String(values.get("name") || "").trim() }, { onSuccess: () => form.reset() });
   };
-  const failure = create.error || update.error || reset.error;
+  const resetTwoStep = useMutation({
+    mutationFn: (account: Account) => api<void>(`/api/v1/users/${account.id}/mfa`, credential, { method: "DELETE" }),
+    onSuccess: refresh,
+  });
+  const failure = create.error || update.error || reset.error || resetTwoStep.error;
   return <>
     {issued && <SecretNotice {...issued} onDismiss={() => setIssued(null)} />}
     <Panel title="Accounts" meta={`${accounts.length} loaded`}>
@@ -54,10 +58,11 @@ export function AccountsSection() {
           const self = account.id === session?.user.id;
           return [
             <span className="person grid gap-px [&_b]:font-semibold [&_small]:text-[11.5px] [&_small]:text-faint"><span><b>{account.display_name}</b>{self && <small> (you)</small>}</span><small>{account.email}</small></span>,
-            <span className="scope-list flex flex-wrap gap-1">{account.disabled_at ? <Badge value="DISABLED" /> : <Badge value="ACTIVE" />}{account.platform_admin && <Badge value="ADMIN" />}{account.must_change_password && <Badge value="TEMP PASSWORD" />}</span>,
+            <span className="scope-list flex flex-wrap gap-1">{account.disabled_at ? <Badge value="DISABLED" /> : <Badge value="ACTIVE" />}{account.platform_admin && <Badge value="ADMIN" />}{account.must_change_password && <Badge value="TEMP PASSWORD" />}{account.mfa_enabled && <Badge value="2-STEP" />}</span>,
             account.last_login_at ? formatTime(account.last_login_at) : "Never", formatTime(account.created_at),
             self ? "—" : <span className="table-actions inline-flex flex-wrap items-center gap-1.5">
               <button className={`button-secondary ${secondaryButtonClass}`} disabled={reset.isPending} onClick={() => reset.mutate(account)} aria-label={`Reset password of ${account.email}`}>Reset password</button>
+              {account.mfa_enabled && <button className={`button-secondary ${secondaryButtonClass}`} disabled={resetTwoStep.isPending} onClick={() => resetTwoStep.mutate(account)} title="For someone who lost their phone: they sign in with the password alone and set it up again" aria-label={`Reset two-step sign-in of ${account.email}`}>Reset two-step</button>}
               <button className={account.disabled_at ? `button-secondary ${secondaryButtonClass}` : dangerButtonClass} disabled={update.isPending} onClick={() => update.mutate({ id: account.id, disabled: !account.disabled_at })} aria-label={`${account.disabled_at ? "Enable" : "Disable"} ${account.email}`}>{account.disabled_at ? "Enable" : "Disable"}</button>
             </span>,
           ];

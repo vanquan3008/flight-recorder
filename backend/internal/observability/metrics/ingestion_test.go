@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -47,6 +48,30 @@ func TestIngestionAndOTLPMetrics(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestConcurrentIngestionDeltasBalance(t *testing.T) {
+	registry := New("test", "commit", "time")
+	var workers sync.WaitGroup
+	for range 16 {
+		workers.Go(func() {
+			for range 100 {
+				registry.AddIngestionBytes(512)
+				registry.AddIngestionInflight(2)
+				registry.AddIngestionQueueDepth(2)
+				registry.AddIngestionQueueDepth(-2)
+				registry.AddIngestionInflight(-2)
+				registry.AddIngestionBytes(-512)
+			}
+		})
+	}
+	workers.Wait()
+	body := scrape(t, registry)
+	for _, name := range []string{"queue_depth", "inflight_bytes", "inflight_events"} {
+		if !strings.Contains(body, "tracepilot_ingestion_"+name+" 0\n") {
+			t.Errorf("unbalanced %s", name)
 		}
 	}
 }

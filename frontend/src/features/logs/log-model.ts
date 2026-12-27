@@ -1,6 +1,7 @@
 import type { LogRecord } from "../../shared/types";
 import { logBodyText } from "../../shared/ui/formatters";
-import { normalizeSeverityText, severityGroups } from "./log-format";
+import { matchesAttributeFilter } from "./log-attributes";
+import { normalizeSeverityText, severityGroups } from "../../shared/ui/log-format";
 
 export function matchesLogFilters(log: LogRecord, params: URLSearchParams): boolean {
   const service = params.get("service")?.trim();
@@ -9,6 +10,7 @@ export function matchesLogFilters(log: LogRecord, params: URLSearchParams): bool
     const filter = params.get(key)?.trim().toLowerCase();
     if (filter && filter !== value) return false;
   }
+  if (!params.getAll("attr").every((filter) => matchesAttributeFilter([log.attributes, log.resource_attributes], filter))) return false;
   const severity = params.get("severity")?.trim();
   if (severity) {
     const group = normalizeSeverityText(severity);
@@ -32,4 +34,9 @@ export function compareLogs(a: LogRecord, b: LogRecord): number {
   };
   const first = nanos(a.occurred_at), second = nanos(b.occurred_at);
   return first === second ? b.event_id.localeCompare(a.event_id) : first > second ? -1 : 1;
+}
+
+export function withinLiveWindow(log: LogRecord, now: number, duration: number): boolean {
+  const occurred = Date.parse(log.occurred_at);
+  return occurred >= now - duration && occurred <= now;
 }

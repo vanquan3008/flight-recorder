@@ -1,9 +1,9 @@
-import { ExternalLink, Globe, Tag } from "lucide-react";
+import { ExternalLink, Globe, ListFilter, ListX, Tag } from "lucide-react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import type { LogRecord } from "../../shared/types";
 import { traceURL } from "../../shared/ui/links";
-import { CopyButton, DetailLink, formatTime } from "../../shared/ui";
-import { HttpStatusBadge, MethodBadge } from "./log-badges";
-import type { ParsedHttpLog } from "./log-format";
+import { CopyButton, DetailLink, formatTime, HttpStatusBadge, MethodBadge, type ParsedHttpLog } from "../../shared/ui";
+import { attributeText, formatAttributeFilter, maxAttributeFilters, withAttributeFilter } from "./log-attributes";
 
 const sectionTitle = "mb-2 text-[10px] font-semibold uppercase tracking-wider text-muted";
 
@@ -35,7 +35,7 @@ export function LogDetail({ log, body, http }: { log: LogRecord; body: string; h
       <div className="mb-2 flex items-center justify-between gap-3"><h3 className={`${sectionTitle} m-0`}>Full log body <span className="ml-1 font-normal normal-case tracking-normal text-faint">{body.length.toLocaleString("en")} characters</span></h3><CopyButton value={body} label="Copy full log body" compact /></div>
       <pre className="m-0 max-h-72 overflow-auto rounded-lg border border-line bg-surface-solid p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-text">{body}</pre>
     </section>
-    {dropped > 0 && <p role="note" className="m-0 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px] text-muted">The SDK dropped {dropped} {dropped === 1 ? "attribute" : "attributes"} before export.</p>}
+    {dropped > 0 && <p role="note" className="m-0 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px] text-muted">{dropped} {dropped === 1 ? "attribute was" : "attributes were"} dropped by the SDK or by TracePilot's limits.</p>}
     <AttributeList title="Log attributes" entries={objectEntries(log.attributes)} open />
     <AttributeList title="Resource attributes" entries={objectEntries(log.resource_attributes)} />
   </div>;
@@ -47,8 +47,21 @@ function AttributeList({ title, entries, open = false }: { title: string; entrie
   if (!entries.length) return null;
   return <details open={open} className="rounded-lg border border-line bg-surface-solid p-3">
     <summary className="cursor-pointer text-xs font-medium">{title} ({entries.length})</summary>
-    <dl className="mt-3 grid max-h-56 gap-2 overflow-auto">{entries.map(([key, value]) => <div key={key} className="grid grid-cols-[minmax(120px,25%)_minmax(0,1fr)] gap-3 text-[11px]"><dt className="break-words font-medium text-muted">{key}</dt><dd className="m-0 break-all font-mono">{typeof value === "object" ? JSON.stringify(value) : String(value)}</dd></div>)}</dl>
+    <dl className="mt-3 grid max-h-56 gap-2 overflow-auto">{entries.map(([key, value]) => <div key={key} className="grid grid-cols-[minmax(120px,25%)_minmax(0,1fr)_auto] items-start gap-3 text-[11px]"><dt className="break-words font-medium text-muted">{key}</dt><dd className="m-0 break-all font-mono">{attributeText(value)}</dd><AttributeActions name={key} value={attributeText(value)} /></div>)}</dl>
   </details>;
+}
+
+function AttributeActions({ name, value }: { name: string; value: string }) {
+  const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  return <dd className="m-0 inline-flex gap-0.5">{([[false, "Only logs with", ListFilter], [true, "Hide logs with", ListX]] as const).map(([exclude, label, Icon]) => {
+    const filter = formatAttributeFilter({ key: name, value, exclude });
+    if (!filter) return null;
+    const next = withAttributeFilter(params, filter);
+    const disabled = next.getAll("attr").length > maxAttributeFilters;
+    return <button key={label} type="button" disabled={disabled} title={disabled ? "Remove an attribute filter to add another" : `${label} this value`} aria-label={`${label} ${filter.replace("!=", "=")}`} onClick={() => setParams(next, { state })}
+      className="inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-text"><Icon size={13} aria-hidden="true" /></button>;
+  })}</dd>;
 }
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {

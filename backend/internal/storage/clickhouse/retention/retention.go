@@ -41,7 +41,7 @@ LIMIT 1`
 var backgroundDelete = client.Settings{"lightweight_deletes_sync": 0}
 
 // ExpireProjectTelemetry submits, for each telemetry table that holds the
-// project's rows from before the cutoff's UTC day, a lightweight DELETE that runs
+// project's rows from before the cutoff, rounded down to an hour, a lightweight DELETE that runs
 // in the background.
 //
 // A DELETE waits for its mutation by default, and marking rows across a large
@@ -55,7 +55,7 @@ func (store *Retention) ExpireProjectTelemetry(ctx context.Context, projectID st
 	if !telemetry.ValidUUID(projectID) || before.IsZero() {
 		return errors.New("invalid ClickHouse retention scope")
 	}
-	cutoff := before.UTC().Truncate(24 * time.Hour)
+	cutoff := before.UTC().Truncate(time.Hour)
 	if !cutoff.After(time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)) {
 		return nil // DateTime64 cannot represent any earlier row.
 	}
@@ -128,6 +128,8 @@ func (store *Retention) DropPartitionsBefore(ctx context.Context, before time.Ti
 	return nil
 }
 
+func digits(id string) bool { return id != "" && strings.Trim(id, "0123456789") == "" }
+
 // partitionEnd reads the end of a partition's time range from its ID: YYYYMMDD
 // for a day or a week's Monday, YYYYMM for a month and YYYY for a year. Only
 // digit IDs are accepted, so an ID is safe to place in DROP PARTITION.
@@ -141,7 +143,7 @@ func partitionEnd(granularity config.LogPartition, id string) (time.Time, bool) 
 	case config.LogPartitionYearly:
 		layout, days, years = "2006", 0, 1
 	}
-	if len(id) != len(layout) || strings.Trim(id, "0123456789") != "" {
+	if len(id) != len(layout) || !digits(id) {
 		return time.Time{}, false
 	}
 	start, err := time.ParseInLocation(layout, id, time.UTC)

@@ -7,6 +7,7 @@ export default defineConfig({
     timeout: 10_000,
   },
   use: {
+    screenshot: "only-on-failure",
     baseURL: process.env.TRACEPILOT_E2E_BASE_URL || "http://127.0.0.1:4173",
     viewport: { width: 1440, height: 900 },
   },

@@ -156,6 +156,37 @@ func (store *WebhookStore) RotateWebhookSecret(ctx context.Context, projectID, w
 	return rawSecret, nil
 }
 
+// RedeliverWebhook queues a finished delivery again with the same ID and payload, so that a receiver
+// that did process it can recognise the repeat.
+func (store *WebhookStore) RedeliverWebhook(ctx context.Context, projectID, webhookID, deliveryID string, actor auth.Actor) (notificationdomain.Delivery, error) {
+	var requeued notificationdomain.Delivery
+	err := store.inTransaction(ctx, func(queries *sqlcstore.Queries) error {
+		before, err := queries.LockWebhookDelivery(ctx, sqlcstore.LockWebhookDeliveryParams{ProjectID: projectID, WebhookID: webhookID, ID: deliveryID})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return notificationdomain.ErrDeliveryNotFound
+		case err != nil:
+			return err
+		case before.Status == "pending" || before.Status == "sending":
+			return notificationdomain.ErrDeliveryActive
+		case !before.Enabled:
+			return notificationdomain.ErrWebhookDisabled
+		}
+		row, err := queries.RequeueWebhookDelivery(ctx, sqlcstore.RequeueWebhookDeliveryParams{ProjectID: projectID, WebhookID: webhookID, ID: deliveryID})
+		if err != nil {
+			return err
+		}
+		requeued = delivery(sqlcstore.ListWebhookDeliveriesRow(row))
+		return recordWebhookChange(ctx, queries, projectID, actor, "webhook.redelivered", webhookID, map[string]any{
+			"delivery_id": deliveryID, "event": before.EventType, "previous_status": before.Status,
+		})
+	})
+	if err != nil {
+		return notificationdomain.Delivery{}, fmt.Errorf("redeliver webhook: %w", err)
+	}
+	return requeued, nil
+}
+
 func (store *WebhookStore) inTransaction(ctx context.Context, work func(*sqlcstore.Queries) error) error {
 	return pgx.BeginFunc(ctx, store.pool, func(transaction pgx.Tx) error {
 		return work(store.queries.WithTx(transaction))

@@ -19,9 +19,13 @@ import (
 )
 
 var (
-	ErrWebhookNotFound = errors.New("webhook not found")
-	ErrInvalidWebhook  = errors.New("invalid webhook configuration")
-	ErrNameExists      = errors.New("webhook name already exists")
+	ErrWebhookNotFound  = errors.New("webhook not found")
+	ErrInvalidWebhook   = errors.New("invalid webhook configuration")
+	ErrNameExists       = errors.New("webhook name already exists")
+	ErrDeliveryNotFound = errors.New("webhook delivery not found")
+	// ErrDeliveryActive and ErrWebhookDisabled refuse a redelivery that would do nothing.
+	ErrDeliveryActive  = errors.New("this delivery is still being attempted")
+	ErrWebhookDisabled = errors.New("enable the webhook before sending a delivery again")
 )
 
 // AllowedEvents is the set of event types that can be subscribed to.

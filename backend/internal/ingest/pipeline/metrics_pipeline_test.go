@@ -241,3 +241,24 @@ func TestMetricsRequestThatCanNeverFitIsRejectedNotRetried(t *testing.T) {
 		t.Fatalf("a rejected request must not count as dropped by backpressure: %d", pipeline.DroppedTotal())
 	}
 }
+
+func TestMetricsSplitStopsOnStorageFailure(t *testing.T) {
+	outage := errors.New("storage unavailable")
+	calls := 0
+	pipe := NewMetricsPipeline(MetricsPipelineConfig{QueueSize: 8, BatchSize: 2, Workers: 1},
+		func(_ context.Context, points []telemetry.MetricDataPoint) error {
+			calls++
+			if calls == 2 {
+				return outage
+			}
+			return nil
+		})
+	pipe.Start()
+	n, rejected, err := pipe.SubmitMetrics(context.Background(), make([]telemetry.MetricDataPoint, 5))
+	if err := pipe.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(err, outage) || n != 2 || rejected != 0 || calls != 2 || pipe.queued.Load() != 0 {
+		t.Fatalf("persisted=%d rejected=%d error=%v calls=%d queued=%d", n, rejected, err, calls, pipe.queued.Load())
+	}
+}

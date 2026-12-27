@@ -27,6 +27,9 @@ type Backend interface {
 	ListIncidents(context.Context, string, incident.Filter) ([]incident.Incident, error)
 	GetIncident(context.Context, string, string, string) (incident.Incident, error)
 	ListIncidentStatusChanges(context.Context, string, string, string, int, time.Time, string) ([]incident.StatusChange, error)
+	AssignIncident(ctx context.Context, projectID, environmentID, incidentID, assigneeID string, actor auth.Actor) (incident.Incident, error)
+	AddIncidentNote(ctx context.Context, projectID, environmentID, incidentID, body string, actor auth.Actor) (incident.Activity, error)
+	ListIncidentActivity(context.Context, string, string, string, int, time.Time, string) ([]incident.Activity, error)
 	ListReplayExecutions(context.Context, string, string, string, replaydomain.ExecutionFilter) ([]replaydomain.Execution, error)
 	GetReplayExecution(context.Context, string, string, string, string) (replaydomain.Execution, error)
 }
@@ -68,7 +71,7 @@ func New(backend Backend, timeline TimelineBackend, analysisBackend AnalysisBack
 
 func (handler *Handler) Routes() []api.Route {
 	routes := []api.Route{
-		{Path: "/api/v1/incidents", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"incidents"}, OperationID: "listIncidents", Query: []string{"Limit", "Cursor", "From", "To", "Service", "Severity", "Status"}, Handler: handler.list, Response: openapi.Page[incident.Incident]()},
+		{Path: "/api/v1/incidents", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"incidents"}, OperationID: "listIncidents", Query: []string{"Limit", "Cursor", "From", "To", "Service", "Severity", "Status", "Assignee"}, Handler: handler.list, Response: openapi.Page[incident.Incident]()},
 		{Path: "/api/v1/incidents/{incidentID}", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"incidents"}, OperationID: "getIncident", Handler: handler.get, Response: openapi.Object[incident.Incident]()},
 		{Path: "/api/v1/incidents/{incidentID}/occurrences", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"incidents"}, OperationID: "listIncidentOccurrences", Query: []string{"Limit", "Cursor"}, Handler: handler.listOccurrences, Response: openapi.Page[incident.Occurrence]()},
 		{Path: "/api/v1/incidents/{incidentID}/events", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"incidents"}, OperationID: "listIncidentEvents", Query: []string{"Limit", "Cursor"}, Handler: handler.listEvents, Response: openapi.Page[incident.Event]()},
@@ -78,6 +81,7 @@ func (handler *Handler) Routes() []api.Route {
 		{Path: "/api/v1/incidents/{incidentID}/executions/{executionID}", Method: http.MethodGet, Scope: auth.ScopeRead, Tags: []string{"replay"}, OperationID: "getReplayExecution", Handler: handler.getExecution, Response: openapi.Object[replaydomain.Execution]()},
 		{Path: "/api/v1/incidents/{incidentID}", Method: http.MethodPatch, Scope: auth.ScopeWrite, Tags: []string{"incidents"}, OperationID: "updateIncident", RequestBody: true, Handler: handler.update, Request: openapi.TypeOf[updateIncidentRequest](), Response: openapi.Object[incident.Incident]()},
 	}
+	routes = append(routes, handler.activityRoutes()...)
 	if handler.replay != nil {
 		routes = append(routes, api.Route{Path: "/api/v1/incidents/{incidentID}/replays", Method: http.MethodPost, Scope: auth.ScopeReplay, Tags: []string{"replay"}, OperationID: "replayIncident", Headers: []string{"ReplayIdempotencyHeader"}, RequestBody: true, Handler: handler.replayRequest, Request: openapi.TypeOf[replayRequest](), Response: openapi.Object[replay.Outcome]()})
 	}
@@ -89,7 +93,7 @@ type updateIncidentRequest struct {
 }
 
 func (handler *Handler) list(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
-	filter, cursor, parseError := parseFilter(request)
+	filter, cursor, parseError := parseFilter(request, principal.UserID)
 	if parseError != nil {
 		render.WriteInvalidQuery(responseWriter, parseError)
 		return
@@ -241,7 +245,7 @@ func writeChildPage[T any](
 	}, cursorOf, func(queryError error) { handler.errors.Internal(responseWriter, request, operation, queryError) })
 }
 
-func parseFilter(request *http.Request) (incident.Filter, render.PageCursor, error) {
+func parseFilter(request *http.Request, userID string) (incident.Filter, render.PageCursor, error) {
 	values := request.URL.Query()
 	limit, parseError := render.ParsePageSize(values.Get("limit"))
 	if parseError != nil {
@@ -261,7 +265,20 @@ func parseFilter(request *http.Request) (incident.Filter, render.PageCursor, err
 	if parseError != nil {
 		return incident.Filter{}, render.PageCursor{}, parseError
 	}
+	assignee, unassigned := strings.TrimSpace(values.Get("assignee")), false
+	switch assignee {
+	case "":
+	case "me":
+		assignee = userID
+	case "none":
+		assignee, unassigned = "", true
+	default:
+		if !telemetry.ValidUUID(assignee) {
+			return incident.Filter{}, render.PageCursor{}, errors.New("assignee must be me, none, or a user ID")
+		}
+	}
 	return incident.Filter{
+		AssigneeID: assignee, Unassigned: unassigned,
 		Service: strings.TrimSpace(values.Get("service")), Severity: strings.ToUpper(strings.TrimSpace(values.Get("severity"))),
 		Status: status, From: from, To: to, Limit: limit,
 	}, cursor, nil

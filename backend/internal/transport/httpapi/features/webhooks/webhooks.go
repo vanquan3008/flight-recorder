@@ -25,6 +25,7 @@ type Backend interface {
 	UpdateWebhook(context.Context, string, string, auth.Actor, notificationdomain.UpdateWebhookParams) (notificationdomain.Webhook, error)
 	DeleteWebhook(context.Context, string, string, auth.Actor) (bool, error)
 	RotateWebhookSecret(context.Context, string, string, auth.Actor) (string, error)
+	RedeliverWebhook(ctx context.Context, projectID, webhookID, deliveryID string, actor auth.Actor) (notificationdomain.Delivery, error)
 	ListWebhookDeliveries(context.Context, string, notificationdomain.DeliveryFilter) ([]notificationdomain.Delivery, error)
 }
 
@@ -54,6 +55,7 @@ func (handler *Handler) Routes() []api.Route {
 		{Path: "/api/v1/webhooks/{webhookID}/rotate", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "rotateWebhookSecret", SuccessStatus: http.StatusOK, Handler: handler.rotateSecret, Response: openapi.Object[webhookSecretResponse]()},
 		{Path: "/api/v1/webhooks/{webhookID}/test", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "testWebhook", SuccessStatus: http.StatusOK, Handler: handler.testWebhook, Response: openapi.Object[notificationdomain.WebhookTestResult]()},
 		{Path: "/api/v1/webhooks/{webhookID}/deliveries", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "listWebhookDeliveries", Query: []string{"Limit", "Cursor", "Status"}, Handler: handler.listDeliveries, Response: openapi.Page[notificationdomain.Delivery]()},
+		{Path: "/api/v1/webhooks/{webhookID}/deliveries/{deliveryID}/redeliver", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"webhooks"}, OperationID: "redeliverWebhook", SuccessStatus: http.StatusAccepted, Handler: handler.redeliver, Response: openapi.Object[notificationdomain.Delivery]()},
 	}
 }
 
@@ -225,6 +227,20 @@ func (handler *Handler) listDeliveries(responseWriter http.ResponseWriter, reque
 	})
 }
 
+// redeliver queues a finished delivery again; the worker sends it on its next poll.
+func (handler *Handler) redeliver(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
+	webhookID, ok := handler.target(responseWriter, request)
+	deliveryID := request.PathValue("deliveryID")
+	if !ok || !render.RequireUUID(responseWriter, deliveryID) {
+		return
+	}
+	requeued, redeliverError := handler.backend.RedeliverWebhook(request.Context(), principal.ProjectID, webhookID, deliveryID, principal.Actor())
+	if handler.writeError(responseWriter, request, "redeliver webhook", redeliverError) {
+		return
+	}
+	render.WriteJSON(responseWriter, http.StatusAccepted, requeued)
+}
+
 // writeError maps webhook errors to HTTP and reports whether it answered the request.
 func (handler *Handler) writeError(responseWriter http.ResponseWriter, request *http.Request, operation string, operationError error) bool {
 	switch {
@@ -234,6 +250,12 @@ func (handler *Handler) writeError(responseWriter http.ResponseWriter, request *
 		render.WriteAPIError(responseWriter, http.StatusBadRequest, "INVALID_REQUEST", operationError.Error())
 	case errors.Is(operationError, notificationdomain.ErrNameExists):
 		render.WriteAPIError(responseWriter, http.StatusConflict, "WEBHOOK_NAME_EXISTS", "a webhook with this name already exists")
+	case errors.Is(operationError, notificationdomain.ErrDeliveryNotFound):
+		render.WriteNotFound(responseWriter, "webhook delivery")
+	case errors.Is(operationError, notificationdomain.ErrDeliveryActive):
+		render.WriteAPIError(responseWriter, http.StatusConflict, "DELIVERY_ACTIVE", notificationdomain.ErrDeliveryActive.Error())
+	case errors.Is(operationError, notificationdomain.ErrWebhookDisabled):
+		render.WriteAPIError(responseWriter, http.StatusConflict, "WEBHOOK_DISABLED", notificationdomain.ErrWebhookDisabled.Error())
 	case errors.Is(operationError, notificationdomain.ErrWebhookNotFound):
 		render.WriteNotFound(responseWriter, "webhook")
 	default:

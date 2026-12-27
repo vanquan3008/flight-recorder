@@ -64,7 +64,7 @@ func TestLongStacktraceDoesNotRejectTheFailingSpan(t *testing.T) {
 	if len(stack) <= configuration.MaxAttributeValueBytes || len(stack) > configuration.MaxLogBodyBytes {
 		t.Fatalf("fixture stack is %d bytes; it must exceed the attribute limit and fit the body limit", len(stack))
 	}
-	event, err := New(configuration).span(checkoutResource, "", nil, "", exceptionSpan(exceptionEvent("java.lang.IllegalStateException", "payment declined", stack, true)))
+	event, err := New(configuration).spanOf(checkoutResource, "", nil, "", exceptionSpan(exceptionEvent("java.lang.IllegalStateException", "payment declined", stack, true)))
 	if err != nil {
 		t.Fatalf("a long stack trace rejected the span: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestStacktraceAboveItsOwnLimitIsTruncated(t *testing.T) {
 	if len(stack) <= configuration.MaxLogBodyBytes {
 		t.Fatalf("fixture stack is %d bytes; it must exceed %d", len(stack), configuration.MaxLogBodyBytes)
 	}
-	event, err := New(configuration).span(checkoutResource, "", nil, "", exceptionSpan(exceptionEvent("E", "m", stack, false)))
+	event, err := New(configuration).spanOf(checkoutResource, "", nil, "", exceptionSpan(exceptionEvent("E", "m", stack, false)))
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestEscapedExceptionDescribesTheSpan(t *testing.T) {
 		exceptionEvent("FatalError", "gave up", "", true),
 		exceptionEvent("CleanupError", "close failed", "", false),
 	)
-	event, err := New(normalizetest.Config()).span(checkoutResource, "", nil, "", span)
+	event, err := New(normalizetest.Config()).spanOf(checkoutResource, "", nil, "", span)
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestEscapedExceptionDescribesTheSpan(t *testing.T) {
 
 func TestLastExceptionDescribesTheSpanWithoutAnEscapedOne(t *testing.T) {
 	span := exceptionSpan(exceptionEvent("FirstError", "first", "", false), exceptionEvent("LastError", "last", "", false))
-	event, err := New(normalizetest.Config()).span(checkoutResource, "", nil, "", span)
+	event, err := New(normalizetest.Config()).spanOf(checkoutResource, "", nil, "", span)
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestLastExceptionDescribesTheSpanWithoutAnEscapedOne(t *testing.T) {
 func TestExceptionKeysOnTheSpanDescribeItWithoutAnEvent(t *testing.T) {
 	span := exceptionSpan()
 	span.Attributes = exceptionEvent("SpanError", "failed", javaStack(3), false).GetAttributes()
-	event, err := New(normalizetest.Config()).span(checkoutResource, "", nil, "", span)
+	event, err := New(normalizetest.Config()).spanOf(checkoutResource, "", nil, "", span)
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestLinkedSpanDoesNotDescribeTheSpan(t *testing.T) {
 		TraceId: bytes.Repeat([]byte{5}, 16), SpanId: bytes.Repeat([]byte{6}, 8),
 		Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("exception.type", "Elsewhere"), normalizetest.IntKeyValue("http.response.status_code", 503)},
 	}}
-	event, err := New(normalizetest.Config()).span(checkoutResource, "", nil, "", span)
+	event, err := New(normalizetest.Config()).spanOf(checkoutResource, "", nil, "", span)
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestLinkedSpanDoesNotDescribeTheSpan(t *testing.T) {
 func TestRedactedStacktraceIsNotKept(t *testing.T) {
 	configuration := normalizetest.Config()
 	configuration.RedactedKeys = append(configuration.RedactedKeys, "exception.stacktrace")
-	event, err := New(configuration).span(checkoutResource, "", nil, "", exceptionSpan(exceptionEvent("E", "m", javaStack(3), false)))
+	event, err := New(configuration).spanOf(checkoutResource, "", nil, "", exceptionSpan(exceptionEvent("E", "m", javaStack(3), false)))
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestLogRecordKeepsItsStacktrace(t *testing.T) {
 			normalizetest.StringKeyValue("exception.stacktrace", stack),
 		},
 	}
-	event, err := New(configuration).logRecord(checkoutResource, "", nil, "", record)
+	event, err := New(configuration).logOf(checkoutResource, "", nil, "", record)
 	if err != nil {
 		t.Fatalf("a long stack trace rejected the log record: %v", err)
 	}

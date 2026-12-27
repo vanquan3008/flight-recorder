@@ -22,7 +22,7 @@ func (runner) Run(context.Context, replay.Command) (replay.Outcome, error) {
 
 func TestParseFilter(t *testing.T) {
 	from := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
-	filter, _, parseError := parseFilter(httptest.NewRequest(http.MethodGet, "/api/v1/incidents?service=checkout&severity=critical&status=resolved&from="+from.Format(time.RFC3339), nil))
+	filter, _, parseError := parseFilter(httptest.NewRequest(http.MethodGet, "/api/v1/incidents?service=checkout&severity=critical&status=resolved&from="+from.Format(time.RFC3339), nil), "user")
 	if parseError != nil {
 		t.Fatal(parseError)
 	}
@@ -31,7 +31,7 @@ func TestParseFilter(t *testing.T) {
 	}
 	cursor := render.EncodeCursor(render.PageCursor{At: from, ID: "not-an-id"})
 	for _, path := range []string{"/api/v1/incidents?status=closed", "/api/v1/incidents?cursor=" + cursor} {
-		if _, _, parseError := parseFilter(httptest.NewRequest(http.MethodGet, path, nil)); parseError == nil {
+		if _, _, parseError := parseFilter(httptest.NewRequest(http.MethodGet, path, nil), "user"); parseError == nil {
 			t.Fatalf("accepted %s", path)
 		}
 	}
@@ -76,5 +76,21 @@ func TestIncidentTimelinesWithoutABackendAreNotImplemented(t *testing.T) {
 		if recorder.Code != http.StatusNotImplemented {
 			t.Fatalf("%s: status = %d, want 501 instead of a nil backend call", name, recorder.Code)
 		}
+	}
+}
+
+func TestParseFilterResolvesTheAssignee(t *testing.T) {
+	const other = "01900000-0000-7000-8000-0000000000bb"
+	for value, want := range map[string]struct {
+		id         string
+		unassigned bool
+	}{"me": {id: "user"}, "none": {unassigned: true}, other: {id: other}, "": {}} {
+		filter, _, err := parseFilter(httptest.NewRequest(http.MethodGet, "/api/v1/incidents?assignee="+value, nil), "user")
+		if err != nil || filter.AssigneeID != want.id || filter.Unassigned != want.unassigned {
+			t.Errorf("assignee=%q: %+v, %v", value, filter, err)
+		}
+	}
+	if _, _, err := parseFilter(httptest.NewRequest(http.MethodGet, "/api/v1/incidents?assignee=ann", nil), "user"); err == nil {
+		t.Error("accepted an assignee that is not an ID")
 	}
 }

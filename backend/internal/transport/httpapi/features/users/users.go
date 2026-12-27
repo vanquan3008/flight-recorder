@@ -1,9 +1,9 @@
-// Package users serves the accounts the super administrator manages and the platform audit
-// trail that records changes to them.
+// Package users manages platform user accounts.
 package users
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -18,7 +18,7 @@ type Backend interface {
 	ListUsers(context.Context, auth.UserFilter) ([]auth.User, error)
 	UpdateUser(ctx context.Context, userID string, update auth.UpdateUserParams, actor auth.Actor) (auth.User, error)
 	SetPassword(ctx context.Context, userID, newPassword string, mustChange bool, keepToken string, actor auth.Actor) error
-	ListPlatformAuditEvents(context.Context, auth.AuditFilter) ([]auth.AuditEvent, error)
+	DisableMFA(ctx context.Context, userID, action string, actor auth.Actor) error
 }
 
 type Handler struct {
@@ -32,11 +32,36 @@ func New(backend Backend, logger *slog.Logger) *Handler {
 
 func (handler *Handler) Routes() []api.Route {
 	return []api.Route{
-		{Path: "/api/v1/users", Method: http.MethodGet, Scope: auth.ScopePlatform, Tags: []string{"users"}, OperationID: "listUsers", Query: []string{"Limit", "Cursor"}, Handler: handler.list, Response: openapi.Page[auth.User]()},
-		{Path: "/api/v1/users", Method: http.MethodPost, Scope: auth.ScopePlatform, Tags: []string{"users"}, OperationID: "createUser", RequestBody: true, Handler: handler.create, Request: openapi.TypeOf[createUserRequest](), Response: openapi.Object[createUserResponse]()},
-		{Path: "/api/v1/users/{userID}", Method: http.MethodPatch, Scope: auth.ScopePlatform, Tags: []string{"users"}, OperationID: "updateUser", RequestBody: true, SuccessStatus: http.StatusOK, Handler: handler.update, Request: openapi.TypeOf[updateUserRequest](), Response: openapi.Object[userResponse]()},
-		{Path: "/api/v1/platform/audit-events", Method: http.MethodGet, Scope: auth.ScopePlatform, Tags: []string{"audit"}, OperationID: "listPlatformAuditEvents", Query: []string{"Limit", "Cursor"}, Handler: handler.listAuditEvents, Response: openapi.Page[auth.AuditEvent]()},
-		{Path: "/api/v1/users/{userID}/password-reset", Method: http.MethodPost, Scope: auth.ScopePlatform, Tags: []string{"users"}, OperationID: "resetUserPassword", SuccessStatus: http.StatusOK, Handler: handler.resetPassword, Response: openapi.Object[temporaryPasswordResponse]()},
+		{
+			Path: "/api/v1/users", Method: http.MethodGet, Scope: auth.ScopePlatform,
+			Tags: []string{"users"}, OperationID: "listUsers",
+			Query:   []string{"Limit", "Cursor"},
+			Handler: handler.list, Response: openapi.Page[auth.User](),
+		},
+		{
+			Path: "/api/v1/users", Method: http.MethodPost, Scope: auth.ScopePlatform,
+			Tags: []string{"users"}, OperationID: "createUser",
+			RequestBody: true,
+			Handler:     handler.create,
+			Request:     openapi.TypeOf[createUserRequest](), Response: openapi.Object[createUserResponse](),
+		},
+		{
+			Path: "/api/v1/users/{userID}", Method: http.MethodPatch, Scope: auth.ScopePlatform,
+			Tags: []string{"users"}, OperationID: "updateUser",
+			RequestBody: true, SuccessStatus: http.StatusOK,
+			Handler: handler.update,
+			Request: openapi.TypeOf[updateUserRequest](), Response: openapi.Object[userResponse](),
+		},
+		{
+			Path: "/api/v1/users/{userID}/password-reset", Method: http.MethodPost, Scope: auth.ScopePlatform,
+			Tags: []string{"users"}, OperationID: "resetUserPassword", SuccessStatus: http.StatusOK,
+			Handler: handler.resetPassword, Response: openapi.Object[temporaryPasswordResponse](),
+		},
+		{
+			Path: "/api/v1/users/{userID}/mfa", Method: http.MethodDelete, Scope: auth.ScopePlatform,
+			Tags: []string{"users"}, OperationID: "resetUserTwoStep", SuccessStatus: http.StatusNoContent,
+			Handler: handler.resetMFA, Response: openapi.Empty(),
+		},
 	}
 }
 
@@ -71,18 +96,6 @@ func (handler *Handler) list(responseWriter http.ResponseWriter, request *http.R
 	}, func(user auth.User) render.PageCursor {
 		return render.PageCursor{At: user.CreatedAt, ID: user.ID}
 	}, func(listError error) { handler.errors.Identity(responseWriter, request, "list users", listError) })
-}
-
-// listAuditEvents pages the changes that belong to no project, newest first. Each project's
-// changes are read from /api/v1/audit-events, which the super administrator reaches as an owner.
-func (handler *Handler) listAuditEvents(responseWriter http.ResponseWriter, request *http.Request, _ auth.Principal) {
-	api.ListPage(responseWriter, request, func(page api.Page) ([]auth.AuditEvent, error) {
-		return handler.backend.ListPlatformAuditEvents(request.Context(), auth.AuditFilter{Before: page.Before, CursorID: page.CursorID, Limit: page.Limit})
-	}, func(event auth.AuditEvent) render.PageCursor {
-		return render.PageCursor{At: event.CreatedAt, ID: event.ID}
-	}, func(listError error) {
-		handler.errors.Identity(responseWriter, request, "list platform audit events", listError)
-	})
 }
 
 // create makes an account with a password the administrator hands over once; the person must
@@ -147,4 +160,25 @@ func (handler *Handler) resetPassword(responseWriter http.ResponseWriter, reques
 		return
 	}
 	render.WriteJSON(responseWriter, http.StatusOK, temporaryPasswordResponse{TemporaryPassword: password})
+}
+
+// resetMFA lets somebody who lost their device sign in with the password alone, and set two-step sign-in up again.
+func (handler *Handler) resetMFA(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
+	userID := request.PathValue("userID")
+	if !render.RequireUUID(responseWriter, userID) {
+		return
+	}
+	// An administrator's own second step comes off only with their password and a code, in their own settings.
+	if userID == principal.UserID {
+		render.WriteAPIError(responseWriter, http.StatusConflict, "OWN_ACCOUNT", "change your own two-step sign-in in Settings, Security")
+		return
+	}
+	resetError := handler.backend.DisableMFA(request.Context(), userID, "user.mfa_reset", principal.Actor())
+	if errors.Is(resetError, auth.ErrMFANotEnabled) {
+		render.WriteAPIError(responseWriter, http.StatusConflict, "MFA_NOT_ENABLED", "this account has no two-step sign-in to reset")
+		return
+	}
+	if !handler.errors.Identity(responseWriter, request, "reset two-step sign-in", resetError) {
+		responseWriter.WriteHeader(http.StatusNoContent)
+	}
 }

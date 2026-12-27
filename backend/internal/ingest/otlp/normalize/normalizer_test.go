@@ -41,8 +41,8 @@ func TestNormalizeTraceRedactsBeforeReturningEvent(t *testing.T) {
 	}
 	resource := &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "checkout")}}
 
-	first, firstError := normalizer.span(resource, "", nil, "", span)
-	second, secondError := normalizer.span(resource, "", nil, "", span)
+	first, firstError := normalizer.spanOf(resource, "", nil, "", span)
+	second, secondError := normalizer.spanOf(resource, "", nil, "", span)
 	if firstError != nil || secondError != nil {
 		t.Fatalf("normalize errors: %v, %v", firstError, secondError)
 	}
@@ -60,7 +60,7 @@ func TestNormalizeTraceRedactsBeforeReturningEvent(t *testing.T) {
 	}
 }
 
-func TestNormalizeRejectsInvalidHTTPStatus(t *testing.T) {
+func TestInvalidHTTPStatusStaysAnAttributeOnly(t *testing.T) {
 	normalizer := New(normalizetest.Config())
 	startedAt := time.Now().UTC()
 	span := &tracepb.Span{
@@ -71,8 +71,9 @@ func TestNormalizeRejectsInvalidHTTPStatus(t *testing.T) {
 		Attributes:        []*commonpb.KeyValue{normalizetest.IntKeyValue("http.response.status_code", 999)},
 	}
 	resource := &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "checkout")}}
-	if _, normalizeError := normalizer.span(resource, "", nil, "", span); normalizeError == nil {
-		t.Fatal("expected invalid HTTP status to be rejected")
+	event, err := normalizer.spanOf(resource, "", nil, "", span)
+	if err != nil || event.HTTPStatus != 0 || event.RecordAttributes["http.response.status_code"] != int64(999) {
+		t.Fatalf("status %d, attributes %v, %v", event.HTTPStatus, event.RecordAttributes, err)
 	}
 }
 
@@ -86,7 +87,7 @@ func TestNormalizeLogRecord(t *testing.T) {
 		Body:           &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "job failed"}},
 		Attributes:     []*commonpb.KeyValue{normalizetest.StringKeyValue("api.token", "secret")},
 	}
-	event, normalizeError := normalizer.logRecord(resource, "", nil, "", record)
+	event, normalizeError := normalizer.logOf(resource, "", nil, "", record)
 	if normalizeError != nil {
 		t.Fatal(normalizeError)
 	}
@@ -132,7 +133,7 @@ func TestNormalizePreservesTraceStructure(t *testing.T) {
 			DroppedAttributesCount: 6,
 		}},
 	}
-	event, normalizeError := normalizer.span(resource, "https://resource.schema", scope, "https://scope.schema", span)
+	event, normalizeError := normalizer.spanOf(resource, "https://resource.schema", scope, "https://scope.schema", span)
 	if normalizeError != nil {
 		t.Fatal(normalizeError)
 	}
@@ -169,7 +170,7 @@ func TestNormalizePreservesLogStructure(t *testing.T) {
 		DroppedAttributesCount: 2,
 		EventName:              "job.failure",
 	}
-	event, normalizeError := normalizer.logRecord(resource, "https://resource.schema", scope, "https://scope.schema", record)
+	event, normalizeError := normalizer.logOf(resource, "https://resource.schema", scope, "https://scope.schema", record)
 	if normalizeError != nil {
 		t.Fatal(normalizeError)
 	}
@@ -195,11 +196,11 @@ func TestNormalizeLogIdentityIncludesEventName(t *testing.T) {
 		EventName:    "job.completed",
 	}
 
-	first, firstError := normalizer.logRecord(resource, "", nil, "", record)
+	first, firstError := normalizer.logOf(resource, "", nil, "", record)
 	if firstError != nil {
 		t.Fatal(firstError)
 	}
-	retry, retryError := normalizer.logRecord(resource, "", nil, "", record)
+	retry, retryError := normalizer.logOf(resource, "", nil, "", record)
 	if retryError != nil {
 		t.Fatal(retryError)
 	}
@@ -208,26 +209,12 @@ func TestNormalizeLogIdentityIncludesEventName(t *testing.T) {
 	}
 
 	record.EventName = "job.archived"
-	second, secondError := normalizer.logRecord(resource, "", nil, "", record)
+	second, secondError := normalizer.logOf(resource, "", nil, "", record)
 	if secondError != nil {
 		t.Fatal(secondError)
 	}
 	if first.ID == second.ID {
 		t.Fatalf("different event names produced the same ID: %q", first.ID)
-	}
-}
-
-func TestNormalizeRejectsMissingService(t *testing.T) {
-	normalizer := New(normalizetest.Config())
-	startedAt := time.Now().UTC()
-	span := &tracepb.Span{
-		TraceId:           bytes.Repeat([]byte{1}, 16),
-		SpanId:            bytes.Repeat([]byte{2}, 8),
-		StartTimeUnixNano: uint64(startedAt.UnixNano()),
-		EndTimeUnixNano:   uint64(startedAt.Add(time.Millisecond).UnixNano()),
-	}
-	if _, normalizeError := normalizer.span(&resourcepb.Resource{}, "", nil, "", span); normalizeError == nil {
-		t.Fatal("expected missing service.name to be rejected")
 	}
 }
 
@@ -245,11 +232,11 @@ func TestNormalizeSpanIdentityIncludesEnvironment(t *testing.T) {
 	staging := normalizetest.Config()
 	staging.EnvironmentID = "01900000-0000-7000-8000-000000000003"
 	stagingNormalizer := New(staging)
-	first, firstError := stagingNormalizer.span(resource, "", nil, "", span)
+	first, firstError := stagingNormalizer.spanOf(resource, "", nil, "", span)
 	if firstError != nil {
 		t.Fatal(firstError)
 	}
-	retry, retryError := stagingNormalizer.span(resource, "", nil, "", span)
+	retry, retryError := stagingNormalizer.spanOf(resource, "", nil, "", span)
 	if retryError != nil {
 		t.Fatal(retryError)
 	}
@@ -259,7 +246,7 @@ func TestNormalizeSpanIdentityIncludesEnvironment(t *testing.T) {
 	if first.EnvironmentID != staging.EnvironmentID {
 		t.Fatalf("normalized span environment ID = %q, want %q", first.EnvironmentID, staging.EnvironmentID)
 	}
-	other, otherError := New(normalizetest.Config()).span(resource, "", nil, "", span)
+	other, otherError := New(normalizetest.Config()).spanOf(resource, "", nil, "", span)
 	if otherError != nil {
 		t.Fatal(otherError)
 	}

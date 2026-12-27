@@ -3,17 +3,7 @@ import { ArrowRight, RotateCcw, Search, Server } from "lucide-react";
 import type { FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { compactSearchParams } from "../../shared/api";
-import {
-  Badge,
-  DetailLink,
-  ErrorState,
-  PageHeader,
-  PagedTable,
-  Panel,
-  TimeCell,
-  TimeWindowFilter,
-  useTimeWindow,
-} from "../../shared/ui";
+import { ActivePill, Badge, DetailLink, ErrorState, PageHeader, PagedTable, Panel, TimeCell, TimeWindowFilter, useTimeWindow } from "../../shared/ui";
 import { useIncidentsQuery } from "./use-incidents-query";
 
 export function OperationsPage() {
@@ -23,11 +13,14 @@ export function OperationsPage() {
   const currentService = params.get("service") || "";
   const currentSeverity = params.get("severity") || "";
   const currentStatus = params.get("status") || "";
+  const currentAssignee = params.get("assignee") || "";
+  const filtered = Boolean(currentService || currentSeverity || currentStatus || currentAssignee);
 
   const { query, incidents, counts } = useIncidentsQuery({
     service: currentService,
     severity: currentSeverity,
     status: currentStatus,
+    assignee: currentAssignee,
     from: window.from,
     to: window.to,
   });
@@ -49,7 +42,7 @@ export function OperationsPage() {
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setParams(compactSearchParams(event.currentTarget, params, ["range", "from", "to", "project", "environment"]));
+    setParams(compactSearchParams(event.currentTarget, params, ["range", "from", "to", "status"]));
   };
 
   if (query.isError) return <ErrorState error={query.error} retry={() => void query.refetch()} fullPage />;
@@ -72,10 +65,11 @@ export function OperationsPage() {
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-3.5">
           <div
-            className="inline-flex items-center gap-1.5 p-1 rounded-full backdrop-blur-2xl bg-white/70 dark:bg-white/5 border border-white/80 dark:border-white/10 shadow-xs overflow-x-auto"
+            className="relative inline-flex items-center gap-1.5 p-1 rounded-full bg-surface-solid border border-line overflow-x-auto"
             role="tablist"
             aria-label="Filter incidents by status"
           >
+            <ActivePill watch={currentStatus} selector="[aria-selected=true]" className="rounded-full bg-btn shadow-sm" />
             {[
               { key: "", label: "All", count: incidents.length },
               { key: "OPEN", label: "Open", count: counts.open },
@@ -91,10 +85,10 @@ export function OperationsPage() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setStatusFilter(chip.key)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`relative inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                     active
-                      ? "bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-xs"
-                      : "text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/10"
+                      ? "text-btn-text"
+                      : "text-muted hover:text-text"
                   }`}
                 >
                   <span>{chip.label}</span>
@@ -121,40 +115,16 @@ export function OperationsPage() {
                 aria-label="Filter by service"
                 defaultValue={currentService}
                 key={currentService}
-                className="h-[34px] w-48 md:w-56 rounded-full bg-white/75 dark:bg-white/5 border border-white/80 dark:border-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] pl-8 pr-3 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/35"
+                className="h-[34px] w-48 md:w-56 rounded-full bg-glass-field border border-line pl-8 pr-3 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-accent/35"
               />
             </div>
-
-            <select
-              name="status"
-              aria-label="Filter by status"
-              value={currentStatus}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-[34px] rounded-full bg-white/75 dark:bg-white/5 border border-white/80 dark:border-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer hidden sm:inline-flex"
-            >
-              <option value="" className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">
-                All statuses
-              </option>
-              <option value="OPEN" className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">
-                OPEN
-              </option>
-              <option value="INVESTIGATING" className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">
-                INVESTIGATING
-              </option>
-              <option value="RESOLVED" className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">
-                RESOLVED
-              </option>
-              <option value="IGNORED" className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">
-                IGNORED
-              </option>
-            </select>
 
             <select
               name="severity"
               aria-label="Filter by severity"
               defaultValue={currentSeverity}
               key={currentSeverity}
-              className="h-[34px] rounded-full bg-white/75 dark:bg-white/5 border border-white/80 dark:border-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.7)] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer hidden sm:inline-flex"
+              className="h-[34px] rounded-full bg-glass-field border border-line px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer hidden sm:inline-flex"
             >
               <option value="" className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">All severities</option>
               {["CRITICAL", "HIGH", "ERROR", "MEDIUM", "WARNING", "LOW"].map((sev) => (
@@ -162,15 +132,27 @@ export function OperationsPage() {
               ))}
             </select>
 
+            <select
+              name="assignee"
+              aria-label="Filter by owner"
+              defaultValue={currentAssignee}
+              key={`owner-${currentAssignee}`}
+              className="h-[34px] rounded-full bg-glass-field border border-line px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer hidden sm:inline-flex"
+            >
+              {[["", "Any owner"], ["me", "Mine"], ["none", "Unassigned"]].map(([value, label]) => (
+                <option key={value} value={value} className="bg-white text-slate-900 dark:bg-[#0b172b] dark:text-slate-100">{label}</option>
+              ))}
+            </select>
+
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 h-[34px] px-4 rounded-full text-xs font-bold bg-sky-500 hover:bg-sky-600 text-white transition-all shadow-xs cursor-pointer active:scale-95"
+              className="inline-flex items-center gap-1.5 h-[34px] px-4 rounded-full text-xs font-bold whitespace-nowrap bg-btn hover:bg-btn-hover text-btn-text transition-[scale] cursor-pointer active:scale-[.97]"
             >
               <Search size={13} aria-hidden="true" />
               Apply filters
             </button>
 
-            {(currentService || currentSeverity || currentStatus) && (
+            {filtered && (
               <button
                 type="button"
                 onClick={clearAllFilters}
@@ -196,7 +178,7 @@ export function OperationsPage() {
           query={query}
           rowKeys={incidents.map((incident) => incident.id)}
           empty={
-            currentService || currentSeverity || currentStatus ? (
+            filtered ? (
               <div className="flex flex-col items-center justify-center gap-2 py-2">
                 <span>No incidents match the active filters.</span>
                 <button
@@ -228,6 +210,7 @@ export function OperationsPage() {
                     trace:{incident.trace_id.slice(0, 7)}
                   </span>
                 )}
+                {incident.assignee && <span className="text-[10px] text-slate-500 dark:text-slate-400">{incident.assignee.display_name}</span>}
               </div>
               <DetailLink
                 to={`/incidents/${incident.id}`}

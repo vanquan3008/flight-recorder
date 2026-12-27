@@ -1,4 +1,4 @@
-// Package members serves who belongs to a project, with which role, and the project's audit trail.
+// Package members manages project membership and roles.
 package members
 
 import (
@@ -20,7 +20,6 @@ type Backend interface {
 	AddMember(ctx context.Context, projectID, userID, role string, actor auth.Actor) error
 	ChangeMemberRole(ctx context.Context, projectID, userID, role string, actor auth.Actor, allowed func(current string) bool) error
 	RemoveMember(ctx context.Context, projectID, userID string, actor auth.Actor, allowed func(current string) bool) error
-	ListAuditEvents(context.Context, string, auth.AuditFilter) ([]auth.AuditEvent, error)
 }
 
 type Handler struct {
@@ -34,11 +33,30 @@ func New(backend Backend, logger *slog.Logger) *Handler {
 
 func (handler *Handler) Routes() []api.Route {
 	return []api.Route{
-		{Path: "/api/v1/projects/{projectID}/members", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"projects", "members"}, OperationID: "listProjectMembers", Handler: handler.list, Response: openapi.List[auth.Member]()},
-		{Path: "/api/v1/projects/{projectID}/members", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"projects", "members"}, OperationID: "addProjectMember", RequestBody: true, Handler: handler.add, Request: openapi.TypeOf[addMemberRequest](), Response: openapi.Object[auth.Member]()},
-		{Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodPatch, Scope: auth.ScopeAdmin, Tags: []string{"projects", "members"}, OperationID: "changeProjectMemberRole", RequestBody: true, SuccessStatus: http.StatusOK, Handler: handler.changeRole, Request: openapi.TypeOf[changeMemberRoleRequest](), Response: openapi.Object[memberRoleResponse]()},
-		{Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodDelete, Scope: auth.ScopeWrite, Tags: []string{"projects", "members"}, OperationID: "removeProjectMember", Handler: handler.remove, Response: openapi.Empty()},
-		{Path: "/api/v1/audit-events", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"audit"}, OperationID: "listAuditEvents", Query: []string{"Limit", "Cursor"}, Handler: handler.listAuditEvents, Response: openapi.Page[auth.AuditEvent]()},
+		{
+			Path: "/api/v1/projects/{projectID}/members", Method: http.MethodGet, Scope: auth.ScopeAdmin,
+			Tags: []string{"projects", "members"}, OperationID: "listProjectMembers",
+			Handler: handler.list, Response: openapi.List[auth.Member](),
+		},
+		{
+			Path: "/api/v1/projects/{projectID}/members", Method: http.MethodPost, Scope: auth.ScopeAdmin,
+			Tags: []string{"projects", "members"}, OperationID: "addProjectMember",
+			RequestBody: true,
+			Handler:     handler.add,
+			Request:     openapi.TypeOf[addMemberRequest](), Response: openapi.Object[auth.Member](),
+		},
+		{
+			Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodPatch, Scope: auth.ScopeAdmin,
+			Tags: []string{"projects", "members"}, OperationID: "changeProjectMemberRole",
+			RequestBody: true, SuccessStatus: http.StatusOK,
+			Handler: handler.changeRole,
+			Request: openapi.TypeOf[changeMemberRoleRequest](), Response: openapi.Object[memberRoleResponse](),
+		},
+		{
+			Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodDelete, Scope: auth.ScopeWrite,
+			Tags: []string{"projects", "members"}, OperationID: "removeProjectMember",
+			Handler: handler.remove, Response: openapi.Empty(),
+		},
 	}
 }
 
@@ -64,6 +82,10 @@ func (handler *Handler) list(responseWriter http.ResponseWriter, request *http.R
 	if handler.errors.Identity(responseWriter, request, "list members", listError) {
 		return
 	}
+	// Whether a person uses two-step sign-in is for them and the administrator, not for every project owner.
+	for index := range members {
+		members[index].User.MFAEnabled = false
+	}
 	render.WriteJSON(responseWriter, http.StatusOK, map[string]any{"data": members})
 }
 
@@ -86,6 +108,7 @@ func (handler *Handler) add(responseWriter http.ResponseWriter, request *http.Re
 	if addError := handler.backend.AddMember(request.Context(), principal.ProjectID, user.ID, payload.Role, principal.Actor()); handler.errors.Identity(responseWriter, request, "add member", addError) {
 		return
 	}
+	user.MFAEnabled = false
 	render.WriteJSON(responseWriter, http.StatusCreated, auth.Member{User: user, Role: payload.Role, CreatedAt: time.Now().UTC()})
 }
 
@@ -124,16 +147,6 @@ func (handler *Handler) remove(responseWriter http.ResponseWriter, request *http
 		return
 	}
 	responseWriter.WriteHeader(http.StatusNoContent)
-}
-
-func (handler *Handler) listAuditEvents(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
-	api.ListPage(responseWriter, request, func(page api.Page) ([]auth.AuditEvent, error) {
-		return handler.backend.ListAuditEvents(request.Context(), principal.ProjectID, auth.AuditFilter{Before: page.Before, CursorID: page.CursorID, Limit: page.Limit})
-	}, func(event auth.AuditEvent) render.PageCursor {
-		return render.PageCursor{At: event.CreatedAt, ID: event.ID}
-	}, func(listError error) {
-		handler.errors.Identity(responseWriter, request, "list audit events", listError)
-	})
 }
 
 // allowedRole answers 400 for an unknown role and 403 for a role the caller cannot grant.

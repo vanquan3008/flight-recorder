@@ -6,7 +6,7 @@ import { useAuth } from "../../shared/session";
 import { api, queryString } from "../../shared/api";
 import { Sparkline } from "../../shared/charts";
 import type { PerformanceBucket, PerformanceStats, RequestPerformance, TelemetryQuality } from "../../shared/types";
-import { DataTable, DetailLink, ErrorState, Panel, formatDuration, formatSignificant } from "../../shared/ui";
+import { ActivePill, DataTable, DetailLink, ErrorState, Panel, formatDuration, formatSignificant } from "../../shared/ui";
 import { QualityDonut, ServiceErrorBars } from "./insights";
 import { PerformanceSkeleton } from "./skeleton";
 import { PerformanceTrend } from "./trend";
@@ -64,20 +64,20 @@ export function PerformanceDashboard({ from, to, quality, onZoom }: { from: stri
     <div
       role="tablist"
       aria-label="Performance views"
-      className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-white/5 border border-slate-200/80 dark:border-white/10"
+      className="relative inline-flex items-center gap-1 rounded-xl border border-line bg-surface-sunken p-1"
     >
+      <ActivePill watch={`${tab}:${data?.endpoints?.length}`} selector="[aria-selected=true]" className="rounded-lg bg-btn shadow-sm" />
       <button
         type="button"
         role="tab"
         id="tab-overview"
         aria-controls="panel-overview"
         aria-selected={tab === "overview"}
-        aria-pressed={tab === "overview"}
         onClick={() => switchTab("overview")}
-        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+        className={`relative px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
           tab === "overview"
-            ? "bg-white dark:bg-sky-500 text-slate-900 dark:text-white shadow-xs"
-            : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+            ? "text-btn-text"
+            : "text-muted hover:text-text"
         }`}
       >
         Overview
@@ -88,12 +88,11 @@ export function PerformanceDashboard({ from, to, quality, onZoom }: { from: stri
         id="tab-endpoints"
         aria-controls="panel-endpoints"
         aria-selected={tab === "endpoints"}
-        aria-pressed={tab === "endpoints"}
         onClick={() => switchTab("endpoints")}
-        className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+        className={`relative px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
           tab === "endpoints"
-            ? "bg-white dark:bg-sky-500 text-slate-900 dark:text-white shadow-xs"
-            : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+            ? "text-btn-text"
+            : "text-muted hover:text-text"
         }`}
       >
         Endpoints {data?.endpoints?.length ? `(${data.endpoints.length})` : ""}
@@ -177,7 +176,7 @@ export function PerformanceDashboard({ from, to, quality, onZoom }: { from: stri
       ) : (
         data && (
           <div
-            className={`performance-content flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity aria-busy:pointer-events-none aria-busy:opacity-50 ${query.isPlaceholderData ? "is-stale" : ""}`}
+            className={`performance-content flex min-h-0 flex-1 flex-col overflow-hidden stale ${query.isPlaceholderData ? "is-stale" : ""}`}
             aria-busy={query.isPlaceholderData}
           >
             {/* Overview Tab Panel: Exactly 1 screen view */}
@@ -186,7 +185,7 @@ export function PerformanceDashboard({ from, to, quality, onZoom }: { from: stri
               id="panel-overview"
               aria-labelledby="tab-overview"
               hidden={tab !== "overview"}
-              className={`flex-1 min-h-0 flex flex-col justify-between overflow-y-auto ${tab !== "overview" ? "hidden" : ""}`}
+              className={`flex-1 min-h-0 flex flex-col overflow-y-auto ${tab !== "overview" ? "hidden" : ""}`}
             >
               <div className="stat-grid performance-stats shrink-0 m-0 grid grid-cols-2 border-y border-glass-divider bg-surface/25 min-[621px]:grid-cols-3 min-[1281px]:grid-cols-6 [&>.stat-card]:border-r [&>.stat-card]:border-glass-divider [&>.stat-card]:px-3.5 [&>.stat-card]:py-2.5 [&>.stat-card:last-child]:border-r-0 max-[1280px]:[&>.stat-card:nth-child(n+4)]:border-t max-[620px]:[&>.stat-card:nth-child(2n)]:border-r-0 min-[621px]:max-[1280px]:[&>.stat-card:nth-child(3n)]:border-r-0">
                 {cards.map((card) => (
@@ -200,7 +199,7 @@ export function PerformanceDashboard({ from, to, quality, onZoom }: { from: stri
                   </div>
                 ))}
               </div>
-              <div className="performance-trends flex-1 min-h-0 grid grid-cols-1 gap-3.5 px-4.5 py-3 min-[1001px]:grid-cols-2 max-[1000px]:p-2 items-stretch">
+              <div className="performance-trends shrink-0 grid grid-cols-1 gap-3.5 px-4.5 py-3 min-[1001px]:grid-cols-2 max-[1000px]:p-2 items-stretch">
                 <PerformanceTrend series={data.series} kind="rate" service={service} onZoom={onZoom} />
                 <PerformanceTrend series={data.series} kind="latency" service={service} onZoom={onZoom} />
               </div>
@@ -214,7 +213,7 @@ export function PerformanceDashboard({ from, to, quality, onZoom }: { from: stri
                     <button
                       type="button"
                       onClick={() => switchTab("endpoints")}
-                      className="mt-3.5 pt-2 border-t border-black/5 dark:border-white/10 text-xs font-semibold text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="mt-3.5 pt-2 border-t border-black/5 dark:border-white/10 text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <span>View all {data.endpoints.length} endpoints breakdown</span>
                       <span aria-hidden="true">&rarr;</span>

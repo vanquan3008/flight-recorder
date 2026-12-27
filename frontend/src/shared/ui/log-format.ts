@@ -17,7 +17,7 @@ export interface ParsedHttpLog {
 }
 
 const httpRegex =
-  /^(?:HTTP\s+(?:(Inbound|Outbound)\s+)?|\[HTTP\]\s*)?\"?([A-Z]{3,7})\"?\s+(.+?)\s+(?:returned|responded|status)?\s*(\d{3})(?:\s+in|\s+took)?\s+([\d.]+)\s*(ms|µs|ns|s)?/i;
+  /^(?:HTTP\s+(?:(Inbound|Outbound)\s+)?|\[HTTP\]\s*)?"?([A-Z]{3,7})"?\s+(.+?)\s+(?:returned|responded|status)?\s*(\d{3})(?:\s+in|\s+took)?\s+([\d.]+)\s*(ms|µs|ns|s)?/i;
 
 export function parseHttpLog(text: string): ParsedHttpLog | null {
   if (!text || typeof text !== "string") return null;
@@ -27,9 +27,9 @@ export function parseHttpLog(text: string): ParsedHttpLog | null {
   if (!match) return null;
 
   const [, direction, method, rawPath, statusCode, duration, unit] = match;
-  const fullPath = rawPath.replace(/\"+/g, "").trim();
+  const fullPath = rawPath.replace(/"+/g, "").trim();
 
-  const ipMatch = text.match(/Remote IP:\s*\"?([^\r\n\"]+)\"?/i);
+  const ipMatch = text.match(/Remote IP:\s*"?([^\r\n"]+)"?/i);
   const remoteIp = ipMatch ? ipMatch[1].trim() : undefined;
 
   let headers: ParsedHeader[] = [];

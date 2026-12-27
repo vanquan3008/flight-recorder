@@ -1,6 +1,9 @@
 package middleware
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"math"
 	"net/http"
 	"strconv"
@@ -10,18 +13,30 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/render"
 )
 
-const maxRateLimitClients = 4096
+const (
+	maxRateLimitClients = 4096
+	// sharedCountTimeout bounds what a slow shared counter can add to a request.
+	sharedCountTimeout = 100 * time.Millisecond
+)
+
+// SharedCounter counts a key across every replica in fixed windows.
+type SharedCounter interface {
+	Increment(ctx context.Context, key string, window time.Duration) (count int64, remaining time.Duration, err error)
+}
 
 type rateLimitBucket struct {
 	startedAt time.Time
 	count     int
 }
 
-// RequestRateLimiter is a bounded fixed-window limiter.
+// RequestRateLimiter is a bounded fixed-window limiter. Alone it counts what this process serves. With
+// a shared counter the limit holds across replicas, and the process keeps its own count for the time
+// the counter cannot be reached.
 type RequestRateLimiter struct {
 	mu      sync.Mutex
 	window  time.Duration
 	clients map[string]rateLimitBucket
+	shared  SharedCounter
 }
 
 // NewRequestRateLimiter creates a new rate limiter with the given window duration.
@@ -32,8 +47,36 @@ func NewRequestRateLimiter(window time.Duration) *RequestRateLimiter {
 	return &RequestRateLimiter{window: window, clients: make(map[string]rateLimitBucket)}
 }
 
-// Allow checks if the request for the key is within the limit.
-func (limiter *RequestRateLimiter) Allow(key string, limit int, now time.Time) (bool, time.Duration) {
+// WithShared makes the limit hold across every replica that uses the same counter.
+func (limiter *RequestRateLimiter) WithShared(counter SharedCounter) *RequestRateLimiter {
+	limiter.shared = counter
+	return limiter
+}
+
+// Allow counts a request for key and reports whether it is within the limit, or how long to wait. The
+// process's own count comes first: a client it already refuses costs the shared counter nothing.
+func (limiter *RequestRateLimiter) Allow(ctx context.Context, key string, limit int, now time.Time) (bool, time.Duration) {
+	allowed, wait := limiter.allowLocally(key, limit, now)
+	if !allowed || limiter.shared == nil {
+		return allowed, wait
+	}
+	// A client that hangs up must not look like a failing counter, so its cancellation stops here.
+	countContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), sharedCountTimeout)
+	defer cancel()
+	count, remaining, err := limiter.shared.Increment(countContext, sharedLimitKey(key), limiter.window)
+	if err != nil || count <= int64(limit) {
+		return true, 0
+	}
+	return false, remaining
+}
+
+// sharedLimitKey hides the client address or email a key contains from the shared store and its logs.
+func sharedLimitKey(key string) string {
+	digest := sha256.Sum256([]byte(key))
+	return "rate_limit:" + hex.EncodeToString(digest[:16])
+}
+
+func (limiter *RequestRateLimiter) allowLocally(key string, limit int, now time.Time) (bool, time.Duration) {
 	if limit <= 0 {
 		return false, limiter.window
 	}
@@ -117,7 +160,7 @@ func RateLimit(limiter *RequestRateLimiter, keyResolver func(*http.Request) (str
 				nextHandler.ServeHTTP(responseWriter, request)
 				return
 			}
-			allowed, retryAfter := limiter.Allow(key, limit, time.Now())
+			allowed, retryAfter := limiter.Allow(request.Context(), key, limit, time.Now())
 			if !allowed {
 				responseWriter.Header().Set("Retry-After", RetryAfterSeconds(retryAfter))
 				render.WriteAPIError(responseWriter, http.StatusTooManyRequests, "RATE_LIMITED", "request rate limit exceeded")

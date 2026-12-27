@@ -112,3 +112,5 @@ func TestSignInDoesNotKeepAnOversizedEmailAsARateLimitKey(t *testing.T) {
 		}
 	}
 }
+
+func (*backend) RecordSignInDenied(context.Context, string, string) error { return nil }

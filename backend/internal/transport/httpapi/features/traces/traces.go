@@ -41,7 +41,7 @@ func New(backend Backend, logger *slog.Logger) *Handler {
 
 func (handler *Handler) Routes() []api.Route {
 	return []api.Route{
-		{Path: "/api/v1/traces", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"traces"}, OperationID: "listTraces", Query: []string{"Limit", "Cursor", "TraceListFrom", "To", "Service", "Operation", "TraceStatus", "Attribute", "TraceID", "MinDuration", "MaxDuration"}, Handler: handler.list, Response: openapi.Page[query.TraceSummary]()},
+		{Path: "/api/v1/traces", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"traces"}, OperationID: "listTraces", Query: []string{"Limit", "Cursor", "TraceListFrom", "To", "Service", "Operation", "TraceStatus", "TraceAttribute", "TraceID", "MinDuration", "MaxDuration"}, Handler: handler.list, Response: openapi.Page[query.TraceSummary]()},
 		{Path: "/api/v1/traces/{traceID}", Method: http.MethodGet, Scope: auth.ScopeRead, TelemetryQuery: true, Tags: []string{"traces"}, OperationID: "getTrace", Query: []string{"SpanLimit", "Cursor"}, Handler: handler.get, Response: openapi.Object[traceResponse]()},
 	}
 }

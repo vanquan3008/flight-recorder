@@ -5,78 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"sync"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
-const (
-	// storeAttempts is how often a batch is written before its failure is reported.
-	storeAttempts = 3
-	// scopeWriters bounds how many scopes of one batch a worker stores at a time.
-	scopeWriters = 2
-)
-
-func (pipeline *Pipeline) worker(ctx context.Context) {
-	for first := range pipeline.queue {
-		pipeline.persist(ctx, pipeline.collect(ctx, first))
-		if ctx.Err() != nil {
-			pipeline.rejectRemaining(asUnavailable(ctx, ctx.Err()))
-			return
-		}
-	}
-}
-
-// collect fills a batch until it is full, the flush interval passes, or the pipeline stops.
-func (pipeline *Pipeline) collect(ctx context.Context, first item) []item {
-	batch := append(make([]item, 0, pipeline.batchSize), first)
-	timer := time.NewTimer(pipeline.flushInterval)
-	defer timer.Stop()
-	defer func() { pipeline.metrics.SetIngestionQueueDepth(len(pipeline.queue)) }()
-	for len(batch) < pipeline.batchSize {
-		select {
-		case queued, open := <-pipeline.queue:
-			if !open {
-				return batch
-			}
-			batch = append(batch, queued)
-		case <-timer.C:
-			return batch
-		case <-ctx.Done():
-			return batch
-		}
-	}
-	return batch
-}
-
-// persist stores each project and environment of a batch apart, so one that fails neither delays
-// nor retries the others.
-func (pipeline *Pipeline) persist(ctx context.Context, batch []item) {
-	scopes := make(map[[2]string][]item)
-	for _, queued := range batch {
-		key := [2]string{queued.event.ProjectID, queued.event.EnvironmentID}
-		scopes[key] = append(scopes[key], queued)
-	}
-	jobs := make(chan []item, len(scopes))
-	for _, scope := range scopes {
-		jobs <- scope
-	}
-	close(jobs)
-	if len(scopes) == 1 {
-		pipeline.persistScope(ctx, <-jobs)
-		return
-	}
-	var writers sync.WaitGroup
-	for range min(scopeWriters, len(scopes)) {
-		writers.Go(func() {
-			for scope := range jobs {
-				pipeline.persistScope(ctx, scope)
-			}
-		})
-	}
-	writers.Wait()
-}
+// storeAttempts is how often a batch is written before its failure is reported.
+const storeAttempts = 3
 
 // persistScope stores a batch and acknowledges every item in it. Batches mix events
 // from many requests, so when storage rejects event content the batch is split
@@ -86,12 +21,31 @@ func (pipeline *Pipeline) persistScope(ctx context.Context, batch []item) {
 	for index := range batch {
 		events[index] = batch[index].event
 	}
+	pipeline.persistEvents(ctx, batch, events)
+}
+
+// Share the original event array across splits. Keep each half capacity-limited
+// so appending in a store cannot overwrite the adjacent half.
+func (pipeline *Pipeline) persistEvents(ctx context.Context, batch []item, events []telemetry.Event) (allInvalid bool) {
 	storeError := pipeline.storeWithRetry(ctx, events)
 	if errors.Is(storeError, telemetry.ErrInvalidEvent) && len(batch) > 1 {
 		middle := len(batch) / 2
-		pipeline.persistScope(ctx, batch[:middle])
-		pipeline.persistScope(ctx, batch[middle:])
-		return
+		leftInvalid := pipeline.persistEvents(ctx, batch[:middle], events[:middle:middle])
+		// After a run of invalid records, probe one at a time until the first
+		// non-invalid response. Resume batching immediately after that probe.
+		if leftInvalid && middle >= 4 {
+			for i := middle; i < len(batch); i++ {
+				if !pipeline.persistEvents(ctx, batch[i:i+1], events[i:i+1:i+1]) {
+					if i+1 < len(batch) {
+						pipeline.persistEvents(ctx, batch[i+1:], events[i+1:])
+					}
+					return false
+				}
+			}
+			return true
+		}
+		rightInvalid := pipeline.persistEvents(ctx, batch[middle:], events[middle:])
+		return leftInvalid && rightInvalid
 	}
 	if storeError == nil {
 		pipeline.observeCommitted(events)
@@ -103,6 +57,7 @@ func (pipeline *Pipeline) persistScope(ctx context.Context, batch []item) {
 	for _, queued := range batch {
 		pipeline.settle(queued, storeError)
 	}
+	return errors.Is(storeError, telemetry.ErrInvalidEvent)
 }
 
 // observeCommitted counts events as storage commits them, so those whose request was cancelled or
@@ -163,12 +118,6 @@ func (pipeline *Pipeline) storeWithRetry(ctx context.Context, events []telemetry
 func retryBackoff(attempt int) time.Duration {
 	base := 50 * time.Millisecond << attempt
 	return base/2 + time.Duration(rand.Int64N(int64(base/2)+1))
-}
-
-func (pipeline *Pipeline) rejectRemaining(reason error) {
-	for queued := range pipeline.queue {
-		pipeline.settle(queued, reason)
-	}
 }
 
 // settle gives back everything an event reserved, then tells its request what became of it.

@@ -1,0 +1,33 @@
+# Backs up the PostgreSQL and ClickHouse that TracePilot uses. See README.md in this directory.
+name: tracepilot-backup
+
+x-backup: &backup
+  image: ${TRACEPILOT_BACKUP_IMAGE:-postgres:17-alpine} # the same major version as your PostgreSQL server: the restore drill starts it
+  restart: unless-stopped
+  env_file: ./backup.env
+  volumes:
+    - ./backup.sh:/usr/local/bin/tracepilot-backup:ro
+    - ${TRACEPILOT_BACKUP_DIR:?set TRACEPILOT_BACKUP_DIR to storage on another machine or disk than the databases}:/backup
+    - ${TRACEPILOT_BACKUP_CERTS:-./certs}:/certs:ro # the CA that signed the PostgreSQL certificate, for PGSSLROOTCERT
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID] # the restore drill starts PostgreSQL as its own user
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  # Receives every PostgreSQL change as it is written. It must not stay stopped: the server keeps what it has not sent.
+  wal:
+    <<: *backup
+    command: ["sh", "/usr/local/bin/tracepilot-backup", "wal"]
+    stop_grace_period: 20s
+  # The two schedules run apart, so a long backup of one store never delays the other.
+  postgres:
+    <<: *backup
+    command: ["sh", "/usr/local/bin/tracepilot-backup", "run", "postgres"]
+    stop_grace_period: 2h # a stop lets the base backup in hand finish
+  clickhouse:
+    <<: *backup
+    command: ["sh", "/usr/local/bin/tracepilot-backup", "run", "clickhouse"]
+    stop_grace_period: 1m # ClickHouse finishes a backup on its own; only its record here would be lost

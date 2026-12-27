@@ -1,0 +1,84 @@
+# OpenTelemetry Collector between your applications and TracePilot. It keeps telemetry on disk until
+# TracePilot confirms that it is stored, so an outage of TracePilot or its databases, or a crash of the
+# Collector itself, loses nothing that the Collector accepted.
+#
+# One Collector serves one project and environment: the token below decides where everything goes.
+
+extensions:
+  file_storage/queue:
+    directory: /var/lib/otelcol/queue
+    create_directory: true
+    # Written through to the disk before the sender hears back, so a power loss is covered too.
+    fsync: true
+    # Gives disk space back after an outage; without it the files keep their largest size.
+    compaction:
+      directory: /var/lib/otelcol/queue
+      on_start: true
+      on_rebound: true
+      cleanup_on_start: true
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Refuses new telemetry, which senders retry, instead of running out of memory.
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+
+exporters:
+  otlp_http/tracepilot:
+    endpoint: ${env:TRACEPILOT_OTLP_ENDPOINT}
+    headers:
+      authorization: Bearer ${env:TRACEPILOT_INGEST_TOKEN}
+      x-environment: ${env:TRACEPILOT_ENVIRONMENT}
+    timeout: 30s
+    retry_on_failure:
+      initial_interval: 1s
+      max_interval: 30s
+      # Never gives up; the default drops telemetry after five minutes.
+      max_elapsed_time: 0s
+    sending_queue:
+      storage: file_storage/queue
+      # Disk budget for each of logs, traces, and metrics. Senders are refused once it is full.
+      sizer: bytes
+      queue_size: 2_000_000_000
+      num_consumers: 4
+      # TracePilot takes at most 4 MiB and 10,000 records in a request, and the Collector drops what it
+      # refuses. This size stays below both limits, even for very short records.
+      batch:
+        flush_timeout: 200ms
+        min_size: 200_000
+        max_size: 400_000
+
+service:
+  extensions: [file_storage/queue, health_check]
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/tracepilot]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/tracepilot]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/tracepilot]
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888

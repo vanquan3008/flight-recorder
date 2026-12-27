@@ -71,6 +71,8 @@ func (errs Errors) Identity(responseWriter http.ResponseWriter, request *http.Re
 		render.WriteAPIError(responseWriter, http.StatusConflict, "PROJECT_LIMIT", fmt.Sprintf("you already own %d projects, the limit for a regular account", auth.MaxOwnedProjects))
 	case errors.Is(operationError, auth.ErrIngestTokenNotFound):
 		render.WriteNotFound(responseWriter, "ingest token")
+	case errors.Is(operationError, auth.ErrIngestTokenInactive):
+		render.WriteAPIError(responseWriter, http.StatusConflict, "TOKEN_INACTIVE", "this token was revoked, expired, or already rotated; create a new one")
 	case errors.Is(operationError, auth.ErrIngestTokenExists):
 		render.WriteAPIError(responseWriter, http.StatusConflict, "TOKEN_NAME_EXISTS", "an ingest token with this name already exists")
 	case errors.Is(operationError, auth.ErrForbiddenRoleChange):

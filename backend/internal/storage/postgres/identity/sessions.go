@@ -22,15 +22,31 @@ func (store *IdentityStore) CreateSession(ctx context.Context, userID, userAgent
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	maximum := now.Add(refreshLifetime(lifetime))
 	session := auth.Session{UserID: userID, ExpiresAt: refreshExpiry(now, maximum, lifetime)}
-	if insertError := store.queries.InsertSession(ctx, sqlcstore.InsertSessionParams{
-		TokenHash: hashToken(token), UserID: userID, CreatedAt: now,
-		ExpiresAt: session.ExpiresAt, MaxExpiresAt: maximum, UserAgent: auth.CleanUserAgent(userAgent, maxSessionUserAgentBytes),
-	}); insertError != nil {
-		return "", auth.Session{}, fmt.Errorf("create session: %w", insertError)
+	if createError := store.inTransaction(ctx, func(queries *sqlcstore.Queries) error {
+		if insertError := queries.InsertSession(ctx, sqlcstore.InsertSessionParams{
+			TokenHash: hashToken(token), UserID: userID, CreatedAt: now,
+			ExpiresAt: session.ExpiresAt, MaxExpiresAt: maximum, UserAgent: auth.CleanUserAgent(userAgent, maxSessionUserAgentBytes),
+		}); insertError != nil {
+			return insertError
+		}
+		return recordAudit(ctx, queries, "", auth.Actor{UserID: userID}, "session.started", "user", userID, nil)
+	}); createError != nil {
+		return "", auth.Session{}, fmt.Errorf("create session: %w", createError)
 	}
 	// Expired sessions are only dead weight; clear them as new ones arrive.
 	_, _ = store.queries.DeleteExpiredSessions(ctx)
 	return token, session, nil
+}
+
+// RecordSignInDenied notes a refused sign-in in the platform trail. userID is empty when the address
+// belongs to no account. The address itself is left out: people type passwords into that field. reason
+// tells a wrong password from a right password followed by a wrong second step.
+func (store *IdentityStore) RecordSignInDenied(ctx context.Context, userID, reason string) error {
+	target := userID
+	if target == "" {
+		target = "unknown"
+	}
+	return recordAudit(ctx, store.queries, "", auth.Actor{}, "session.denied", "user", target, map[string]any{"reason": reason})
 }
 
 // RefreshSession trades a refresh token for a new one and returns the user it belongs to. The old

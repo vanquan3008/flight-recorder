@@ -96,6 +96,7 @@ type LogFilter struct {
 	TraceID       string
 	SpanID        string
 	Search        string
+	Attributes    []AttributeFilter
 	From          time.Time
 	To            time.Time
 	Before        time.Time
@@ -103,11 +104,41 @@ type LogFilter struct {
 	Limit         int
 }
 
+// AttributeFilter keeps the logs whose attribute, or whose resource's attribute, has the value as
+// text. Exclude keeps the others instead.
+type AttributeFilter struct {
+	Key, Value string
+	Exclude    bool
+}
+
+// LogHistogram counts logs over time in bars of equal width, oldest first.
+type LogHistogram struct {
+	IntervalSeconds int64       `json:"interval_seconds"`
+	Buckets         []LogBucket `json:"buckets"`
+}
+
+// LogBucket counts the logs of one bar. Errors include fatal logs.
+type LogBucket struct {
+	Start    time.Time `json:"start"`
+	Total    int64     `json:"total"`
+	Errors   int64     `json:"errors"`
+	Warnings int64     `json:"warnings"`
+}
+
 type StorageUsage struct {
 	Table string `ch:"table"`
 	Rows  uint64 `ch:"rows"`
 	Bytes uint64 `ch:"bytes"`
 	Parts uint64 `ch:"parts"`
+}
+
+// BackupHeartbeat is the last successful backup of one kind: a PostgreSQL base backup or WAL stream,
+// or a ClickHouse full or incremental backup.
+type BackupHeartbeat struct {
+	Store      string
+	Kind       string
+	FinishedAt time.Time
+	Bytes      int64
 }
 
 type LogRecord struct {

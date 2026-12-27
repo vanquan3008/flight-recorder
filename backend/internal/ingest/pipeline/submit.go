@@ -116,11 +116,12 @@ func (pipeline *Pipeline) admitPart(ctx context.Context, part []item, partBytes 
 			release()
 		}
 	}
+	pipeline.waiting.Add(int64(len(part)))
+	pipeline.metrics.AddIngestionQueueDepth(len(part))
 	for _, queued := range part {
 		queued.releaseProject = releaseProject
 		pipeline.queue <- queued // Never blocks: each event holds a reserved slot.
 	}
-	pipeline.metrics.SetIngestionQueueDepth(len(pipeline.queue))
 	return nil
 }
 
@@ -150,16 +151,18 @@ func (pipeline *Pipeline) reserve(ctx context.Context, project string, events, b
 		releaseProject()
 		return nil, err
 	}
-	pipeline.metrics.SetIngestionBytes(pipeline.inflightBytes.Add(bytes))
-	pipeline.metrics.SetIngestionInflight(pipeline.inflightEvents.Add(events))
+	pipeline.metrics.AddIngestionBytes(bytes)
+	pipeline.inflightEvents.Add(events)
+	pipeline.metrics.AddIngestionInflight(events)
 	return releaseProject, nil
 }
 
 func (pipeline *Pipeline) releaseShared(bytes int64) {
 	pipeline.byteBudget.Release(bytes)
 	pipeline.slotBudget.Release(1)
-	pipeline.metrics.SetIngestionBytes(pipeline.inflightBytes.Add(-bytes))
-	pipeline.metrics.SetIngestionInflight(pipeline.inflightEvents.Add(-1))
+	pipeline.metrics.AddIngestionBytes(-bytes)
+	pipeline.inflightEvents.Add(-1)
+	pipeline.metrics.AddIngestionInflight(-1)
 }
 
 // waitForAcks reports the first storage failure: during an outage every event carries the same one.

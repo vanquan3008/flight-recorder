@@ -1,0 +1,138 @@
+# Prometheus alerting rules for TracePilot itself. Load this file through rule_files and scrape
+# /metrics with TRACEPILOT_HTTP_METRICS_TOKEN. Run Prometheus outside TracePilot: a system cannot
+# report its own outage. Every threshold is a starting point; tune it to your traffic.
+groups:
+  - name: tracepilot-availability
+    rules:
+      - alert: TracePilotDown
+        expr: up{job="tracepilot"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} does not answer scrapes"
+          action: "Check the process and its last log lines. Exporters keep data only as long as their own queue."
+      - alert: TracePilotDatabaseUnavailable
+        expr: tracepilot_database_ready == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} cannot reach a database"
+          action: "Check PostgreSQL and ClickHouse. OTLP senders receive retryable errors until both answer."
+
+  - name: tracepilot-ingestion
+    rules:
+      - alert: TracePilotTelemetryRejected
+        # The second half covers a signal of which nothing at all was stored: it has no series to compare with.
+        expr: |
+          (
+            sum by (signal, reason) (rate(tracepilot_rejected_records_total[10m]))
+              > on (signal) group_left () (0.01 * sum by (signal) (rate(tracepilot_ingested_records_total[10m])))
+          ) or (
+            sum by (signal, reason) (rate(tracepilot_rejected_records_total[10m])) > 0
+              unless on (signal) sum by (signal) (rate(tracepilot_ingested_records_total[10m]))
+          )
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 1% of {{ $labels.signal }} records are rejected ({{ $labels.reason }})"
+          action: "Rejected records are lost. Compare the reason with the ingestion contract in docs/FLOW.md."
+      - alert: TracePilotIngestionSaturated
+        expr: rate(tracepilot_ingestion_admission_timeouts_total[5m]) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }} turns telemetry away because its queue is full"
+          action: "Senders retry for now. Look at ClickHouse insert latency first, then add capacity."
+      - alert: TracePilotStorageErrors
+        expr: rate(tracepilot_event_storage_errors_total[5m]) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} fails to store telemetry"
+          action: "Read the storage error in the log. Accepted batches are retried and then returned to the sender."
+
+  - name: tracepilot-queries
+    rules:
+      - alert: TracePilotSlowReads
+        expr: |
+          histogram_quantile(0.95, sum by (le, route) (
+            rate(tracepilot_http_request_duration_seconds_bucket{method="GET", route!~".*(stream|export).*"}[10m]))) > 2
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 of {{ $labels.route }} is above 2 seconds"
+          action: "Check ClickHouse load and tracepilot_concurrency_gate_wait_seconds for reads waiting for a slot."
+      - alert: TracePilotServerErrors
+        expr: |
+          sum(rate(tracepilot_http_requests_total{status=~"5.."}[10m]))
+            > 0.02 * sum(rate(tracepilot_http_requests_total[10m]))
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 2% of API requests fail"
+          action: "Find the request_id of a failing call in the server log."
+
+  - name: tracepilot-workers
+    rules:
+      - alert: TracePilotDetectionStopped
+        expr: |
+          sum(increase(tracepilot_incident_detection_runs_total[15m])) == 0
+            or absent(tracepilot_incident_detection_runs_total)
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "No replica has evaluated alert rules lately"
+          action: "Alert rules and anomaly detection are not running. Look for the replica holding the detection lease."
+      - alert: TracePilotRetentionFailing
+        expr: increase(tracepilot_retention_errors_total[6h]) > 3
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }} cannot delete expired data"
+          action: "Disk use keeps growing and data outlives its retention. Read the retention error in the log."
+      - alert: TracePilotWebhooksFailing
+        expr: |
+          sum(increase(tracepilot_webhook_delivery_attempts_total{outcome=~"failure|claim_error"}[30m]))
+            > 0.5 * sum(increase(tracepilot_webhook_delivery_attempts_total[30m]))
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than half of webhook attempts fail"
+          action: "Open Settings, Webhooks, Deliveries. Fix the endpoint, then send the failed deliveries again."
+
+  # The backup job in deploy/backup reports each successful run. Scale the limits with its schedule.
+  - name: tracepilot-backups
+    rules:
+      # One series per kind of backup: a kind that never succeeded has no series for the age rules below to
+      # read. Remove the lines of a store this installation does not back up with deploy/backup.
+      - alert: TracePilotBackupNotReporting
+        expr: |
+          absent(tracepilot_backup_last_success_timestamp_seconds{store="postgres", kind="wal"})
+            or absent(tracepilot_backup_last_success_timestamp_seconds{store="postgres", kind="base"})
+            or absent(tracepilot_backup_last_success_timestamp_seconds{store="clickhouse", kind="full"})
+            or absent(tracepilot_backup_last_success_timestamp_seconds{store="clickhouse", kind="increment"})
+        for: 30m
+        labels: { severity: critical }
+        annotations:
+          summary: "No {{ $labels.kind }} backup of {{ $labels.store }} has ever been reported"
+          action: "Read the log of the backup job (deploy/backup). Changes without a base backup, or a base backup without the changes since, cannot be restored to now."
+      - alert: TracePilotWALBackupStalled
+        expr: time() - tracepilot_backup_last_success_timestamp_seconds{store="postgres", kind="wal"} > 300
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL changes have not reached the backup for {{ $value | humanizeDuration }}"
+          action: "Restart the wal service of the backup job. PostgreSQL keeps WAL for its slot meanwhile, which fills its disk."
+      - alert: TracePilotClickHouseBackupStale
+        expr: time() - tracepilot_backup_last_success_timestamp_seconds{store="clickhouse", kind="increment"} > 2700
+        for: 30m # the daily full backup holds the incremental ones back while it runs; raise this if it takes longer
+        labels: { severity: critical }
+        annotations:
+          summary: "The newest ClickHouse backup is {{ $value | humanizeDuration }} old"
+          action: "Read the log of the clickhouse service of the backup job. Telemetry since that backup would be lost with the disk."
+      - alert: TracePilotFullBackupStale
+        expr: time() - tracepilot_backup_last_success_timestamp_seconds{kind=~"base|full"} > 93600
+        for: 2h # the next one starts a day after the last one finished, so long backups drift later
+        labels: { severity: warning }
+        annotations:
+          summary: "The last {{ $labels.kind }} backup of {{ $labels.store }} is {{ $value | humanizeDuration }} old"
+          action: "Read the log of the backup job's {{ $labels.store }} service. Recovery replays everything since that backup, so it gets slower."

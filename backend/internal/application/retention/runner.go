@@ -24,6 +24,7 @@ type metadataMaintenance interface {
 type telemetryMaintenance interface {
 	DropExpiredPartitions(context.Context, time.Time, time.Duration) error
 	PruneProject(context.Context, string, time.Time, time.Duration) error
+	ReclaimSpace(context.Context) error
 }
 
 // Policy is how long each group is kept. Telemetry is the default for projects without an override.
@@ -100,7 +101,7 @@ func pruneAll(ctx context.Context, logger *slog.Logger, metadata metadataMainten
 }
 
 // pruneTelemetry expires ClickHouse telemetry: whole partitions past every project's policy
-// first, then each project's shorter policy. ClickHouse removes rows in the background, so the
+// first, then each project's shorter policy, then the disk that deleted rows still hold. ClickHouse removes rows in the background, so the
 // sweep reports failures but no row counts.
 func pruneTelemetry(ctx context.Context, logger *slog.Logger, metadata metadataMaintenance, telemetry telemetryMaintenance, now time.Time, fallback time.Duration) error {
 	work, cancel := context.WithTimeout(ctx, groupTimeout)
@@ -126,9 +127,11 @@ func pruneTelemetry(ctx context.Context, logger *slog.Logger, metadata metadataM
 		}
 	}
 	if projectFailed {
-		return errors.Join(dropError, errors.New("one or more projects could not be pruned"))
+		dropError = errors.Join(dropError, errors.New("one or more projects could not be pruned"))
 	}
-	return dropError
+	work, cancel = context.WithTimeout(ctx, groupTimeout)
+	defer cancel()
+	return errors.Join(dropError, telemetry.ReclaimSpace(work))
 }
 
 func DeleteExpired(ctx context.Context, before time.Time, batchSize int, deleteBatch func(context.Context, time.Time, int) (int64, error)) (int64, error) {

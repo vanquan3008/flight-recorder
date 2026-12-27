@@ -15,6 +15,37 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
 
+func TestWorkerReusesBatchWithoutMixingEnvironments(t *testing.T) {
+	var mu sync.Mutex
+	var writes []string
+	pipe := New(Config{QueueSize: 16, QueueMaxBytes: 1 << 20, BatchSize: 3, Workers: 1, EnqueueTimeout: time.Second, BatchTimeout: time.Second, FlushInterval: time.Second},
+		func(_ context.Context, events []telemetry.Event) error {
+			mu.Lock()
+			defer mu.Unlock()
+			var ids string
+			for _, event := range events {
+				ids += event.ID
+			}
+			writes = append(writes, events[0].EnvironmentID+":"+ids)
+			return nil
+		}, nil)
+	pipe.Start()
+	defer func() { _ = pipe.Shutdown(context.Background()) }()
+	events := []telemetry.Event{
+		{ID: "a", EnvironmentID: "prod"}, {ID: "b", EnvironmentID: "prod"}, {ID: "c", EnvironmentID: "prod"},
+		{ID: "d", EnvironmentID: "prod"}, {ID: "e", EnvironmentID: "prod"}, {ID: "f", EnvironmentID: "test"},
+	}
+	if n, rejected, err := pipe.Submit(context.Background(), events); err != nil || n != len(events) || rejected != 0 {
+		t.Fatalf("submit = (%d, %d, %v)", n, rejected, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	slices.Sort(writes)
+	if !slices.Equal(writes, []string{"prod:abc", "prod:de", "test:f"}) {
+		t.Fatalf("unexpected batches: %v", writes)
+	}
+}
+
 func TestFailedScopeDoesNotDelayOrRetryAHealthyScope(t *testing.T) {
 	release := make(chan struct{})
 	var healthyCalls atomic.Int64

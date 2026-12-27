@@ -108,12 +108,12 @@ WHERE id = @id
 RETURNING *;
 
 -- name: GetProjectRetention :one
-SELECT telemetry_retention_days FROM projects WHERE id = @project_id;
+SELECT telemetry_retention_hours FROM projects WHERE id = @project_id;
 
 -- name: UpdateProjectRetention :one
-UPDATE projects SET telemetry_retention_days = sqlc.narg(retention_days), updated_at = now()
+UPDATE projects SET telemetry_retention_hours = sqlc.narg(retention_hours), updated_at = now()
 WHERE id = @project_id
-RETURNING telemetry_retention_days;
+RETURNING telemetry_retention_hours;
 
 -- name: ListEnvironments :many
 SELECT * FROM environments WHERE project_id = @project_id ORDER BY created_at, id;
@@ -192,7 +192,70 @@ WHERE project_id = @project_id
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(row_limit)::integer;
 
+-- Locks a token so that two rotations cannot both replace it.
+-- name: LockIngestToken :one
+SELECT * FROM ingest_tokens WHERE project_id = @project_id AND id = @id FOR UPDATE;
+
+-- The replaced token keeps working until the overlap ends, and never longer than it would have.
+-- name: ReplaceIngestToken :exec
+UPDATE ingest_tokens
+SET replaced_by = @replaced_by::uuid, expires_at = LEAST(expires_at, @expires_at::timestamptz)
+WHERE project_id = @project_id AND id = @id;
+
+-- A busy token is looked up every few seconds by every replica; one write in five minutes is enough
+-- to tell a token in use from a forgotten one.
+-- name: RecordIngestTokenUse :exec
+UPDATE ingest_tokens SET last_used_at = now()
+WHERE id = @id AND (last_used_at IS NULL OR last_used_at < now() - interval '5 minutes');
+
 -- name: RevokeIngestToken :one
 UPDATE ingest_tokens SET revoked_at = now()
 WHERE project_id = @project_id AND id = @id AND revoked_at IS NULL
 RETURNING id;
+
+-- Two-step sign-in. A secret is pending until its first code confirms it.
+-- name: SetPendingTOTP :execrows
+UPDATE users SET totp_secret = @secret, totp_started_at = now(), totp_last_step = 0, updated_at = now()
+WHERE id = @id AND totp_enabled_at IS NULL;
+
+-- Turns on exactly the secret whose code was checked: a setup restarted meanwhile stays pending.
+-- name: EnableTOTP :execrows
+UPDATE users SET totp_enabled_at = now(), totp_last_step = @step, totp_failures = 0, totp_locked_until = NULL, updated_at = now()
+WHERE id = @id AND totp_enabled_at IS NULL AND totp_secret = @secret;
+
+-- A code works once: the step it belongs to must be newer than the last one used.
+-- name: UseTOTPStep :execrows
+UPDATE users SET totp_last_step = @step, totp_failures = 0, totp_locked_until = NULL
+WHERE id = @id AND totp_enabled_at IS NOT NULL AND totp_last_step < @step;
+
+-- Counts a wrong code. The one that reaches the limit locks the second step and starts the count again.
+-- name: RecordTOTPFailure :one
+UPDATE users SET
+    totp_failures = CASE WHEN totp_failures + 1 >= @failure_limit::int THEN 0 ELSE totp_failures + 1 END,
+    totp_locked_until = CASE WHEN totp_failures + 1 >= @failure_limit::int
+        THEN now() + make_interval(secs => @lock_seconds::double precision) ELSE totp_locked_until END
+WHERE id = @id AND totp_enabled_at IS NOT NULL
+RETURNING totp_locked_until;
+
+-- name: ResetTOTPFailures :exec
+UPDATE users SET totp_failures = 0, totp_locked_until = NULL
+WHERE id = @id AND (totp_failures > 0 OR totp_locked_until IS NOT NULL);
+
+-- Re-encrypts a secret under the current key after a key rotation.
+-- name: ReplaceTOTPSecret :exec
+UPDATE users SET totp_secret = @secret WHERE id = @id AND totp_secret = @previous;
+
+-- Clears an active second factor and also a setup that was started and never confirmed.
+-- name: ClearTOTP :execrows
+UPDATE users SET totp_secret = NULL, totp_started_at = NULL, totp_enabled_at = NULL, totp_last_step = 0,
+    totp_failures = 0, totp_locked_until = NULL, updated_at = now()
+WHERE id = @id AND totp_secret IS NOT NULL;
+
+-- name: DeleteRecoveryCodes :exec
+DELETE FROM mfa_recovery_codes WHERE user_id = @user_id;
+
+-- name: InsertRecoveryCodes :exec
+INSERT INTO mfa_recovery_codes (user_id, code_hash) SELECT @user_id, unnest(@code_hashes::bytea[]);
+
+-- name: UseRecoveryCode :execrows
+UPDATE mfa_recovery_codes SET used_at = now() WHERE user_id = @user_id AND code_hash = @code_hash AND used_at IS NULL;

@@ -30,19 +30,29 @@ export function AutoRefreshControl() {
       if (document.visibilityState === "hidden") return;
       const range = params.get("range");
       const hasExplicitStart = params.has("from");
-      if (range && range !== "any" && !hasExplicitStart) {
+      const rolling = Boolean(range && range !== "any" && !hasExplicitStart);
+      if (rolling) {
         const next = new URLSearchParams(params);
         next.set("to", new Date().toISOString());
         setParams(next, { replace: true, state });
       }
-      void queryClient.invalidateQueries();
+      // A moving window already starts a new query. Avoid fetching the old
+      // window too, or interrupting a slow request on the next tick.
+      void queryClient.refetchQueries({
+        type: "active",
+        predicate: ({ queryKey }) => {
+          if (queryKey[0] === "live-logs") return false;
+          const path = queryKey.at(-1);
+          return !(rolling && typeof path === "string" && /[?&]to=/.test(path));
+        },
+      }, { cancelRefetch: false });
     }, intervalMs);
     return () => window.clearInterval(id);
   }, [intervalMs, params, setParams, state, queryClient]);
 
   return (
     <label
-      className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-2.5 text-xs font-medium text-slate-600 backdrop-blur-3xl dark:border-white/10 dark:bg-white/5 dark:text-slate-300"
+      className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-line bg-glass-field px-2.5 text-xs font-medium text-muted transition-colors hover:bg-hover"
       title="Auto-refresh interval"
     >
       <Timer size={13} className={intervalMs > 0 ? "text-emerald-500" : "text-slate-400"} aria-hidden="true" />

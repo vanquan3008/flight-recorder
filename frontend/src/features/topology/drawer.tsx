@@ -64,7 +64,7 @@ function Neighbours({ title, links, other, onSelect }: { title: string; links: F
 /** What the graph's selected service did, shown beside the graph instead of in a second panel. */
 export function ServiceDrawer({ node, callers, callees, logs, logLink, onSelect, onClose }: Props) {
   const calls = (links: FlowLink[]) => links.reduce((sum, { edge }) => sum + edge.call_count, 0).toLocaleString("en");
-  return <aside className="topology-drawer @container/drawer flex h-full max-h-none min-h-0 min-w-0 flex-col overflow-y-auto border-l border-glass-divider bg-glass-nested max-[900px]:h-auto max-[900px]:overflow-visible max-[900px]:border-t max-[900px]:border-l-0" aria-label={`Details for ${node.name}`} onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+  return <aside key={node.id} className="topology-drawer motion-safe:animate-panel-in @container/drawer flex h-full max-h-none min-h-0 min-w-0 flex-col overflow-y-auto border-l border-glass-divider bg-glass-nested max-[900px]:h-auto max-[900px]:overflow-visible max-[900px]:border-t max-[900px]:border-l-0" aria-label={`Details for ${node.name}`} onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
     <header className="drawer-head flex items-start justify-between gap-2.5 border-b border-glass-divider px-4.5 pt-3.5 pb-2.5">
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex items-center gap-2">

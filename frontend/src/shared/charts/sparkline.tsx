@@ -40,8 +40,8 @@ export function Sparkline({ values, tone = "var(--accent)" }: { values: number[]
         </linearGradient>
       </defs>
       <title>{`min ${fmt(minimum)} · latest ${fmt(values.at(-1) ?? 0)} · max ${fmt(maximum)}`}</title>
-      <path d={area} fill={`url(#${id})`} />
-      <path d={line} fill="none" stroke={tone} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      <path d={area} fill={`url(#${id})`} className="motion-safe:animate-[fade-in_600ms_ease-out_250ms_backwards]" />
+      <path d={line} pathLength={1} className="motion-safe:animate-draw" fill="none" stroke={tone} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       {hoverIdx !== null && (
         <circle cx={x(hoverIdx)} cy={y(values[hoverIdx])} r="2.8" fill={tone} stroke="var(--surface-solid)" strokeWidth="1.2" />
       )}

@@ -140,3 +140,42 @@ it("keeps the drill-down origin and filters when changing investigation tabs", a
   expect(screen.getByRole("link", { name: "Back to overview" }).getAttribute("href")).toBe("/overview?project=alpha&range=24h");
   client.clear();
 });
+
+it("lets a member take an incident and write down what they did", async () => {
+  connect();
+  const me = { id: "0190aaaa-0000-7000-8000-000000000002", display_name: "Ann" };
+  const project = { id: "01900000-0000-7000-8000-0000000000a1", slug: "alpha", name: "Alpha", created_at: "2026-01-01T00:00:00Z" };
+  let assignee: typeof me | undefined;
+  const activity: unknown[] = [];
+  const fetch = vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (path === "/api/v1/auth/refresh") return response({ user: { ...me, email: "ann@example.com", platform_admin: false, must_change_password: false, created_at: project.created_at }, memberships: [{ project, role: "user" }], access_token: "token", expires_at: "2099-01-01T00:00:00Z" });
+    if (path === `/api/v1/projects/${project.id}`) return response({ project, role: "user", environments: [] });
+    if (path.endsWith("/analysis")) return response(emptyAnalysis);
+    if (path.endsWith("/assignee")) {
+      assignee = JSON.parse(String(init!.body)).user_id ? me : undefined;
+      activity.unshift({ id: `a${activity.length}`, kind: "assigned", actor: me, assignee, created_at: "2026-10-01T00:02:00Z" });
+      return response({ ...record, assignee });
+    }
+    if (path.endsWith("/notes")) {
+      const note = { id: "n1", kind: "note", actor: me, body: JSON.parse(String(init!.body)).body, created_at: "2026-10-01T00:03:00Z" };
+      activity.unshift(note);
+      return response(note, 201);
+    }
+    if (path.endsWith("/activity")) return response({ data: activity });
+    if (path === `/api/v1/incidents/${incidentID}`) return response({ ...record, assignee });
+    return response({ data: [] });
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Assign to me" }));
+  expect(await screen.findByRole("button", { name: "Unassign" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
+  expect(await screen.findByText(/assigned this to/)).toBeTruthy();
+  const field = screen.getByLabelText("Add a note") as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "  Rolled back 1.4.2  " } });
+  fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+  expect(await screen.findByText("Rolled back 1.4.2")).toBeTruthy();
+  await waitFor(() => expect(field.value).toBe(""));
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/members"))).toBe(false);
+});

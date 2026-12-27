@@ -10,16 +10,25 @@ TracePilot is a self-hosted observability platform for OpenTelemetry traces, log
 
 [Architecture](#architecture) · [Quick start](#quick-start) · [Send telemetry](#send-telemetry) · [Deployment](#production-deployment) · [Development](#development) · [Reference](#reference)
 
+[Tài liệu tiếng Việt](docs/README.md) · [Thực hành benchmark](docs/README.md#benchmark) · [Kế hoạch đánh giá tải](docs/README.md#đánh-giá-tải)
+
 ## Features
 
 - Explore traces, correlate spans with logs, and follow incoming events in Live Tail.
+- Search logs by text, severity, service, or any attribute, and zoom in from a chart of logs over time.
 - View service topology and performance trends, investigate incidents, and review root-cause evidence.
 - Manage projects, environments, member roles, ingest tokens, and audit history: each project has its own trail, and the super administrator reads the platform trail of account changes.
+- Set alert rules on error rate, latency, or a service that stops sending, and preview them on the last day before saving.
+- Give an incident an owner, keep notes on it, and send a missed webhook again.
+- Rotate ingest tokens without a gap, and see when each was last used.
+- Add two-step sign-in with an authenticator app, and require it for administrators or for everyone.
+- Back up both databases on a schedule, recover PostgreSQL to any moment, and get an alert when backups stop.
+- Export logs and the audit trail, which also records sign-ins and every export, as CSV or JSON.
 - Send signed webhooks and replay HTTP requests when those features are enabled.
 
 ## Architecture
 
-One Go process runs the OTLP receiver, the REST API, and the background workers. ClickHouse stores every log, span, and metric point. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. The exporter receives its acknowledgment only after ClickHouse stores the batch and the PostgreSQL transaction for its failures commits. Redis is optional and backs only the shared ingest-token cache.
+One Go process runs the OTLP receiver, the REST API, and the background workers. ClickHouse stores every log, span, and metric point. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. The exporter receives its acknowledgment only after ClickHouse stores the batch and the PostgreSQL transaction for its failures commits. Redis is optional: it shares the ingest-token cache and the API rate limits between replicas.
 
 ![TracePilot architecture: producers send OTLP through bounded pipelines; eventWriter writes raw and failure telemetry to ClickHouse then incident metadata to PostgreSQL; the console uses scoped REST and process-local SSE, with shared-store polling for the live log preview](docs/images/architecture-overview.svg)
 
@@ -35,9 +44,9 @@ The [2026-12-13 system audit](docs/audit/SYSTEM_ASSESSMENT.md) includes an [impl
 | Node.js 24 and npm, matching [`frontend/.nvmrc`](frontend/.nvmrc) | Run or build the console from source |
 | PostgreSQL | Store accounts, projects, tokens, incidents, webhooks, and replays |
 | ClickHouse | Store logs, traces, and metrics |
-| Redis (optional) | Distributed cache |
+| Redis (optional) | Ingest-token cache and rate limits shared between replicas |
 
-Provision PostgreSQL and ClickHouse separately. For a fresh setup, create the PostgreSQL database before running migrations. Use database credentials that can apply the schemas. The ClickHouse migration can create its configured database.
+Provision PostgreSQL and ClickHouse separately. For a fresh setup, create the PostgreSQL database before running migrations. Use database credentials that can apply the schemas. The ClickHouse migration can create its configured database. For development, you can [start ClickHouse locally](#local-clickhouse).
 
 ## Quick start
 
@@ -51,7 +60,7 @@ if (-not (Test-Path backend/.env)) {
 }
 ```
 
-Set the following values in `backend/.env`. Variables already set in the shell take precedence over the file. See [the backend template](backend/.env.example) for every setting and its default, and [Configuration](docs/DETAILS.md#configuration) for the groups and precedence rules.
+Set the following values in `backend/.env`. Variables already set in the shell take precedence over the file. See [the backend template](backend/.env.example) for every setting and its default, and [Configuration](docs/FLOW.md#configuration) for the groups and precedence rules.
 
 | Setting | What to enter |
 | --- | --- |
@@ -99,10 +108,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Frontend dependency installation failed.' }
 npm --prefix frontend run dev
 ```
 
-Open [localhost:5173](http://localhost:5173) and sign in with the super administrator, or with an account it created for you. Vite proxies `/api` and `/health` to the backend on port `8080`.
+Leave both servers running. On a fresh installation, open a third terminal at the repository root and follow [First sign-in](#first-sign-in). If you already have an account, open [localhost:5173](http://localhost:5173) and sign in. Vite proxies `/api` and `/health` to the backend on port `8080`.
 
-<details>
-<summary>Development administrator</summary>
+#### First sign-in
 
 TracePilot has exactly one super administrator, and nobody can sign up on their own. After migration, run `create-admin` once to create it. It is the same command used in production. The command needs only PostgreSQL, so the backend does not have to be running.
 
@@ -123,9 +131,7 @@ unset ADMIN_PASSWORD
 - The command succeeds only once. Any later run, with any email, exits with code 1 because the super administrator already exists. The database refuses a second one as well.
 - The super administrator creates every other account in **Settings → Accounts**. Each person signs in with a temporary password and must replace it before using the console. Project owners and admins then grant access in **Settings → Members**.
 
-Sign in, then create your project and environment from the console.
-
-</details>
+Sign in at [localhost:5173](http://localhost:5173), create a project and an environment, then [send telemetry](#send-telemetry).
 
 <details>
 <summary>Run the quick start in Bash</summary>
@@ -148,6 +154,8 @@ In a second terminal:
 test -e frontend/.env || cp frontend/.env.example frontend/.env
 npm --prefix frontend ci && npm --prefix frontend run dev
 ```
+
+For a fresh database, run the Bash command under [First sign-in](#first-sign-in) in a third terminal.
 
 </details>
 
@@ -239,7 +247,7 @@ Run the stale and current policy requests again. In TracePilot, open `chat opena
 
 ## Production deployment
 
-Use Docker Engine 25+ with BuildKit and Docker Compose 2.24+ for the container workflow. [`deploy/compose.yaml`](deploy/compose.yaml) connects to external PostgreSQL and ClickHouse services. It runs `migrate` once, starts the backend after migration succeeds, and starts the console once the backend is healthy.
+Use Docker Engine 25+ with BuildKit and Docker Compose 2.24+ for the container workflow. [`deploy/compose.yaml`](deploy/compose.yaml) connects to external PostgreSQL and ClickHouse services. The backend starts after both migration jobs succeed. The console starts once the backend is healthy.
 
 ### Container images
 
@@ -276,24 +284,9 @@ chmod 755 certs
 
 Set the PostgreSQL CA in the connection URL with `sslrootcert=/etc/tracepilot/postgres-ca.pem`. For a private ClickHouse CA, set `TRACEPILOT_CLICKHOUSE_TLS_CA_FILE=/etc/tracepilot/clickhouse-ca.pem`. Use single quotes around values with literal `$` characters in Compose env files.
 
-Compose enables production validation and disables auto-migration during `serve`. The migration service uses the same backend image. Host ports bind to loopback (`8080` for the API, `8081` for the console, and `4318` for OTLP/HTTP). If you change the Compose subnet, update the gateway, static IPs, and trusted proxy CIDRs together. Keep the stop grace period longer than the request shutdown and pipeline drain deadlines.
+Compose enables production validation and disables auto-migration during `serve`. Both migration jobs use the backend image. Host ports bind to loopback (`8080` for the API, `8081` for the console, `4317` for OTLP/gRPC and `4318` for OTLP/HTTP). If you change the Compose subnet, update the gateway, static IPs, and trusted proxy CIDRs together. Keep the stop grace period longer than the request shutdown and pipeline drain deadlines.
 
-### Upgrading from `TRACEPILOT_CLICKHOUSE_URL`
-
-ClickHouse connections use the native TCP protocol through the official Go driver. `TRACEPILOT_CLICKHOUSE_URL` is no longer read, and startup fails until `TRACEPILOT_CLICKHOUSE_ADDRESSES` is set. Database schemas are unchanged.
-
-1. Allow the backend to reach the native port: 9000, or 9440 with TLS. Keep it on a private network.
-2. Replace the URL in `backend/.env`:
-
-   | Before | After |
-   | --- | --- |
-   | `TRACEPILOT_CLICKHOUSE_URL=http://db:8123` | `TRACEPILOT_CLICKHOUSE_ADDRESSES=db:9000` |
-   | `TRACEPILOT_CLICKHOUSE_URL=https://db:8443` | `TRACEPILOT_CLICKHOUSE_ADDRESSES=db:9440` and `TRACEPILOT_CLICKHOUSE_TLS_ENABLED=true` |
-
-3. If you relied on `SSL_CERT_FILE` for ClickHouse alone, use `TRACEPILOT_CLICKHOUSE_TLS_CA_FILE`.
-4. Run `migrate clickhouse status`, then restart the backend and check `/health/ready`.
-
-An HTTP proxy or load balancer in front of ClickHouse cannot carry the native protocol; use a TCP one. To roll back, deploy the previous image and restore `TRACEPILOT_CLICKHOUSE_URL`. The stored data needs no change.
+Use a private native TCP endpoint for ClickHouse. Set `TRACEPILOT_CLICKHOUSE_TLS_CA_FILE` if the server uses a private CA. A load balancer on this path must forward TCP traffic.
 
 ### Start and verify
 
@@ -308,14 +301,14 @@ docker compose -f deploy/compose.yaml config --quiet &&
 docker compose -f deploy/compose.yaml ps -a
 ```
 
-Verify that `migrate` exited with code 0 and that both application containers are healthy. If startup fails, inspect `docker compose -f deploy/compose.yaml logs migrate tracepilot`.
+Verify that `migrate-postgres` and `migrate-clickhouse` both exited with code 0 and that both application containers are healthy. If startup fails, inspect `docker compose -f deploy/compose.yaml logs migrate-postgres migrate-clickhouse tracepilot tracepilot-console`.
 
 For a fresh database, create the super administrator interactively. The command records an audit event, visible in **Settings → Platform audit**, and succeeds only once. Every other account is created by the super administrator in the console.
 
 ```bash
 read -r -s -p 'Administrator password: ' ADMIN_PASSWORD
 printf '\n'
-printf '%s' "$ADMIN_PASSWORD" | docker compose -f deploy/compose.yaml run --rm -T migrate \
+printf '%s' "$ADMIN_PASSWORD" | docker compose -f deploy/compose.yaml run --rm -T migrate-postgres \
   create-admin --email operator@your-domain.com --name "Administrator" --password-stdin
 unset ADMIN_PASSWORD
 ```
@@ -323,6 +316,50 @@ unset ADMIN_PASSWORD
 Configure the host HTTPS proxy with [`deploy/nginx.conf.example`](deploy/nginx.conf.example). Replace the example DNS names and certificate paths, run `sudo nginx -t`, and reload nginx. The example exposes the HTTPS console and OTLP/HTTP on separate hostnames and supports SSE for Live Tail. Public OTLP/gRPC requires a TLS/HTTP2 ingress.
 
 Before switching exporters, verify HTTPS sign-in and session refresh, an OTLP export with a new token, correlated trace and log reads, and Live Tail.
+
+### Monitor TracePilot
+
+[deploy/monitoring/alerts.yaml](deploy/monitoring/alerts.yaml) holds Prometheus alerting rules for TracePilot itself: process or database down, rejected telemetry, a full queue, storage errors, slow or failing API requests, stopped detection, failing retention, and failing webhooks. Run Prometheus outside TracePilot, because a system cannot report its own outage.
+
+```yaml
+rule_files:
+  - /etc/prometheus/tracepilot-alerts.yaml
+scrape_configs:
+  - job_name: tracepilot # the rules expect this name
+    authorization:
+      credentials_file: /etc/prometheus/tracepilot-metrics-token # TRACEPILOT_HTTP_METRICS_TOKEN
+    static_configs:
+      - targets: ["tracepilot.internal:8080"]
+```
+
+Each alert says what to look at first, and the [runbook](docs/RUNBOOK.md) (Vietnamese) has the steps. The thresholds are starting points: adjust them after a [load test](#load-testing). A test checks that every metric the rules and the dashboard name exists.
+
+[deploy/monitoring/compose.yaml](deploy/monitoring/compose.yaml) starts Prometheus, Alertmanager, and Grafana with these rules and a TracePilot dashboard. Put the metrics token in `deploy/monitoring/metrics-token` and the address alerts go to in `deploy/monitoring/webhook-url`, then:
+
+```bash
+TRACEPILOT_TARGET=tracepilot.internal:8080 GRAFANA_ADMIN_PASSWORD='<password>' docker compose -f deploy/monitoring/compose.yaml up -d
+```
+
+The stack's files are checked for syntax and metric names, but it has not been started in this repository's tests: check the image versions in the file against your registry first.
+
+### Collector with a disk queue
+
+SDK exporters retry from memory for about a minute, so a longer outage loses telemetry. For heavy load or longer outages, run the OpenTelemetry Collector from [`deploy/collector`](deploy/collector/compose.yaml) next to your applications. It keeps telemetry on disk until TracePilot confirms that it is stored.
+
+```bash
+export TRACEPILOT_OTLP_ENDPOINT=https://otlp.your-domain.com
+export TRACEPILOT_ENVIRONMENT=production
+read -r -s -p 'Ingest token: ' TRACEPILOT_INGEST_TOKEN && export TRACEPILOT_INGEST_TOKEN
+docker compose -f deploy/collector/compose.yaml up -d
+```
+
+Point the applications at `http://localhost:4318` or `localhost:4317`, without a token: the Collector adds it.
+
+- **One Collector per project and environment.** The Collector does not authenticate senders, so its ports bind to loopback. Do not expose them.
+- **Check the token first.** The Collector accepts telemetry and then drops it if TracePilot rejects the token. Send a test log and find it in the console. To rotate a token, move the Collector to the new one before you revoke the old one.
+- **Disk.** Logs, traces, and metrics may each queue up to 2 GB (`queue_size`). A full queue refuses senders, which then retry. Telemetry waits in the `queue` volume; `docker compose down -v` deletes it.
+- **Watch the queue** at `http://localhost:8888/metrics`: `otelcol_exporter_queue_size` grows during an outage, and any `otelcol_exporter_send_failed_*` count is lost telemetry.
+- **Ports.** `4317` and `4318` are also what TracePilot publishes. Change the host ports to run both on one machine.
 
 ### Updates and recovery
 
@@ -339,6 +376,8 @@ Repeat the startup and telemetry checks before resuming exporters. Roll back the
 
 <details>
 <summary>Database backups and migration recovery</summary>
+
+For scheduled backups with point-in-time recovery, use the [backup job](deploy/backup/README.md). The commands below take one manual backup before an upgrade.
 
 Take backups of both stores after draining ingestion so they reflect the same point in the workflow. Restore to fresh databases and verify them before routing traffic.
 
@@ -365,7 +404,7 @@ A dirty journal blocks migration and startup. Compare the actual schema with a v
 powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 0.1.0-rc.1
 ```
 
-The script builds and smoke-tests both images. It writes an archive and SHA-256 file under `bin/releases/`. Linux amd64 is the default. Use `-Platform linux/arm64` for ARM and have emulation available if smoke tests run on amd64. The bundle contains the images, metadata, sample env files, `deploy/compose.yaml`, and docs. Builds from modified sources are marked dirty and include input hashes.
+The script builds and smoke-tests both images. It writes an archive and SHA-256 file under `bin/releases/`. Linux amd64 is the default. Use `-Platform linux/arm64` for ARM and have emulation available if smoke tests run on amd64. The bundle contains the images, metadata, sample env files, `deploy/compose.yaml`, the Collector sample without its image, and docs. Builds from modified sources are marked dirty and include input hashes.
 
 On the target Linux host, replace `<version>` with the archive version.
 
@@ -406,21 +445,44 @@ Escape a literal percent as `%%` in a template used by `fmt.Sprintf`.
 Keep SQL keywords uppercase and use four spaces for indentation. Short predicates,
 shared read-column lists and operational schema/retention statements may stay in Go.
 
-For a local ClickHouse server, set `CLICKHOUSE_PASSWORD`, then run `docker compose -f deploy/docker-compose.yaml up -d`. Keep the ClickHouse credentials in this stack consistent with `backend/.env`.
+### Local ClickHouse
+
+Skip this step if you already have a ClickHouse server. The [local Compose stack](deploy/docker-compose.yaml) starts ClickHouse and CH-UI. Supply PostgreSQL separately. The [production stack](deploy/compose.yaml) uses external databases.
+
+In the repository root, create a private `.env` file. Keep existing credentials if you are reusing a data volume. Replace both placeholders with separate random values before the first start.
+
+```dotenv
+CLICKHOUSE_DB=tracepilot
+CLICKHOUSE_USER=tracepilot
+CLICKHOUSE_PASSWORD=<database-password>
+CH_UI_APP_SECRET_KEY=<ui-secret>
+```
+
+```powershell
+docker compose --env-file .env -f deploy/docker-compose.yaml config --quiet
+if ($LASTEXITCODE -ne 0) { throw 'Check the local ClickHouse settings.' }
+docker compose --env-file .env -f deploy/docker-compose.yaml up -d
+docker compose --env-file .env -f deploy/docker-compose.yaml ps
+```
+
+Wait for ClickHouse to become healthy. For a backend running on the host, set `TRACEPILOT_CLICKHOUSE_ADDRESSES=localhost:9000` in `backend/.env`. Copy the database, user and password into the [matching backend variables](#1-configure-the-backend). Open [CH-UI](http://127.0.0.1:3488) to inspect the database. Keep the UI secret in the root file.
+
+### Development checks
 
 Run these checks after installing frontend dependencies with `npm --prefix frontend ci`.
 
 ```powershell
+go -C backend run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 ../.github/workflows/ci.yml ../.github/workflows/release.yml
 go -C backend test ./...
 go -C backend vet ./...
 go -C backend build ./...
 npm --prefix frontend audit --audit-level=moderate
-npm --prefix frontend run check
+npm --prefix frontend run lint
 npm --prefix frontend run test
 npm --prefix frontend run build
 ```
 
-The frontend build outputs to `frontend/dist`. For browser checks, see the Playwright workflow in [CI](.github/workflows/ci.yml).
+The frontend build runs the TypeScript check and writes to `frontend/dist`. On Linux with Make, run `make workflow-check size-check` to validate workflows and the 300-line source limit. [CI](.github/workflows/ci.yml) also runs Go tests with `-race` and Playwright against disposable databases. Failed browser runs keep available server logs and screenshots as a workflow artifact for five days.
 
 Database integration tests run against disposable stores. Set `TRACEPILOT_INTEGRATION_TEST=1` and
 `TRACEPILOT_DATABASE_URL` to a disposable PostgreSQL test database. Feature and migration suites create
@@ -430,10 +492,6 @@ integration with `TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1` and `TRACEPILOT_CLIC
 fixtures remain under `integration/pgtest` and `integration/chtest`. Run ClickHouse benchmarks with
 `go -C backend test -run '^$' -bench . ./internal/storage/clickhouse/...`, or use `make bench-postgres`
 for PostgreSQL incident occurrence writes.
-
-### Project structure
-
-The Go backend receives telemetry and serves the API. The React console lets you explore traces, logs, metrics, and incidents. ClickHouse stores logs, traces, and metrics and serves their queries, rollups, and anomaly signals. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. [Application structure](docs/DETAILS.md#application-structure)
 
 ### Schema migrations
 
@@ -454,27 +512,22 @@ go -C backend run ./cmd/tracepilot migrate clickhouse status
 The independent flags `TRACEPILOT_DATABASE_AUTO_MIGRATE` and `TRACEPILOT_CLICKHOUSE_AUTO_MIGRATE` default to `false`. Setting a flag to `true` applies its pending SQL before opening listeners or starting workers. Migration failure stops startup.
 
 > [!IMPORTANT]
-> The consolidated PostgreSQL baseline supports fresh databases. Installations on earlier per-table or grouped histories need a reviewed data transfer or transition migration. PostgreSQL `000002` drops the legacy `logs` table, and `000004` drops the legacy `spans`, `metric_data_points`, `services`, and span rollup tables. Neither copies rows to ClickHouse, so telemetry stored only in PostgreSQL is lost. Copy any logs you need with the previous release's backfill command before applying `000002`.
+> **Data loss warning.** Back up both databases and verify the restore before upgrading. PostgreSQL migrations `000002` and `000004` drop telemetry tables without copying their contents to ClickHouse. If those tables contain data you need, export and verify the data before migrating. Check that the target migration history matches the installed schema.
 
-The PostgreSQL baseline has no down migration. Inspect rollback SQL for later versions before using it. ClickHouse has no automatic downgrade. Its baseline targets fresh databases; recreate a ClickHouse database created by an earlier development build. Plan a separate data migration when changing an existing partition key.
+The PostgreSQL baseline has no down migration. ClickHouse has no automatic downgrade. Review the SQL and test recovery on a copy before changing an existing installation.
 
-ClickHouse `000010` to `000013` rebuild `tracepilot_metric_points` with an hourly sort key and copy its rows. A test copy of 20 million points took two minutes. The copy runs under `TRACEPILOT_CLICKHOUSE_MIGRATION_TIMEOUT`; raise it for a larger table. Metric pages show only new points until the copy finishes, and the table briefly needs twice its disk space. If the copy fails, the journal is marked dirty: rerun step `000012` by hand (repeated rows merge), then record versions 12 and 13 as clean.
+| Migration | Operational check |
+| --- | --- |
+| PostgreSQL `000005` | Ensure at most one account has `platform_admin` before applying the unique constraint. |
+| ClickHouse `000010`–`000013` | Allow space for a second copy of metric points. Check `TRACEPILOT_CLICKHOUSE_MIGRATION_TIMEOUT` against the measured copy time. Metric history can be incomplete during the copy. |
+| ClickHouse `000014` and PostgreSQL `000008`–`000009` | Create `tracepilot_failure_events` in ClickHouse first. Stop all backend replicas before migrating PostgreSQL. Export any required incident envelopes before the table is dropped. |
+| ClickHouse `000015` | Verify the fingerprint and stack trace columns exist before starting the backend. |
+| ClickHouse `000016`–`000019` | Allow space for a second copy of the logs, and check `TRACEPILOT_CLICKHOUSE_MIGRATION_TIMEOUT` against the measured copy time; a trial with 3 CPUs copied about 50,000 logs per second. Log history is incomplete during the copy. The new table takes the partitions in `TRACEPILOT_CLICKHOUSE_LOG_PARTITION`; set it before upgrading, as [a later change needs a new table](docs/FLOW.md#10-partitioning-and-retention). |
+| PostgreSQL `000010` | Existing incidents acquire an issue when a matching failure recurs. |
+| PostgreSQL `000011` | Adds a command hash to replay executions for idempotency. |
+| PostgreSQL `000017` | Converts project retention from days to hours. Stop all backend replicas before migrating: older ones cannot read the policy. |
 
-Upgrading to PostgreSQL `000008`/`000009` and ClickHouse `000014` moves incident event details out of PostgreSQL. Apply them in this order:
-
-1. Run `migrate clickhouse up` to create `tracepilot_failure_events`. Running backends are unaffected.
-2. Stop every backend replica. Replicas from earlier releases still write envelopes to the `events` table that `000008` drops, and new replicas report not ready until PostgreSQL reaches `000009`. Exporters retry while the backend is down.
-3. Run `migrate postgres up`, then start the new backend.
-
-Existing envelopes are not copied, so occurrences recorded before the upgrade show only their incident's service, error type, and HTTP status in the timeline. Remove `TRACEPILOT_DATABASE_PARTITION_WINDOW_DAYS` and `TRACEPILOT_DATABASE_PARTITION_CHECK_INTERVAL` from `backend/.env`; they are no longer read. The `tracepilot_retention_backlog_events` and `tracepilot_retention_deleted_events_total` metrics are gone, because PostgreSQL no longer holds expiring events; alert on `tracepilot_retention_errors_total` instead.
-
-ClickHouse `000015` adds `fingerprint` and `stacktrace` columns to `tracepilot_failure_events`; rows written earlier keep empty values. Run `migrate clickhouse up` before starting the new backend, which reports not ready until the columns exist. From this release, errors whose stack trace has recognizable frames are grouped by those frames, so the next occurrence of such an error opens a new incident instead of extending the one grouped by its message. Errors without a stack trace keep their fingerprint and incident.
-
-PostgreSQL `000010` adds the `issues` table and an `issue_id` column on `incidents`. Issues start empty: incidents recorded before the upgrade keep no issue until their failure happens again.
-
-PostgreSQL `000005` allows at most one super administrator. Before upgrading a database that has several, keep one and remove `platform_admin` from the others, or the migration fails.
-
-Stop older backend replicas before enabling project retention. Run `migrate postgres up` (and `migrate clickhouse up` if needed) to add the PostgreSQL policy column. The ClickHouse runtime account needs `INSERT` and `SELECT` on every TracePilot table, and `ALTER DELETE` and `ALTER DROP PARTITION` on `tracepilot_log_records`, `tracepilot_spans`, `tracepilot_failure_events`, `tracepilot_trace_index`, `tracepilot_metric_points`, `tracepilot_span_minutes`, `tracepilot_span_minute_marks`, and `tracepilot_span_minute_done` for retention, and it must be able to read `system.parts` and `system.mutations`. Existing projects inherit `TRACEPILOT_STORAGE_RETENTION_MAX_AGE` until their owner sets an override.
+The ClickHouse runtime account needs `INSERT` and `SELECT` on every TracePilot table, and `ALTER DELETE` and `ALTER DROP PARTITION` on `tracepilot_log_records`, `tracepilot_spans`, `tracepilot_failure_events`, `tracepilot_trace_index`, `tracepilot_metric_points`, `tracepilot_span_minutes`, `tracepilot_span_minute_marks`, and `tracepilot_span_minute_done` for retention, and it must be able to read `system.parts` and `system.mutations`. Existing projects inherit `TRACEPILOT_STORAGE_RETENTION_MAX_AGE` until their owner sets an override.
 
 For SQL changes, add a new versioned migration, update the named queries, regenerate SQLC with `make sqlc-check`, adapt the storage layer, and test on a disposable database. Keep already-applied migration files intact. Update database constraints when changing incident statuses, severity levels, or supported webhook events.
 
@@ -489,6 +542,8 @@ Keep credentials and real telemetry out of commits. Report vulnerabilities priva
 
 Application releases use SemVer tags such as `v0.1.0-beta.1`. Application tags and database migration versions advance independently. The [release workflow](.github/workflows/release.yml) runs CI and publishes Linux binaries and backend and console images with SBOMs, provenance, and keyless signatures. The console image uses the same tag and the `-console` repository suffix. Published images include source and build metadata, and `tracepilot version` reports it.
 
+Both images are pushed by digest first. The workflow signs, verifies and smoke-tests both digests before assigning release tags. Tags such as `v0.1.0-beta.1` and `v0.1.0-rc.1` create GitHub prereleases.
+
 When preparing a release, synchronize the private frontend package and lockfile if needed with `npm --prefix frontend version 0.1.0-beta.1 --no-git-tag-version`. Use a new version for each publication.
 
 </details>
@@ -502,44 +557,32 @@ The main journey is project setup → token creation → telemetry ingest → fa
 - Measure a representative workload. Record throughput, rejections, query latency, resource use, and drain time.
 - Verify the complete browser journey with a regular member and a second project and environment to check scope isolation.
 
-### Measured capacity
+### Load testing
 
-<details>
-<summary>Short-run benchmark results</summary>
+Use disposable databases and a test account with permission to create projects. Set `TRACEPILOT_LOAD_EMAIL` and `TRACEPILOT_LOAD_PASSWORD` in the shell. For a protected metrics endpoint, also set `TRACEPILOT_HTTP_METRICS_TOKEN`. Each run creates a project, environment and token and writes real telemetry.
 
-A 60-second run on November 16, 2026 used 500 spans plus 500 logs per second, five console reads per second, and eight ingestion and queue workers. The backend had 2 vCPU and 1 GiB of memory, ClickHouse had 2 vCPU and 2 GiB, and PostgreSQL had 2 GiB of memory.
-
-| PostgreSQL CPU limit | Offered records/s | Failed ingest requests | Failed reads | Read p95 |
-| --- | --- | --- | --- | --- |
-| 2 vCPU | 500 | 0/60 | 2/300 (503) | 700 ms |
-| 2 vCPU | 1,000 | 2/118 (503) | 101/300 (503) | 3.621 s |
-| 4 vCPU | 1,000 | 0/118 | 0/300 | 689 ms |
-
-The 4 vCPU run recorded p95 of 940 ms for traces, 942 ms for logs, and 1.183 s for topology. An earlier ingest-oriented run on November 12 reached 1,000 records/s without failures and with p95 at or below 1 s, while concurrent console reads saw 503 responses. Under 1,500 records/s, the backend drained in about 1.2 s. Readiness recovered around 30 s after a stopped ClickHouse instance returned. These runs cover short workloads with limited retained data.
-
-Repeat the workload on disposable data after changing query windows, hardware, or data volume.
+The command below requests a one-minute workload. Treat the rates as inputs to the test. Measure successful writes and reads, latency, rejections and drain time on the target hardware.
 
 ```powershell
 go -C backend run ./cmd/loadgen -spans-per-second 500 -logs-per-second 500 -spans-per-request 512 -logs-per-request 512 -reads-per-second 5 -duration 60s
 ```
 
-The tool creates its own project, environment, and token. Use `-email` and `-password` for an account with permission to create projects and `-metrics-token` for a protected metrics endpoint. Keep `TRACEPILOT_DATABASE_MAX_CONNECTIONS` at least twice the ingestion worker count plus two.
-
 To run a mixed workload, add `-projects 3 -metric-points-per-second 100`. The offered rates are split across the projects. To populate historical data before measuring, add `-prefill 5m -history 167h`. The prefill stage sends telemetry at the configured rates and spreads its timestamps across the specified history. Its duration controls how many records are sent. Size it for the retained volume you want to test and keep the timestamp range within your retention policy. Use `-read-window 24h` to query a day of retained data and `-duration 60m` for an hour-long measurement.
 
-</details>
+See the [capacity plan](docs/README.md#đánh-giá-tải) for workload selection and [workload budgets](docs/FLOW.md#log-and-workload-budgets) for connection sizing.
 
 Known operational limits are documented in [Application flow](docs/FLOW.md#12-known-limits).
 
-### Development roadmap
-
-The [development roadmap](docs/ROADMAP.md) defines the sustained workload test, two-replica pilot, capacity and AI tracing follow-ups, and enterprise controls.
-
 ## Reference
 
-- [Application flow](docs/FLOW.md)
-- [Configuration](docs/DETAILS.md#configuration)
-- [HTTP API architecture](docs/DETAILS.md#http-api-architecture)
+- [Documentation guide (Vietnamese)](docs/README.md)
+- [Application flow and package map](docs/FLOW.md#application-structure)
+- [Roadmap and release evidence](docs/ROADMAP.md#release-evidence)
+- [Configuration](docs/FLOW.md#configuration)
+- [HTTP API architecture](docs/FLOW.md#http-api-architecture)
 - [Diagrams and searchable source map](docs/diagrams.html) (open in a browser)
+- [Backups and restore](deploy/backup/README.md)
+- [Operations runbook (Vietnamese)](docs/RUNBOOK.md)
+- [Enterprise checklist (Vietnamese)](docs/ENTERPRISE.md)
 - [Postman API collection](docs/tracepilot.postman_collection.json)
 - [MIT license](LICENSE)

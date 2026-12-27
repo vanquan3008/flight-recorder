@@ -51,8 +51,8 @@ type Pipeline struct {
 	byteBudget         *semaphore.Weighted
 	projectBytes       *admission.Projects
 	projectSlots       *admission.Projects
-	inflightBytes      atomic.Int64
 	inflightEvents     atomic.Int64
+	waiting            atomic.Int64
 	enqueueTimeout     time.Duration
 	batchSize          int
 	batchTimeout       time.Duration
@@ -109,9 +109,7 @@ func (pipeline *Pipeline) Start() {
 		}
 		pipeline.cancelWorkers = cancelWorkers
 		pipeline.accepting = true
-		for range pipeline.workers {
-			pipeline.waitGroup.Go(func() { pipeline.worker(workerContext) })
-		}
+		pipeline.waitGroup.Go(func() { pipeline.dispatch(workerContext) })
 	})
 }
 
@@ -143,9 +141,6 @@ func (pipeline *Pipeline) Shutdown(ctx context.Context) error {
 	}
 	select {
 	case <-done:
-		pipeline.metrics.SetIngestionQueueDepth(0)
-		pipeline.metrics.SetIngestionBytes(0)
-		pipeline.metrics.SetIngestionInflight(0)
 		pipeline.observeShutdown("completed")
 		return nil
 	case <-ctx.Done():

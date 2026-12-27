@@ -146,6 +146,9 @@ func TestLoginAnswersIdenticallyForUnknownAccountsAndWrongPasswords(t *testing.T
 		return post(handler, "/api/v1/auth/login", `{"email":"`+email+`","password":"`+password+`"}`, nil)
 	}
 	unknown, wrong := login("nobody@example.com", "a-long-enough-passphrase"), login("alice@example.com", "not-the-password-at-all")
+	if len(backend.denied) != 2 || backend.denied[0] != "" || backend.denied[1] == "" {
+		t.Fatalf("denied sign-ins on record = %q, want an unknown address and then the account", backend.denied)
+	}
 	if unknown.Code != http.StatusUnauthorized || wrong.Code != http.StatusUnauthorized || rendertest.ErrorCode(t, unknown) != rendertest.ErrorCode(t, wrong) {
 		t.Fatalf("unknown: %d %s, wrong password: %d %s", unknown.Code, unknown.Body, wrong.Code, wrong.Body)
 	}

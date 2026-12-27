@@ -17,15 +17,16 @@ func TestProjectRetentionChoosesTheProjectCutoffIntegration(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2001, 2, 20, 12, 0, 0, 0, time.UTC)
 	const fallback = 7 * 24 * time.Hour
-	short := int32(1)
+	day, odd := int32(24), int32(30)
 	for _, test := range []struct {
 		name     string
-		days     *int32
+		hours    *int32
 		fallback time.Duration
 		want     time.Time
 	}{
-		{"own policy", &short, fallback, now.Add(-24 * time.Hour)},
-		{"inherited policy", nil, fallback, now.Add(-fallback)},
+		{"own policy", &day, fallback, time.Date(2001, 2, 19, 0, 0, 0, 0, time.UTC)},
+		{"own policy with odd hours", &odd, fallback, now.Add(-30 * time.Hour)},
+		{"inherited policy", nil, fallback, time.Date(2001, 2, 13, 0, 0, 0, 0, time.UTC)},
 		{"kept indefinitely", nil, 0, time.Time{}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -34,8 +35,8 @@ func TestProjectRetentionChoosesTheProjectCutoffIntegration(t *testing.T) {
 			pgtest.EnsureScope(t, database, config.IngestionConfig{ProjectID: id, ProjectSlug: "retention-" + id[:8], ProjectName: test.name,
 				EnvironmentID: telemetry.DeterministicID(now, "retention-environment", test.name), EnvironmentName: "test"})
 			t.Cleanup(func() { pgtest.CleanupScope(t, database, id) })
-			if test.days != nil {
-				if err := database.UpdateProjectRetention(ctx, id, test.days, auth.Actor{}); err != nil {
+			if test.hours != nil {
+				if err := database.UpdateProjectRetention(ctx, id, test.hours, auth.Actor{}); err != nil {
 					t.Fatal(err)
 				}
 			}

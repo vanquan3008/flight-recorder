@@ -25,16 +25,16 @@ export function PerformanceTrend({
 
   const lines = rate
     ? [
-        { name: "Requests/s", color: "#0284c7", value: (b: PerformanceBucket) => b.requests_per_second },
+        { name: "Requests/s", color: "var(--accent)", value: (b: PerformanceBucket) => b.requests_per_second },
         { name: "Errors/s", color: "#ef4444", value: (b: PerformanceBucket) => b.errors / Math.max(1, (Date.parse(b.to) - Date.parse(b.from)) / 1000) },
       ]
     : latencyMode === "avg"
       ? [
           { name: "Avg", color: "#06b6d4", value: (b: PerformanceBucket) => b.average_latency_nanos },
-          { name: "P95", color: "#0284c7", value: (b: PerformanceBucket) => b.p95_latency_nanos },
+          { name: "P95", color: "var(--accent)", value: (b: PerformanceBucket) => b.p95_latency_nanos },
         ]
       : [
-          { name: "P95", color: "#0284c7", value: (b: PerformanceBucket) => b.p95_latency_nanos },
+          { name: "P95", color: "var(--accent)", value: (b: PerformanceBucket) => b.p95_latency_nanos },
           { name: "P99", color: "#f59e0b", value: (b: PerformanceBucket) => b.p99_latency_nanos },
         ];
 
@@ -130,9 +130,9 @@ export function PerformanceTrend({
           >
             <defs>
               <linearGradient id={`area-grad-${kind}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#0284c7" stopOpacity="0.16" />
-                <stop offset="65%" stopColor="#0284c7" stopOpacity="0.03" />
-                <stop offset="100%" stopColor="#0284c7" stopOpacity="0.0" />
+                <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.16" />
+                <stop offset="65%" stopColor="var(--accent)" stopOpacity="0.03" />
+                <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.0" />
               </linearGradient>
             </defs>
             <title>{rate ? "Request and error rates; click any point to drill down" : "Latency percentiles; click any point to drill down"}</title>
@@ -145,12 +145,12 @@ export function PerformanceTrend({
                 </g>
               );
             })}
-            {primarySpline.areaPath && <path d={primarySpline.areaPath} fill={`url(#area-grad-${kind})`} />}
+            {primarySpline.areaPath && <path d={primarySpline.areaPath} fill={`url(#area-grad-${kind})`} className="motion-safe:animate-[fade-in_600ms_ease-out_250ms_backwards]" />}
             {secondarySpline.linePath && (
-              <path d={secondarySpline.linePath} fill="none" stroke={hasSecondaryValues ? secondaryLine.color : "var(--glass-divider)"} strokeWidth={hasSecondaryValues ? "2" : "1"} strokeOpacity={hasSecondaryValues ? 0.95 : 0.25} strokeLinecap="round" strokeLinejoin="round" />
+              <path d={secondarySpline.linePath} pathLength={1} className="motion-safe:animate-draw" fill="none" stroke={hasSecondaryValues ? secondaryLine.color : "var(--glass-divider)"} strokeWidth={hasSecondaryValues ? "2" : "1"} strokeOpacity={hasSecondaryValues ? 0.95 : 0.25} strokeLinecap="round" strokeLinejoin="round" />
             )}
-            {primarySpline.linePath && <path d={primarySpline.linePath} fill="none" stroke={primaryLine.color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />}
-            {validBuckets.map((bucket) => {
+            {primarySpline.linePath && <path d={primarySpline.linePath} pathLength={1} className="motion-safe:animate-draw" fill="none" stroke={primaryLine.color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />}
+            {validBuckets.length <= 24 && validBuckets.map((bucket) => {
               const val = primaryLine.value(bucket);
               if (val <= 0) return null;
               return <circle key={`pri-${bucket.from}`} cx={x(bucket)} cy={y(val)} r="3.5" fill="var(--surface-solid)" stroke={primaryLine.color} strokeWidth="1.8" />;
@@ -177,7 +177,7 @@ export function PerformanceTrend({
             </g>
           </svg>
           {selectedBucket && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-glass-divider bg-glass-field px-2.5 py-1.5 text-[11px]">
+            <div className="motion-safe:animate-appear mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-glass-divider bg-glass-field px-2.5 py-1.5 text-[11px]">
               <span className="font-mono text-muted">Bucket {formatTime(selectedBucket.from)} – {formatTime(selectedBucket.to)} ({selectedBucket.requests} req)</span>
               <div className="flex items-center gap-2.5 font-semibold">
                 {onZoom && <button type="button" onClick={() => { onZoom(selectedBucket.from, selectedBucket.to); setSelectedBucket(null); }} className="text-accent hover:underline cursor-pointer">Zoom</button>}

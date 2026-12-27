@@ -1,27 +1,81 @@
 -- name: ListIncidents :many
-SELECT id, primary_service, COALESCE(trace_id, '')::text AS trace_id, COALESCE(request_id, '')::text AS request_id,
+SELECT incidents.id, primary_service, COALESCE(trace_id, '')::text AS trace_id, COALESCE(request_id, '')::text AS request_id,
        fingerprint, title, COALESCE(error_type, '')::text AS error_type, COALESCE(error_message, '')::text AS error_message,
-       http_status, severity, status, first_seen_at, last_seen_at, occurrence_count
+       http_status, severity, status, first_seen_at, last_seen_at, occurrence_count,
+       assignee_user_id, COALESCE(assignee.display_name, '')::text AS assignee_name
 FROM incidents
+LEFT JOIN users AS assignee ON assignee.id = incidents.assignee_user_id
 WHERE project_id = @project_id
   AND environment_id = @environment_id
   AND (sqlc.narg(service)::text IS NULL OR primary_service = sqlc.narg(service))
   AND (sqlc.narg(severity)::text IS NULL OR severity = sqlc.narg(severity))
   AND (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status))
+  AND (sqlc.narg(assignee_user_id)::uuid IS NULL OR assignee_user_id = sqlc.narg(assignee_user_id))
+  AND (NOT @unassigned::boolean OR assignee_user_id IS NULL)
   AND (sqlc.narg(from_time)::timestamptz IS NULL OR last_seen_at >= sqlc.narg(from_time))
   AND (sqlc.narg(to_time)::timestamptz IS NULL OR last_seen_at <= sqlc.narg(to_time))
   AND (sqlc.narg(before)::timestamptz IS NULL
        OR last_seen_at < sqlc.narg(before)
-       OR (last_seen_at = sqlc.narg(before) AND id < sqlc.narg(cursor_id)::uuid))
-ORDER BY last_seen_at DESC, id DESC
+       OR (last_seen_at = sqlc.narg(before) AND incidents.id < sqlc.narg(cursor_id)::uuid))
+ORDER BY last_seen_at DESC, incidents.id DESC
 LIMIT sqlc.arg(row_limit)::integer;
 
 -- name: GetIncident :one
-SELECT id, primary_service, COALESCE(trace_id, '')::text AS trace_id, COALESCE(request_id, '')::text AS request_id,
+SELECT incidents.id, primary_service, COALESCE(trace_id, '')::text AS trace_id, COALESCE(request_id, '')::text AS request_id,
        fingerprint, title, COALESCE(error_type, '')::text AS error_type, COALESCE(error_message, '')::text AS error_message,
-       http_status, severity, status, first_seen_at, last_seen_at, occurrence_count
+       http_status, severity, status, first_seen_at, last_seen_at, occurrence_count,
+       assignee_user_id, COALESCE(assignee.display_name, '')::text AS assignee_name
 FROM incidents
+LEFT JOIN users AS assignee ON assignee.id = incidents.assignee_user_id
+WHERE project_id = @project_id AND environment_id = @environment_id AND incidents.id = @id;
+
+-- name: LockIncidentAssignee :one
+SELECT assignee_user_id FROM incidents
+WHERE project_id = @project_id AND environment_id = @environment_id AND id = @id
+FOR UPDATE;
+
+-- An active account can own a project's incidents as its member, or as the super administrator.
+-- name: CanWorkInProject :one
+SELECT EXISTS (
+    SELECT 1 FROM users
+    WHERE users.id = @user_id AND disabled_at IS NULL
+      AND (platform_admin OR EXISTS (
+          SELECT 1 FROM project_members AS member
+          WHERE member.project_id = @project_id AND member.user_id = users.id
+      ))
+)::boolean;
+
+-- name: SetIncidentAssignee :exec
+UPDATE incidents SET assignee_user_id = sqlc.narg(assignee_user_id), updated_at = @changed_at
+WHERE project_id = @project_id AND id = @id;
+
+-- name: TouchIncident :execrows
+UPDATE incidents SET updated_at = @changed_at
 WHERE project_id = @project_id AND environment_id = @environment_id AND id = @id;
+
+-- name: InsertIncidentActivity :one
+INSERT INTO incident_activity (id, project_id, incident_id, kind, actor_user_id, assignee_user_id, body, created_at)
+VALUES (@id, @project_id, @incident_id, @kind, sqlc.narg(actor_user_id), sqlc.narg(assignee_user_id), @body, @created_at)
+RETURNING COALESCE((SELECT display_name FROM users WHERE users.id = actor_user_id), '')::text AS actor_name;
+
+-- name: ListIncidentActivity :many
+SELECT activity.id, activity.kind, activity.actor_user_id, COALESCE(actor.display_name, '')::text AS actor_name,
+       activity.assignee_user_id, COALESCE(assignee.display_name, '')::text AS assignee_name,
+       activity.body, activity.created_at
+FROM incident_activity AS activity
+JOIN incidents AS scoped_incident
+  ON scoped_incident.project_id = activity.project_id
+ AND scoped_incident.id = activity.incident_id
+ AND scoped_incident.environment_id = @environment_id
+LEFT JOIN users AS actor ON actor.id = activity.actor_user_id
+LEFT JOIN users AS assignee ON assignee.id = activity.assignee_user_id
+WHERE activity.project_id = @project_id
+  AND activity.incident_id = @incident_id
+  AND (sqlc.narg(before)::timestamptz IS NULL
+       OR activity.created_at < sqlc.narg(before)
+       OR (activity.created_at = sqlc.narg(before) AND activity.id < sqlc.narg(cursor_id)::uuid))
+ORDER BY activity.created_at DESC, activity.id DESC
+LIMIT sqlc.arg(row_limit)::integer;
 
 -- The incident's occurrences, newest first. Event details live in ClickHouse. For an event whose
 -- telemetry expired or never reached ClickHouse, each row carries the fields that the fingerprint

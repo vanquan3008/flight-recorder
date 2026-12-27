@@ -28,7 +28,7 @@ async function mockConsole(page: Page) {
     let body: unknown = { data: [] };
     if (url.pathname === "/api/v1/auth/refresh") body = session;
     else if (url.pathname === `/api/v1/projects/${projectID}`) body = { project, role: "owner", environments: [{ id: "env-dev", name: "development" }, { id: "env-prod", name: "production" }] };
-    else if (url.pathname === `/api/v1/projects/${projectID}/retention`) body = { retention_days: null, default_age_seconds: 604800, max_days: 106751 };
+    else if (url.pathname === `/api/v1/projects/${projectID}/retention`) body = { retention_days: null, retention_hours: 0, default_age_seconds: 604800, max_days: 106751 };
     else if (url.pathname === "/api/v1/traces") body = { data: [{ trace_id: traceID, started_at: now, root_service: "checkout", duration_nanos: 5100000000, span_count: 5000, error_count: 0 }] };
     else if (url.pathname === `/api/v1/traces/${traceID}`) {
       const offset = Number(url.searchParams.get("cursor") || "0");
@@ -244,6 +244,41 @@ test("keeps log filters, environment actions and topology controls inside their 
   }
 });
 
+test("quick navigation keeps scope and the overview filters errors locally", async ({ page }) => {
+  const seen = await mockConsole(page);
+  await page.goto(`/overview?project=${projectID}&environment=production&range=1h`);
+  const toggle = page.getByRole("button", { name: "Errors only" });
+  await expect(toggle).toBeVisible();
+  const traceReads = () => seen.filter(item => item.path.startsWith("/api/v1/traces?")).length;
+  const before = traceReads();
+  await toggle.click();
+  await expect(page.getByText(/No errors on this page/)).toBeVisible();
+  await toggle.click();
+  await expect(page.getByRole("link", { name: "Inspect", exact: true })).toBeVisible();
+  expect(traceReads()).toBe(before);
+
+  await page.keyboard.press("Control+k");
+  const dialog = page.getByRole("dialog", { name: "Quick navigation" });
+  const input = dialog.getByRole("combobox");
+  await expect(input).toBeFocused();
+  await input.fill("logs");
+  await input.press("Enter");
+  await expect(page).toHaveURL(/\/logs\?/);
+  expect(new URL(page.url()).searchParams.get("range")).toBe("1h");
+  await page.getByRole("button", { name: "Find page or trace ID" }).click();
+  await input.fill("0".repeat(32));
+  await expect(dialog.getByRole("option")).toHaveCount(0);
+  await input.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await page.keyboard.press("Control+k");
+  await input.fill(traceID.toUpperCase());
+  await input.press("Enter");
+  await expect(page).toHaveURL(new RegExp("/traces/" + traceID));
+  const params = new URL(page.url()).searchParams;
+  expect(params.get("project")).toBe(projectID);
+  expect(params.get("environment")).toBe("production");
+});
+
 for (const theme of ["Light", "Dark"] as const) {
   for (const width of [1440, 390]) {
     test(`keeps Tailwind layouts usable across console pages at ${width}px in ${theme} theme`, async ({ page }, testInfo) => {
@@ -297,7 +332,8 @@ test("keeps the sign-in and reduced-motion forms styled without component CSS", 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Welcome to TracePilot" })).toBeVisible();
-  await expect(page.locator(".welcome-signal .signal-flow").first()).toHaveCSS("animation-name", "none");
+  await expect(page.getByText("Example trace")).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Welcome to TracePilot" }).locator("..").locator("..")).toHaveCSS("animation-name", "none");
   for (const theme of ["Light", "Dark"]) {
     await page.getByRole("button", { name: `${theme} theme` }).click();
     await expect(page.getByLabel("Email", { exact: true })).toHaveCSS("border-top-width", "1px");

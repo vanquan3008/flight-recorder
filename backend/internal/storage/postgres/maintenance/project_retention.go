@@ -46,7 +46,7 @@ func (store *MaintenanceStore) WithLongestRetention(ctx context.Context, now tim
 func longestRetention(projects []sqlcstore.ListProjectRetentionRow, fallback time.Duration) time.Duration {
 	var longest time.Duration
 	for _, project := range projects {
-		age := telemetry.RetentionAge(project.TelemetryRetentionDays, fallback)
+		age := telemetry.RetentionAge(project.TelemetryRetentionHours, fallback)
 		if age == 0 {
 			return 0
 		}
@@ -67,7 +67,7 @@ func (store *MaintenanceStore) ListRetentionProjects(ctx context.Context) ([]str
 	return ids, nil
 }
 
-// WithProjectRetention runs work with the project's cutoff and releases the policy lock only
+// WithProjectRetention runs work with the project's cleanup cutoff and releases the policy lock only
 // after work returns, so a policy update and a worker cannot select different cutoffs. It
 // skips work for a missing project and for one that keeps telemetry indefinitely.
 func (store *MaintenanceStore) WithProjectRetention(ctx context.Context, projectID string, now time.Time, fallback time.Duration, work func(time.Time) error) error {
@@ -76,17 +76,17 @@ func (store *MaintenanceStore) WithProjectRetention(ctx context.Context, project
 		if err := queries.AllowIdleTransaction(ctx); err != nil {
 			return err
 		}
-		days, err := queries.LockProjectRetention(ctx, projectID)
+		hours, err := queries.LockProjectRetention(ctx, projectID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		age := telemetry.RetentionAge(days, fallback)
+		age := telemetry.RetentionAge(hours, fallback)
 		if age == 0 {
 			return nil
 		}
-		return work(now.Add(-age))
+		return work(telemetry.CleanupCutoff(now, age))
 	})
 }

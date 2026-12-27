@@ -37,6 +37,7 @@ type CachedTokenSource struct {
 	source    IngestTokenSource
 	byteCache ByteCache
 	observer  CacheObserver
+	usage     TokenUsage
 	ttl       time.Duration
 	limit     int
 	now       func() time.Time
@@ -195,6 +196,9 @@ func (cache *CachedTokenSource) load(ctx context.Context, tokenID string, revisi
 	}
 	if useShared && err == nil {
 		cache.storeShared(ctx, loaded, revision)
+	}
+	if err == nil && token.Active(now) {
+		cache.recordUse(ctx, tokenID)
 	}
 	return flightResult{token: token}, err
 }

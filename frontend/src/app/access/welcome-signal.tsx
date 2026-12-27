@@ -1,18 +1,40 @@
-/** Decorative telemetry paths animate with CSS; no timers, canvas loop or network calls. */
+import { Activity } from "lucide-react";
+
+/** A static example waterfall, independent of the signed-in project's telemetry. */
 export function WelcomeSignal() {
-  const routes = [
-    "M0 180H150Q180 180 180 210V310Q180 340 210 340H390",
-    "M1200 200H1040Q1010 200 1010 230V390Q1010 420 980 420H810",
-    "M40 600H240Q270 600 270 570V500Q270 470 300 470H390",
-    "M1160 650H970Q940 650 940 620V530Q940 500 910 500H810",
-  ];
-  return <div className="welcome-signal pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden" aria-hidden="true">
-    <svg viewBox="0 0 1200 800" className="h-auto w-full min-w-[700px] max-w-[1400px] fill-none text-accent opacity-30 dark:opacity-40">
-      {routes.map((route, index) => <g key={route}>
-        <path d={route} stroke="currentColor" strokeOpacity=".2" />
-        <path d={route} stroke="currentColor" strokeWidth="1.5" strokeDasharray="12 68" className="signal-flow motion-safe:animate-telemetry-flow" style={{ animationDelay: `${index * -2}s` }} />
-      </g>)}
-      {[[150, 180], [1040, 200], [240, 600], [970, 650]].map(([x, y]) => <g key={x}><circle cx={x} cy={y} r="14" className="fill-accent/5 stroke-accent/20" /><circle cx={x} cy={y} r="3" className="fill-accent" /></g>)}
-    </svg>
-  </div>;
+  const spans = [
+    ["api-gateway", 0, 100, "bg-sky-400"],
+    ["checkout", 7, 84, "bg-blue-400"],
+    ["inventory", 15, 21, "bg-teal-400"],
+    ["payments", 37, 49, "bg-amber-400"],
+    ["postgres", 43, 32, "bg-violet-400"],
+  ] as const;
+
+  return (
+    <div className="relative hidden flex-col justify-between gap-10 overflow-hidden bg-linear-to-br from-[#102959] via-[#10214a] to-[#08142e] p-10 text-white min-[860px]:flex lg:p-12">
+      <div className="absolute inset-0 bg-[radial-gradient(#98bfff26_1px,transparent_1px)] [background-size:18px_18px]" aria-hidden="true" />
+      <div className="relative">
+        <div className="mb-6 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-sky-200">
+          <Activity size={18} /> OpenTelemetry
+        </div>
+        <h2 className="text-[32px] leading-tight font-bold tracking-tight">Follow a request across services.</h2>
+        <p className="mt-3 text-sm leading-relaxed text-blue-100">Inspect spans, find the logs behind an error and track the incident in one place.</p>
+      </div>
+      <div className="relative rounded-xl border border-blue-200/15 bg-[#0c1937] p-5 shadow-xl" aria-hidden="true">
+        <div className="mb-4 flex items-center justify-between text-xs">
+          <strong>POST /checkout</strong><span className="text-sky-200">Example trace</span>
+        </div>
+        <div className="grid grid-cols-[auto_1fr] items-center gap-x-5 gap-y-3">
+          {spans.map(([service, start, width, color]) => (
+            <div className="contents" key={service}>
+              <span className="font-mono text-[11px] text-blue-100">{service}</span>
+              <div className="h-2 rounded-sm bg-white/5">
+                <div className={"h-full rounded-sm " + color} style={{ marginLeft: start + "%", width: width + "%" }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }

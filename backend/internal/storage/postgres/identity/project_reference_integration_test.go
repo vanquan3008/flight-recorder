@@ -15,28 +15,20 @@ import (
 func TestGetProjectPrefersAnIDOverAMatchingSlug(t *testing.T) {
 	database, scope := pgtest.NewScope(t)
 	ctx := context.Background()
-	params := auth.CreateProjectParams{Slug: scope.ProjectID, Name: "Impostor"}
-	if _, _, err := database.CreateProject(ctx, params, "", 0, auth.Actor{}); !errors.Is(err, auth.ErrInvalidIdentity) {
-		t.Fatalf("creating a project with a UUID slug: err = %v, want ErrInvalidIdentity", err)
+	_, _, err := database.CreateProject(ctx, auth.CreateProjectParams{Slug: scope.ProjectID, Name: "Impostor"}, "", 0, auth.Actor{})
+	if !errors.Is(err, auth.ErrInvalidIdentity) {
+		t.Fatalf("creating a UUID slug: got %v, want ErrInvalidIdentity", err)
 	}
-	params.Slug = "impostor-" + scope.ProjectID
-	impostor, _, err := database.CreateProject(ctx, params, "", 0, auth.Actor{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := database.Pool.Exec(context.Background(), "DELETE FROM projects WHERE id = $1", impostor.ID); err != nil {
-			t.Error(err)
-		}
-	})
-	if _, err := database.Pool.Exec(ctx, "UPDATE projects SET slug = $1 WHERE id = $2", scope.ProjectID, impostor.ID); err != nil {
+	// Older rows can still contain a UUID slug even though new projects cannot.
+	_, impostor := pgtest.NewScope(t)
+	if _, err := database.Pool.Exec(ctx, "UPDATE projects SET slug = $1 WHERE id = $2", scope.ProjectID, impostor.ProjectID); err != nil {
 		t.Fatal(err)
 	}
 
 	for _, lookup := range []struct{ reference, want string }{
 		{scope.ProjectID, scope.ProjectID},   // the ID wins over the impostor's identical slug
 		{scope.ProjectSlug, scope.ProjectID}, // an ordinary slug
-		{impostor.ID, impostor.ID},           // the impostor is still reachable by its own ID
+		{impostor.ProjectID, impostor.ProjectID},
 	} {
 		project, err := database.GetProject(ctx, lookup.reference)
 		if err != nil || project.ID != lookup.want {

@@ -13,6 +13,7 @@ import (
 // ListAuditEvents returns a project's control-plane history, newest first.
 func (store *IdentityStore) ListAuditEvents(ctx context.Context, projectID string, filter auth.AuditFilter) ([]auth.AuditEvent, error) {
 	rows, err := store.queries.ListAuditEvents(ctx, sqlcstore.ListAuditEventsParams{
+		Action: pgvalue.OrNil(filter.Action), ActorUserID: pgvalue.OrNil(filter.ActorUserID), FromTime: pgvalue.TimeOrNil(filter.From), ToTime: pgvalue.TimeOrNil(filter.To),
 		ProjectID: &projectID, Before: pgvalue.TimeOrNil(filter.Before), CursorID: pgvalue.OrNil(filter.CursorID), RowLimit: pgvalue.PageLimit(filter.Limit),
 	})
 	if err != nil {
@@ -25,6 +26,7 @@ func (store *IdentityStore) ListAuditEvents(ctx context.Context, projectID strin
 // administration, newest first. Project changes stay in each project's history.
 func (store *IdentityStore) ListPlatformAuditEvents(ctx context.Context, filter auth.AuditFilter) ([]auth.AuditEvent, error) {
 	rows, err := store.queries.ListPlatformAuditEvents(ctx, sqlcstore.ListPlatformAuditEventsParams{
+		Action: pgvalue.OrNil(filter.Action), ActorUserID: pgvalue.OrNil(filter.ActorUserID), FromTime: pgvalue.TimeOrNil(filter.From), ToTime: pgvalue.TimeOrNil(filter.To),
 		Before: pgvalue.TimeOrNil(filter.Before), CursorID: pgvalue.OrNil(filter.CursorID), RowLimit: pgvalue.PageLimit(filter.Limit),
 	})
 	if err != nil {
@@ -38,6 +40,11 @@ func (store *IdentityStore) ListPlatformAuditEvents(ctx context.Context, filter 
 		}
 	}
 	return auditEvents(projectRows)
+}
+
+// RecordExport notes that somebody took data out. An empty projectID puts it in the platform trail.
+func (store *IdentityStore) RecordExport(ctx context.Context, projectID string, actor auth.Actor, kind string, detail map[string]any) error {
+	return recordAudit(ctx, store.queries, projectID, actor, kind+".exported", "export", kind, detail)
 }
 
 func auditEvents(rows []sqlcstore.ListAuditEventsRow) ([]auth.AuditEvent, error) {

@@ -160,20 +160,20 @@ func TestTelemetryIngestionPreservesIncidentsAndRetry(t *testing.T) {
 				t.Fatalf("list returned %d old logs, want visible=%t, error=%v", len(rows), want, err)
 			}
 		}
-		setDays := func(days int32) {
+		setHours := func(hours int32) {
 			t.Helper()
-			if err := policies.UpdateProjectRetention(ctx, project, &days, auth.Actor{}); err != nil {
+			if err := policies.UpdateProjectRetention(ctx, project, &hours, auth.Actor{}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		visible(false)
-		setDays(30)
+		setHours(10*24 + 1)
 		visible(true)
-		setDays(1)
+		setHours(6)
 		if err := maintenance.PruneProject(ctx, project, at, cfg.Storage.Retention.MaxAge); err != nil {
 			t.Fatal(err)
 		}
-		setDays(30)
+		setHours(30 * 24)
 		visible(false)
 	})
 }

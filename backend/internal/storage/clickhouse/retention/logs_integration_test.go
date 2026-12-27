@@ -10,6 +10,24 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/integration/chtest"
 )
 
+// A policy with odd hours deletes the finished hours before its cutoff, not only whole days.
+func TestShortRetentionDeletesByTheHour(t *testing.T) {
+	store, ctx := chtest.New(t), context.Background()
+	cutoff := time.Now().UTC().Add(-6 * time.Hour).Truncate(time.Hour)
+	expired, kept := chtest.Log(cutoff.Add(-time.Nanosecond), "expired"), chtest.Log(cutoff, "kept")
+	if err := store.StoreLogs(ctx, chtest.Project, chtest.Environment, []telemetry.Event{expired, kept}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ExpireProjectTelemetry(ctx, chtest.Project, cutoff.Add(59*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	store.WaitForMutations(t)
+	rows, _, err := store.ListLogs(ctx, chtest.Project, query.LogFilter{EnvironmentID: chtest.Environment, Limit: 10})
+	if err != nil || len(rows) != 1 || rows[0].EventID != kept.ID {
+		t.Fatalf("logs left = %+v, %v; want only the one from the cutoff's hour", rows, err)
+	}
+}
+
 func TestProjectLogRetentionDeletesOnlyExpiredLogsInThatProject(t *testing.T) {
 	store, ctx := chtest.New(t), context.Background()
 	now := time.Now().UTC()

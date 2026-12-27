@@ -15,6 +15,9 @@ type AuthConfig struct {
 	AccessTokenTTL          time.Duration `config:"access_token_ttl"`
 	RefreshTokenTTL         time.Duration `config:"refresh_token_ttl"`
 
+	// RequireMFA keeps accounts out until they turn two-step sign-in on: off, admins or all.
+	RequireMFA string `config:"require_mfa"`
+
 	CookieDomain   string `config:"cookie_domain"`
 	CookieSameSite string `config:"cookie_same_site"`
 	Issuer         string `config:"issuer"`
@@ -77,6 +80,15 @@ func (auth AuthConfig) EffectiveAudience() string {
 		return auth.Audience
 	}
 	return "tracepilot"
+}
+
+// SigningSecrets lists the account signing secret and the previous one still accepted, current first.
+func (auth AuthConfig) SigningSecrets() [][]byte {
+	secrets := [][]byte{[]byte(auth.JWTSecret)}
+	if auth.PreviousJWTSecret != "" {
+		secrets = append(secrets, []byte(auth.PreviousJWTSecret))
+	}
+	return secrets
 }
 
 // CookieSameSiteMode maps the configured SameSite policy string to http.SameSite.
@@ -170,6 +182,9 @@ func (configuration Config) validateAuth(validator *validator) {
 		}
 	}
 
+	if policy := configuration.Auth.RequireMFA; policy != "off" && policy != "admins" && policy != "all" {
+		validator.add("auth.require_mfa", "must be one of 'off', 'admins', or 'all'")
+	}
 	if sameSite := strings.ToLower(strings.TrimSpace(configuration.Auth.CookieSameSite)); sameSite != "" {
 		if sameSite != "strict" && sameSite != "lax" && sameSite != "none" {
 			validator.add("auth.cookie_same_site", "must be one of 'strict', 'lax', or 'none'")

@@ -54,9 +54,13 @@ func TestInterruptedRequestStillCommitsAdmittedEventsAndCountsThem(t *testing.T)
 	if err := pipe.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(stored) != 2 || pipe.inflightEvents.Load() != 0 || pipe.inflightBytes.Load() != 0 {
-		t.Fatalf("stored %v with %d events and %d bytes still reserved", stored, pipe.inflightEvents.Load(), pipe.inflightBytes.Load())
+	if len(stored) != 2 || pipe.inflightEvents.Load() != 0 {
+		t.Fatalf("stored %v with %d events still reserved", stored, pipe.inflightEvents.Load())
 	}
+	if !pipe.byteBudget.TryAcquire(1 << 20) {
+		t.Fatal("byte budget still reserved after shutdown")
+	}
+	pipe.byteBudget.Release(1 << 20)
 	body := scrape(t, registry)
 	for _, want := range []string{`tracepilot_ingested_records_total{signal="logs"} 1`, `tracepilot_ingested_records_total{signal="traces"} 1`} {
 		if !strings.Contains(body, want) {

@@ -1,0 +1,37 @@
+# Runs next to your applications, not next to TracePilot. See "Collector with a disk queue" in the README.
+name: tracepilot-collector
+
+services:
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    restart: unless-stopped
+    # Root without capabilities: it can write the volume, which Docker creates for root, and little else.
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TRACEPILOT_OTLP_ENDPOINT: ${TRACEPILOT_OTLP_ENDPOINT:?set TRACEPILOT_OTLP_ENDPOINT, for example https://otlp.your-domain.com}
+      TRACEPILOT_INGEST_TOKEN: ${TRACEPILOT_INGEST_TOKEN:?set TRACEPILOT_INGEST_TOKEN to an ingest token of the project}
+      TRACEPILOT_ENVIRONMENT: ${TRACEPILOT_ENVIRONMENT:?set TRACEPILOT_ENVIRONMENT, for example production}
+      GOMEMLIMIT: 400MiB
+    volumes:
+      - ./config.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - queue:/var/lib/otelcol/queue
+    # The Collector does not check who sends to it, so its ports stay on this machine.
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:8888:8888"
+      - "127.0.0.1:13133:13133"
+    stop_grace_period: 40s
+    cpus: 1
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  queue:

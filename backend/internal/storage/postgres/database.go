@@ -9,6 +9,7 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/config"
 	notificationdomain "github.com/vanquan3008/tracepilot/internal/domain/notification"
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
+	"github.com/vanquan3008/tracepilot/internal/storage/postgres/alerts"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/analytics"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/client"
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/detection"
@@ -28,6 +29,7 @@ type Database struct {
 	*detection.DetectionStore
 	*schema.SchemaStore
 	*signals.SignalStore
+	*alerts.AlertStore
 	*incidents.IncidentStore
 	*issues.IssueStore
 	*outbox.OutboxStore
@@ -80,6 +82,7 @@ func New(databasePool *pgxpool.Pool, webhookEncryptionKey string) (*Database, er
 		DetectionStore:   detection.New(databasePool),
 		SchemaStore:      schema.New(databasePool),
 		SignalStore:      signals.New(databasePool),
+		AlertStore:       alerts.New(databasePool),
 		IncidentStore:    incidents.New(databasePool),
 		IssueStore:       issues.New(databasePool),
 		OutboxStore:      outbox.New(databasePool, webhookKey),

@@ -22,6 +22,19 @@ const area = (file: string) => file.split("/")[2];
 const feature = (file: string) => (file.startsWith("/src/features/") ? file.split("/")[3] : undefined);
 
 describe("frontend module boundaries", () => {
+  it("keeps production modules reachable from the console entry point", () => {
+    const reachable = new Set<string>();
+    const visit = (file: string) => {
+      if (reachable.has(file)) return;
+      reachable.add(file);
+      imports.get(file)?.forEach(visit);
+    };
+    visit("/src/main.tsx");
+    const unused = [...imports.keys()].filter((file) =>
+      area(file) !== "testing" && !file.endsWith(".d.ts") && !reachable.has(file));
+    expect(unused).toEqual([]);
+  });
+
   it("keeps shared code independent of app and features", () => {
     const violations = [...imports].flatMap(([file, targets]) => area(file) === "shared" ? targets.filter((target) => ["app", "features"].includes(area(target))).map((target) => `${file} -> ${target}`) : []);
     expect(violations).toEqual([]);

@@ -14,6 +14,8 @@ type AuthState = {
     environment?: string;
     /** The role in the current project; a super administrator is an owner everywhere. */
     role?: Role;
+    /** The account must first replace a temporary password or turn two-step sign-in on; nothing else answers. */
+    restricted?: boolean;
     switchProject: (projectID: string) => void;
     refresh: () => Promise<void>;
     adopt: (view: SessionView) => void;

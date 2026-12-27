@@ -10,10 +10,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  packages: write
-  id-token: write
-  attestations: write
+  contents: read
 
 env:
   REGISTRY: ghcr.io
@@ -25,6 +22,10 @@ jobs:
 
   release:
     needs: verify
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -40,6 +41,12 @@ jobs:
             exit 1
           fi
           tag="${GITHUB_REF_NAME#v}"
+          if [[ "${tag%%+*}" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
@@ -100,15 +107,14 @@ jobs:
             type=semver,pattern={{major}}
             type=sha
 
-      - name: Build and push server image
+      - name: Push server candidate by digest
         id: server_image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: backend
           target: server
-          push: true
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.server_meta.outputs.tags }}
           labels: ${{ steps.server_meta.outputs.labels }}
           sbom: true
           provenance: mode=max
@@ -128,20 +134,19 @@ jobs:
             type=semver,pattern={{major}}
             type=sha
 
-      - name: Build and push console image
+      - name: Push console candidate by digest
         id: console_image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: frontend
           target: console
-          push: true
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-console,push-by-digest=true,name-canonical=true,push=true
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.console_meta.outputs.tags }}
           labels: ${{ steps.console_meta.outputs.labels }}
           sbom: true
           provenance: mode=max
 
-      - name: Sign immutable image digest
+      - name: Install Cosign
         uses: sigstore/cosign-installer@dc72c7d5c4d10cd6bcb8cf6e3fd625a9e5e537da # v3.7.0
 
       - name: Sign server image with keyless OIDC
@@ -155,7 +160,7 @@ jobs:
         run: |
           cosign verify \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/.github/workflows/" \
+            --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
             "$IMAGE_DIGEST"
 
       - name: Sign and verify console image with keyless OIDC
@@ -165,7 +170,7 @@ jobs:
           cosign sign --yes "$IMAGE_DIGEST"
           cosign verify \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/.github/workflows/" \
+            --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
             "$IMAGE_DIGEST"
 
       - name: Smoke test immutable server image
@@ -182,10 +187,30 @@ jobs:
           docker pull "$IMAGE_DIGEST"
           docker run --rm -e TRACEPILOT_API_UPSTREAM=http://127.0.0.1:8080 "$IMAGE_DIGEST" nginx -t
 
+      - name: Tag verified images without rebuilding
+        env:
+          SERVER_TAGS: ${{ steps.server_meta.outputs.tags }}
+          CONSOLE_TAGS: ${{ steps.console_meta.outputs.tags }}
+          SERVER_DIGEST: ${{ steps.server_image.outputs.digest }}
+          CONSOLE_DIGEST: ${{ steps.console_image.outputs.digest }}
+        run: |
+          promote() {
+            local image="$1" digest="$2" tags="$3" tag
+            local -a args=()
+            while IFS= read -r tag; do
+              [[ -z "$tag" ]] || args+=(--tag "$tag")
+            done <<< "$tags"
+            [[ ${#args[@]} -gt 0 ]] || return 1
+            docker buildx imagetools create "${args[@]}" "$image@$digest"
+          }
+          promote "$REGISTRY/$IMAGE_NAME" "$SERVER_DIGEST" "$SERVER_TAGS"
+          promote "$REGISTRY/$IMAGE_NAME-console" "$CONSOLE_DIGEST" "$CONSOLE_TAGS"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           generate_release_notes: true
+          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           files: |
             dist/tracepilot-linux-amd64
             dist/tracepilot-linux-arm64

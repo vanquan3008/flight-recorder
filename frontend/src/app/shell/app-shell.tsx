@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { QuickJump } from "./quick-jump";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Menu, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api, APIError, LiveAlertsProvider, onSessionRefreshed, onUnauthorized, refreshAccess, sessionCredential, setAccessToken, setProjectContext } from "../../shared/api";
-import { ChangePasswordGate, NoProject } from "../access/access-gates";
+import { ChangePasswordGate, NoProject, TwoStepGate } from "../access/access-gates";
 import { AppRoutes } from "../routes";
 import { AuthContext, projectStorageKey, type ProjectDetail, type SessionView, signedInHint } from "../../shared/session";
 import { ThemeToggle } from "./theme";
@@ -13,8 +14,14 @@ import { MobileTabBar } from "./mobile-tab-bar";
 import { ScopeChip } from "../scope/scope-sheet";
 import { ErrorState, useIsMobile } from "../../shared/ui";
 
+/** A thin line under the top bar while a page asks for data. Live tail polls on its own and does not count. */
+function FetchProgress() {
+  const busy = useIsFetching({ predicate: ({ queryKey }) => queryKey[0] !== "live-logs" }) > 0;
+  return <div className="fetch-progress" data-busy={busy} aria-hidden="true" />;
+}
+
 function BrandIcon() {
-  return <div className="brand-icon relative flex items-center justify-center w-[34px] h-[34px] rounded-[11px] bg-gradient-to-tr from-sky-400 via-sky-500 to-blue-600 ring-1 ring-white/60 ring-inset shadow-[0_4px_18px_rgba(14,165,233,0.5)] overflow-hidden shrink-0 group-hover:scale-105 active:scale-95 transition-transform duration-200">
+  return <div className="brand-icon relative flex items-center justify-center w-[34px] h-[34px] rounded-[11px] bg-gradient-to-tr from-blue-700 via-blue-600 to-sky-400 ring-1 ring-white/60 ring-inset shadow-sm overflow-hidden shrink-0 group-hover:scale-105 active:scale-95 transition-transform duration-200">
     <div className="absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/40 to-transparent pointer-events-none" />
     <svg className="w-[18px] h-[18px] text-white relative z-10 drop-shadow-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.3c.4-.2.6-.6.5-1.1z" />
@@ -29,6 +36,8 @@ export function AppShell() {
   const queryClient = useQueryClient();
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("tracepilot-sidebar-collapsed") === "true");
+  // Set by the toggle, so the slide does not play when the page first opens.
+  const [sidebarMotion, setSidebarMotion] = useState("");
   const location = useLocation();
   const mobile = useIsMobile();
   const navigate = useNavigate();
@@ -120,7 +129,14 @@ export function AppShell() {
   }, [current, environment, environmentStorageKey, location.pathname, location.search, location.state, params, setParams]);
 
   const credential = session ? sessionCredential : "";
-  const mustChangePassword = Boolean(session?.user.must_change_password);
+  // Either gate leaves the account only its own sign-in settings, so the rest of the console waits behind both.
+  const twoStepRequired = Boolean(session?.mfa_setup_required) && !session?.user.must_change_password;
+  // Once up, the gate stays until the person says the recovery codes are stored: the session reloads in the
+  // background as soon as two-step sign-in is on, and would otherwise close the gate over codes shown only once.
+  const [twoStepHeld, setTwoStepHeld] = useState(false);
+  if (twoStepHeld !== (Boolean(session) && (twoStepRequired || twoStepHeld))) setTwoStepHeld(!twoStepHeld);
+  const mustSetUpTwoStep = twoStepRequired || (Boolean(session) && twoStepHeld);
+  const mustChangePassword = Boolean(session?.user.must_change_password) || mustSetUpTwoStep;
   const needsProject = Boolean(session) && !current && !unknownProject;
   const connection = useQuery({
     queryKey: ["connection", credential, scopeKey],
@@ -184,12 +200,11 @@ export function AppShell() {
   };
 
   const toggleCollapsed = useCallback(() => {
-    setCollapsed((c) => {
-      const next = !c;
-      localStorage.setItem("tracepilot-sidebar-collapsed", String(next));
-      return next;
-    });
-  }, []);
+    const next = !collapsed;
+    localStorage.setItem("tracepilot-sidebar-collapsed", String(next));
+    setCollapsed(next);
+    setSidebarMotion(next ? "sidebar-collapsing" : "sidebar-expanding");
+  }, [collapsed]);
 
   const isAuthenticated = Boolean(session);
   const showSidebar = isAuthenticated || location.pathname === "/flow";
@@ -204,24 +219,26 @@ export function AppShell() {
   const status = !isAuthenticated ? "Signed out" : (mustChangePassword || needsProject) ? "Signed in" : connection.isPending ? "Checking API" : connection.isSuccess ? "Connected" : "Connection failed";
   const statusDotBg = !isAuthenticated ? "bg-slate-400" : connection.isSuccess ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]" : connection.isError ? "bg-rose-500" : "bg-amber-500 animate-pulse";
 
-  const sessionState = session ? { user: session.user, memberships: session.memberships, project: current, environment, role: session.user.platform_admin ? "owner" as const : current?.role, switchProject, refresh: reloadSession, adopt, signOut } : undefined;
+  // One object while nothing in it changes: every page reads it, and must not render again when only the shell does.
+  const auth = useMemo(() => ({ credential, isAuthenticated, signIn, session: session ? { user: session.user, memberships: session.memberships, restricted: mustChangePassword, project: current, environment, role: session.user.platform_admin ? "owner" as const : current?.role, switchProject, refresh: reloadSession, adopt, signOut } : undefined }),
+    [credential, isAuthenticated, signIn, session, current, environment, switchProject, reloadSession, adopt, signOut, mustChangePassword]);
   const liveEnabled = Boolean(credential) && !mustChangePassword && !needsProject && !unknownProject && connection.isSuccess;
   if (booting) return <div className="app-shell relative flex h-screen items-center justify-center" role="status"><span className="loading-label inline-flex items-center gap-2 text-xs font-semibold text-muted [&_svg]:text-accent">Restoring your session…</span></div>;
 
-  return <AuthContext.Provider value={{ credential, isAuthenticated, signIn, session: sessionState }}>
+  return <AuthContext.Provider value={auth}>
     <LiveAlertsProvider enabled={liveEnabled} credential={credential} scopeKey={scopeKey}>
     <div className="app-shell relative flex flex-col h-dvh max-h-dvh overflow-hidden">
       <a className="fixed -top-24 left-4 z-100 rounded-lg border-2 border-accent bg-surface-solid px-3 py-2 text-text! focus:top-2" href="#content">Skip to content</a>
 
-      {/* Floating topbar; on phones a single row with the brand and a scope chip. */}
-      <header className="topbar relative z-30 mx-3 mt-2.5 flex h-[58px] shrink-0 items-center justify-between gap-4 rounded-[18px] border border-glass-edge bg-glass px-4 backdrop-glass shadow-glass md:mx-4 md:px-6 max-md:mx-2.5 max-md:mt-[max(8px,env(safe-area-inset-top))] max-md:h-14 max-md:gap-2.5 max-md:px-2.5">
-        <div className="topbar-title flex shrink-0 items-center gap-3.5">
+      {/* Keep project controls available while the content scrolls. */}
+      <header className="topbar relative z-30 flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-header px-5 max-md:min-h-14 max-md:gap-2 max-md:px-3 pt-[env(safe-area-inset-top)]">
+        <div className="topbar-title flex shrink-0 items-center gap-2 sm:gap-4">
           {showSidebar && !mobile && <button className="mobile-menu flex size-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-glass-hover min-[901px]:hidden" onClick={() => setMenuOpen((open) => !open)} aria-label="Toggle navigation" aria-expanded={menuOpen}>{menuOpen ? <X size={16} /> : <Menu size={16} />}</button>}
           <NavLink className="brand group flex items-center gap-2.5 text-slate-950 dark:text-white font-semibold text-[15px] tracking-tight no-underline whitespace-nowrap" to="/overview" aria-label="TracePilot overview">
             <BrandIcon />
             <span className={`text-slate-950 dark:text-white font-semibold tracking-tight ${mobile && session ? "max-[389px]:sr-only" : ""}`}>TracePilot</span>
-            <span className="rounded-full border border-glass-edge bg-glass-nested px-2 py-0.5 text-[10px] font-semibold tracking-wider text-muted uppercase max-md:hidden">Console</span>
           </NavLink>
+          {session && !mustChangePassword && !needsProject && !unknownProject && <QuickJump />}
         </div>
         <div className={`topbar-actions flex min-w-0 items-center gap-3 [&>.theme-toggle]:shrink-0 ${mobile ? "flex-1 justify-end gap-2" : ""}`}>
           {mobile && session ? <ScopeChip environment={environment} onEnvironment={switchEnvironment} dot={statusDotBg} /> : <>
@@ -230,12 +247,13 @@ export function AppShell() {
               : <NavLink to="/flow" aria-label="Architecture" className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-sky-300 hover:text-slate-950 dark:hover:text-white px-3.5 py-1.5 rounded-full backdrop-blur-2xl bg-white/70 dark:bg-white/5 border border-white/80 dark:border-white/10 shadow-xs active:scale-95 transition-all no-underline max-md:size-9 max-md:justify-center max-md:p-0"><GitBranch size={13} /><span className="max-md:sr-only">Architecture</span></NavLink>}
           </>}
         </div>
+        {isAuthenticated && <FetchProgress />}
       </header>
-      <main className={`flex-1 min-h-0 overflow-hidden w-full relative z-10 ${showSidebar ? `grid gap-3.5 p-3 md:p-4 min-[901px]:pr-0 max-[900px]:grid-cols-1 transition-[grid-template-columns] duration-200 ease-in-out ${collapsed ? "grid-cols-[56px_minmax(0,1fr)] sidebar-collapsed" : "grid-cols-[208px_minmax(0,1fr)]"}` : "flex flex-col"}`}>
+      <main className={`flex-1 min-h-0 overflow-hidden w-full relative z-10 ${showSidebar ? `grid gap-0 max-[900px]:grid-cols-1 ${sidebarMotion} ${collapsed ? "grid-cols-[56px_minmax(0,1fr)] sidebar-collapsed" : "grid-cols-[208px_minmax(0,1fr)]"}` : "flex flex-col"}`}>
         {showSidebar && !mobile && <Sidebar open={menuOpen} collapsed={collapsed} onToggle={toggleCollapsed} />}
-        <section id="content" tabIndex={-1} className={`w-full h-full min-w-0 flex flex-col ${showSidebar ? "overflow-y-auto overflow-x-hidden min-[901px]:pr-4" : "overflow-hidden items-center justify-center"} ${tabBar ? "pb-[calc(64px+env(safe-area-inset-bottom))]" : ""}`}>
+        <section id="content" tabIndex={-1} className={`w-full h-full min-w-0 flex flex-col ${showSidebar ? "overflow-y-auto overflow-x-hidden p-3 md:p-5" : "overflow-hidden items-center justify-center"} ${tabBar ? "pb-[calc(64px+env(safe-area-inset-bottom))]" : ""}`}>
           <div key={scopeKey} className="page-flow flex-1 flex flex-col min-h-0 w-full [&>*]:shrink-0">
-            {mustChangePassword ? <ChangePasswordGate onChanged={adopt} /> : unknownProject ? <ErrorState error={new APIError(403, "Choose a project you have access to.")} /> : needsProject ? <NoProject /> : <AppRoutes isAuthenticated={isAuthenticated} />}
+            {mustSetUpTwoStep ? <TwoStepGate onDone={() => setTwoStepHeld(false)} /> : mustChangePassword ? <ChangePasswordGate onChanged={adopt} /> : unknownProject ? <ErrorState error={new APIError(403, "Choose a project you have access to.")} /> : needsProject ? <NoProject /> : <AppRoutes isAuthenticated={isAuthenticated} />}
           </div>
         </section>
       </main>

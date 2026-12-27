@@ -2,15 +2,21 @@ SQLC_IMAGE := sqlc/sqlc:1.31.1
 GOIMPORTS_VERSION := v0.48.0
 GOIMPORTS := go -C backend run golang.org/x/tools/cmd/goimports@$(GOIMPORTS_VERSION) -local github.com/vanquan3008/tracepilot
 
-.PHONY: build test test-race bench-pipeline bench-postgres vet staticcheck vulncheck fmt fmt-check size-check sqlc-generate sqlc-vet sqlc-check web-install web-check web-test web-build web-dev web-ci ci run dev start migrate migrate-postgres migrate-clickhouse migrate-status migrate-version clean
+.PHONY: build backend-build test test-race bench-pipeline bench-postgres vet staticcheck vulncheck fmt fmt-check size-check sqlc-generate sqlc-vet sqlc-check web-install web-check web-test web-build web-dev web-ci ci run dev start migrate migrate-postgres migrate-clickhouse migrate-status migrate-version clean
 
 FRONTEND_NPM := npm --prefix frontend
 
-build: web-build
+build: web-build backend-build
+
+backend-build:
 	mkdir -p bin
 	go -C backend build -o ../bin/tracepilot ./cmd/tracepilot
 
-ci: web-ci sqlc-check fmt-check size-check vet staticcheck vulncheck test-race build
+ci: workflow-check web-ci sqlc-check fmt-check size-check vet staticcheck vulncheck test-race backend-build
+
+.PHONY: workflow-check
+workflow-check:
+	cd backend && go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 ../.github/workflows/*.yml
 
 web-install:
 	$(FRONTEND_NPM) ci
@@ -27,7 +33,11 @@ web-build:
 web-dev:
 	$(FRONTEND_NPM) run dev
 
-web-ci: web-install web-check web-test web-build
+web-ci: web-install
+	$(FRONTEND_NPM) audit --audit-level=moderate
+	$(FRONTEND_NPM) run lint
+	$(FRONTEND_NPM) run test
+	$(FRONTEND_NPM) run build
 
 sqlc-generate:
 	docker run --rm -v "$$(pwd)/backend:/src" -w /src $(SQLC_IMAGE) generate
@@ -42,7 +52,7 @@ test:
 	go -C backend test ./...
 
 test-race:
-	go -C backend test -race ./...
+	go -C backend test -race -count=1 ./...
 
 bench-pipeline:
 	go -C backend test -run '^$$' -bench '^BenchmarkSubmitBatch$$' -benchmem ./internal/ingest/pipeline

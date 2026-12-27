@@ -2,15 +2,18 @@ import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { memo, useId, useMemo, useState } from "react";
 import type { MouseEvent } from "react";
 import type { LogRecord } from "../../shared/types";
-import { Badge, CopyButton, DetailLink, formatTimeParts, logBodyText } from "../../shared/ui";
+import {
+  Badge, CopyButton, DetailLink, formatTimeParts, HttpStatusBadge, logBodyText,
+  MethodBadge, normalizeSeverityText, parseHttpLog,
+} from "../../shared/ui";
 import { traceURL } from "../../shared/ui/links";
-import { HttpStatusBadge, MethodBadge } from "./log-badges";
 import { LogDetail } from "./log-detail";
-import { normalizeSeverityText, parseHttpLog } from "./log-format";
 
 interface LogRowProps {
   log: LogRecord;
   forceOpen?: boolean;
+  /** Read once, when the row appears: the log just came in. */
+  fresh?: boolean;
 }
 
 const cell = "min-w-0 px-3 py-2.5 align-middle max-md:p-0";
@@ -30,7 +33,8 @@ const place = {
   actions: "max-md:col-start-4 max-md:row-start-3 max-md:justify-self-end max-md:p-0",
 };
 
-export const LogRow = memo(function LogRow({ log, forceOpen }: LogRowProps) {
+export const LogRow = memo(function LogRow({ log, forceOpen, fresh }: LogRowProps) {
+  const [arrived] = useState(Boolean(fresh));
   const expandedByDefault = Boolean(forceOpen);
   const [prevDefault, setPrevDefault] = useState(expandedByDefault);
   const [userToggled, setUserToggled] = useState<boolean | null>(null);
@@ -62,7 +66,7 @@ export const LogRow = memo(function LogRow({ log, forceOpen }: LogRowProps) {
     <>
       <tr
         data-log-id={log.event_id}
-        className={`log-table-row ${mobileRow} h-12 cursor-pointer border-b border-line-soft text-xs transition-colors ${
+        className={`log-table-row ${mobileRow} h-12 cursor-pointer border-b border-line-soft text-xs transition-colors ${arrived ? "motion-safe:animate-fresh" : ""} ${
           isOpen
             ? "expanded-active bg-accent/5"
             : failed
@@ -154,7 +158,7 @@ export const LogRow = memo(function LogRow({ log, forceOpen }: LogRowProps) {
       {isOpen && (
         <tr className="log-detail-row border-b border-line bg-surface-sunken max-md:block">
           <td id={detailID} colSpan={7} className="p-0 max-md:block">
-            <LogDetail log={log} body={body} http={http} />
+            <div className={userToggled ? "motion-safe:animate-appear" : undefined}><LogDetail log={log} body={body} http={http} /></div>
           </td>
         </tr>
       )}

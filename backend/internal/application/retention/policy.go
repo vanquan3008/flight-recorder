@@ -30,8 +30,8 @@ func (service *PolicyService) GetProjectRetention(ctx context.Context, project s
 	return service.store.GetProjectRetention(ctx, project)
 }
 
-func (service *PolicyService) UpdateProjectRetention(ctx context.Context, project string, days *int32, actor auth.Actor) error {
-	if err := service.store.UpdateProjectRetention(ctx, project, days, actor); err != nil {
+func (service *PolicyService) UpdateProjectRetention(ctx context.Context, project string, hours *int32, actor auth.Actor) error {
+	if err := service.store.UpdateProjectRetention(ctx, project, hours, actor); err != nil {
 		return err
 	}
 	service.cache.forget(project)
@@ -40,11 +40,11 @@ func (service *PolicyService) UpdateProjectRetention(ctx context.Context, projec
 
 func (service *PolicyService) Cutoff(ctx context.Context, project string) (time.Time, error) {
 	now := service.now()
-	days, err := service.cache.get(ctx, project, now, service.store.GetProjectRetention)
+	hours, err := service.cache.get(ctx, project, now, service.store.GetProjectRetention)
 	if err != nil {
 		return time.Time{}, err
 	}
-	if age := telemetry.RetentionAge(days, service.fallback); age > 0 {
+	if age := telemetry.RetentionAge(hours, service.fallback); age > 0 {
 		cutoff := now.UTC().Add(-age)
 		if cutoff.After(time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)) {
 			return cutoff, nil

@@ -14,6 +14,7 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/access"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/analysis"
+	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/audit"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/incidents"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/ingesttokens"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/logs"
@@ -30,6 +31,7 @@ type backend interface {
 	access.Store
 	session.Backend
 	users.Backend
+	audit.Backend
 	projects.Backend
 	projects.RetentionBackend
 	members.Backend
@@ -62,7 +64,7 @@ func testDependencies(store backend) httpapi.Dependencies {
 		Metrics:   metrics.New("test", "test", "test"),
 		Readiness: func(context.Context) error { return nil },
 		Backends: httpapi.Backends{
-			Access: store, Session: store, Users: store, Projects: store, ProjectRetention: store, Members: store,
+			Access: store, Session: store, Users: store, Audit: store, Projects: store, ProjectRetention: store, Members: store,
 			IngestTokens: store, Traces: store, Logs: store, Services: store, Incidents: store,
 			Insights: insights, Performance: performance, IncidentTimeline: incidentTimeline, IncidentAnalysis: incidentAnalysis,
 			Webhooks: webhookStore,

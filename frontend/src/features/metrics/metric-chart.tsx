@@ -57,9 +57,9 @@ export function MetricChart({
               </g>
             );
           })}
-          <path d={path} fill="none" stroke="var(--accent)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={path} pathLength={1} className="motion-safe:animate-draw" fill="none" stroke="var(--accent)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
           {sorted.map((point) => (
-            <circle key={point.id} cx={xAt(Date.parse(point.occurred_at))} cy={yAt(valueOf(point))} r="3" className="fill-accent">
+            <circle key={point.id} cx={xAt(Date.parse(point.occurred_at))} cy={yAt(valueOf(point))} r="3" className="fill-accent motion-safe:animate-[fade-in_300ms_ease-out_450ms_backwards]">
               <title>{`${formatTime(point.occurred_at)}: ${valueOf(point)} ${unit || ""}`}</title>
             </circle>
           ))}

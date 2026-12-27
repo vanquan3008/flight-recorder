@@ -14,6 +14,7 @@ import (
 
 type logReader interface {
 	ListLogs(context.Context, string, query.LogFilter) ([]query.LogRecord, bool, error)
+	LogHistogram(context.Context, string, query.LogFilter) (query.LogHistogram, error)
 	GetLogSince(context.Context, string, string, string, time.Time) (query.LogRecord, error)
 	LogQuality(context.Context, string, string, string, time.Time, time.Time) (int64, int64, error)
 }
@@ -80,6 +81,15 @@ func (service *Service) ListLogs(ctx context.Context, project string, filter que
 	}
 	filter.From = later(filter.From, cutoff)
 	return service.logs.ListLogs(ctx, project, filter)
+}
+
+func (service *Service) LogHistogram(ctx context.Context, project string, filter query.LogFilter) (query.LogHistogram, error) {
+	cutoff, err := service.retention.Cutoff(ctx, project)
+	if err != nil {
+		return query.LogHistogram{}, err
+	}
+	filter.From = later(filter.From, cutoff)
+	return service.logs.LogHistogram(ctx, project, filter)
 }
 
 func (service *Service) GetLog(ctx context.Context, project, environment, id string) (query.LogRecord, error) {

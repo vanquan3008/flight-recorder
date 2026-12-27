@@ -8,7 +8,7 @@ import (
 )
 
 type retentionLoader struct {
-	days   *int32
+	hours  *int32
 	err    error
 	calls  int
 	during func()
@@ -16,11 +16,11 @@ type retentionLoader struct {
 
 func (loader *retentionLoader) load(context.Context, string) (*int32, error) {
 	loader.calls++
-	days, err := loader.days, loader.err
+	hours, err := loader.hours, loader.err
 	if loader.during != nil {
 		loader.during()
 	}
-	return days, err
+	return hours, err
 }
 
 var testNow = time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
@@ -29,11 +29,11 @@ func TestRetentionCacheServesRepeatedReadsUntilTheTTLEnds(t *testing.T) {
 	now := testNow
 	cache := newRetentionCache(30*time.Second, 16)
 	seven := int32(7)
-	loader := &retentionLoader{days: &seven}
+	loader := &retentionLoader{hours: &seven}
 	for range 3 {
-		days, err := cache.get(context.Background(), "project", now, loader.load)
-		if err != nil || days == nil || *days != 7 {
-			t.Fatalf("days = %v, err = %v", days, err)
+		hours, err := cache.get(context.Background(), "project", now, loader.load)
+		if err != nil || hours == nil || *hours != 7 {
+			t.Fatalf("hours = %v, err = %v", hours, err)
 		}
 	}
 	if loader.calls != 1 {
@@ -48,31 +48,31 @@ func TestRetentionCacheServesRepeatedReadsUntilTheTTLEnds(t *testing.T) {
 func TestRetentionCacheForgetsAnUpdatedPolicyAtOnce(t *testing.T) {
 	cache := newRetentionCache(time.Minute, 16)
 	seven, one := int32(7), int32(1)
-	loader := &retentionLoader{days: &seven}
+	loader := &retentionLoader{hours: &seven}
 	if _, err := cache.get(context.Background(), "project", testNow, loader.load); err != nil {
 		t.Fatal(err)
 	}
-	loader.days = &one
+	loader.hours = &one
 	cache.forget("project")
-	if days, err := cache.get(context.Background(), "project", testNow, loader.load); err != nil || days == nil || *days != 1 {
-		t.Fatalf("a shortened policy was not applied after the update: %v, %v", days, err)
+	if hours, err := cache.get(context.Background(), "project", testNow, loader.load); err != nil || hours == nil || *hours != 1 {
+		t.Fatalf("a shortened policy was not applied after the update: %v, %v", hours, err)
 	}
 }
 
 func TestRetentionCacheDoesNotKeepAValueLoadedDuringAnUpdate(t *testing.T) {
 	cache := newRetentionCache(time.Minute, 16)
 	seven, one := int32(7), int32(1)
-	loader := &retentionLoader{days: &seven}
+	loader := &retentionLoader{hours: &seven}
 	loader.during = func() {
-		loader.days = &one
+		loader.hours = &one
 		cache.forget("project")
 		loader.during = nil
 	}
-	if days, _ := cache.get(context.Background(), "project", testNow, loader.load); days == nil || *days != 7 {
-		t.Fatalf("the read that raced the update returned %v", days)
+	if hours, _ := cache.get(context.Background(), "project", testNow, loader.load); hours == nil || *hours != 7 {
+		t.Fatalf("the read that raced the update returned %v", hours)
 	}
-	if days, _ := cache.get(context.Background(), "project", testNow, loader.load); days == nil || *days != 1 || loader.calls != 2 {
-		t.Fatalf("a value read before the update outlived it: days=%v calls=%d", days, loader.calls)
+	if hours, _ := cache.get(context.Background(), "project", testNow, loader.load); hours == nil || *hours != 1 || loader.calls != 2 {
+		t.Fatalf("a value read before the update outlived it: hours=%v calls=%d", hours, loader.calls)
 	}
 }
 

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowDownUp, ArrowUpRight, Layers, Search, Server, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -23,6 +23,7 @@ export function ServicesPage() {
   const servicesQuery = useQuery({
     queryKey: ["services", listPath],
     queryFn: ({ signal }) => api<Page<ServiceSummary>>(listPath, credential, { signal }),
+    placeholderData: keepPreviousData,
   });
 
   const depsPath = selectedService ? `/api/v1/services/${encodeURIComponent(selectedService)}/dependencies` : "";
@@ -112,7 +113,7 @@ export function ServicesPage() {
                 if (e.target.value) next.set("service", e.target.value); else next.delete("service");
                 setParams(next, { replace: true });
               }}
-              className="w-full pl-8"
+              className="w-full pl-8!"
             />
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -122,7 +123,7 @@ export function ServicesPage() {
                 key={field}
                 type="button"
                 onClick={() => toggleSort(field)}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer ${sortBy === field ? "border-accent bg-accent/15 text-accent" : "border-glass-field-edge bg-glass-field text-muted hover:text-text"}`}
+                className={`button-secondary rounded-lg border px-2.5 py-1 text-xs font-semibold ${sortBy === field ? "border-accent bg-accent/15 text-accent" : "border-glass-field-edge bg-glass-field text-muted hover:text-text"}`}
               >
                 {label}{sortBy === field ? (sortAsc ? " ↑" : " ↓") : ""}
               </button>
@@ -157,6 +158,8 @@ export function ServicesPage() {
 
         {selected && (
           <Panel
+            key={selected.name}
+            className="motion-safe:animate-panel-in"
             title={selected.name}
             meta={<button type="button" onClick={() => selectService("")} aria-label="Close service details" className="text-muted hover:text-text cursor-pointer"><X size={15} /></button>}
           >

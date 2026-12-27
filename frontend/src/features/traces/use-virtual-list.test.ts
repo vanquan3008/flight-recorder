@@ -1,20 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { fireEvent, renderHook } from "@testing-library/react";
 import { useVirtualList } from "./use-virtual-list";
 
 describe("useVirtualList", () => {
   it("bounds the first render of a 5000-span trace before measurements are available", () => {
-    const { result } = renderHook(() => useVirtualList({ count: 5000, estimateHeight: () => 56, containerRef: { current: null } }));
+    const { result } = renderHook(() => useVirtualList({ count: 5000, rowHeight: 56, containerRef: { current: null } }));
     expect(result.current.isVirtualized).toBe(true);
     expect(result.current.virtualItems.length).toBeLessThan(100);
     expect(result.current.totalHeight).toBe(280000);
+  });
+  it("skips pixel-only changes and jumps to a deep row without rendering the full trace", () => {
+    const containerRef = { current: document.createElement("div") };
+    const { result } = renderHook(() => useVirtualList({ count: 5000, rowHeight: 56, containerRef }));
+    const initial = result.current.virtualItems;
+    fireEvent.scroll(containerRef.current, { target: { scrollTop: 40 } });
+    expect(result.current.virtualItems).toBe(initial);
+    fireEvent.scroll(containerRef.current, { target: { scrollTop: 56 * 4000 } });
+    expect(result.current.virtualItems[0]).toEqual({ index: 3992, top: 3992 * 56 });
+    expect(result.current.virtualItems.length).toBeLessThan(40);
   });
   it("returns empty virtual items when count is zero", () => {
     const container = { current: null };
     const { result } = renderHook(() =>
       useVirtualList({
         count: 0,
-        estimateHeight: () => 36,
+        rowHeight: 36,
         containerRef: container,
       }),
     );
@@ -27,7 +37,7 @@ describe("useVirtualList", () => {
     const { result } = renderHook(() =>
       useVirtualList({
         count: 10,
-        estimateHeight: () => 36,
+        rowHeight: 36,
         containerRef: container,
       }),
     );

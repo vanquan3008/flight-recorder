@@ -3,6 +3,7 @@ package traces_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,10 @@ func seedLargeTrace(t *testing.T, store *chtest.Fixture, count int, attributes m
 		span.TraceID, span.RecordAttributes = chtest.PagingTraceID, attributes
 		spans, ids = append(spans, span), append(ids, span.ID)
 	}
-	chtest.StoreSpans(t, store, spans...)
+	// Keep fixture inserts bounded under -race. The read still spans the full trace.
+	for batch := range slices.Chunk(spans, 64) {
+		chtest.StoreSpans(t, store, batch...)
+	}
 	return ids
 }
 

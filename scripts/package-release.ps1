@@ -28,8 +28,10 @@ function Source-Checksums {
 
 Push-Location $repoRoot
 try {
-    $bundleFiles = @('frontend/.env.example', 'LICENSE', 'docs/FLOW.md', 'docs/DETAILS.md',
-        'docs/diagrams.html', 'docs/tracepilot.postman_collection.json', 'deploy/nginx.conf.example', 'deploy/compose.yaml')
+    $bundleFiles = @('frontend/.env.example', 'LICENSE', 'docs/README.md', 'docs/FLOW.md', 'docs/ROADMAP.md',
+        'docs/images/architecture-overview.svg',
+        'docs/diagrams.html', 'docs/tracepilot.postman_collection.json', 'deploy/nginx.conf.example', 'deploy/compose.yaml',
+        'deploy/collector/compose.yaml', 'deploy/collector/config.yaml')
     $requiredFiles = $bundleFiles + @('backend/.env.example', 'README.md', 'backend/Dockerfile', 'frontend/Dockerfile')
     foreach ($path in $requiredFiles) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required release input is missing: $path" }
@@ -48,7 +50,7 @@ try {
     if ((Test-Path -LiteralPath $bundle) -or (Test-Path -LiteralPath $archive)) {
         throw 'This release path already exists. Choose a new version; existing artifacts are preserved.'
     }
-    New-Item -ItemType Directory -Path $bundle, "$bundle/backend", "$bundle/frontend", "$bundle/docs", "$bundle/certs", "$bundle/deploy" -Force | Out-Null
+    New-Item -ItemType Directory -Path $bundle, "$bundle/backend", "$bundle/frontend", "$bundle/docs/images", "$bundle/certs", "$bundle/deploy/collector" -Force | Out-Null
     $sourceChecksums = (Source-Checksums) -join "`n"
     Write-UTF8 "$bundle/SOURCE_SHA256SUMS" ($sourceChecksums + "`n")
     $serverImage = 'tracepilot:' + $Version

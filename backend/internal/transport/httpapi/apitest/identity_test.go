@@ -14,6 +14,12 @@ import (
 // identityBackend fakes the identity port. Its signed-in person is whoever the token names; the
 // roles, flags and credentials are set per test.
 type identityBackend struct {
+	mfa      auth.MFA // the account's second factor, as the store would hold it
+	mfaSteps int      // codes spent
+	mfaWrong int      // wrong codes counted
+
+	deniedFor []string // why each sign-in was refused
+	denied    []string // account IDs of refused sign-ins
 	authOnlyBackend
 	user        auth.User
 	role        string
@@ -74,6 +80,12 @@ func (backend *identityBackend) RefreshSession(_ context.Context, token string, 
 
 func (backend *identityBackend) RevokeSession(_ context.Context, token string) error {
 	backend.refreshed = append(backend.refreshed, "revoked:"+token)
+	return nil
+}
+
+func (backend *identityBackend) RecordSignInDenied(_ context.Context, userID, reason string) error {
+	backend.denied = append(backend.denied, userID)
+	backend.deniedFor = append(backend.deniedFor, reason)
 	return nil
 }
 

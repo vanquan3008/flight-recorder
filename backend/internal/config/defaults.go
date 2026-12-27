@@ -46,6 +46,7 @@ func defaultConfig() Config {
 			AccessTokenTTL:  15 * time.Minute,
 			RefreshTokenTTL: 30 * 24 * time.Hour,
 			CookieSameSite:  "strict",
+			RequireMFA:      "off",
 			Issuer:          "tracepilot",
 			Audience:        "tracepilot",
 		},

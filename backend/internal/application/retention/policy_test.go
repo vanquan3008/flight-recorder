@@ -18,11 +18,11 @@ func (store *testPolicyStore) GetProjectRetention(ctx context.Context, project s
 	return store.load(ctx, project)
 }
 
-func (store *testPolicyStore) UpdateProjectRetention(_ context.Context, _ string, days *int32, _ auth.Actor) error {
+func (store *testPolicyStore) UpdateProjectRetention(_ context.Context, _ string, hours *int32, _ auth.Actor) error {
 	if store.updateError != nil {
 		return store.updateError
 	}
-	store.days = days
+	store.hours = hours
 	return nil
 }
 
@@ -42,7 +42,7 @@ func TestPolicyUpdateInvalidatesOnlyOnSuccess(t *testing.T) {
 	}
 	checkCutoff(7*day, 1)
 	serviceTime = serviceTime.Add(time.Second)
-	one := int32(1)
+	one := int32(24)
 	if err := service.UpdateProjectRetention(ctx, "project", &one, auth.Actor{}); !errors.Is(err, wantError) {
 		t.Fatalf("update error = %v, want %v", err, wantError)
 	}

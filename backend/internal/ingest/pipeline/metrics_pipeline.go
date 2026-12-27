@@ -19,7 +19,7 @@ const defaultMetricBatchTimeout = 5 * time.Second
 type MetricsStoreFunc func(context.Context, []telemetry.MetricDataPoint) error
 
 type MetricsPipeline struct {
-	queue         chan metricBatch
+	queue         *metricQueue
 	byteBudget    *semaphore.Weighted
 	projectBytes  *admission.Projects
 	store         MetricsStoreFunc
@@ -80,7 +80,7 @@ func NewMetricsPipeline(cfg MetricsPipelineConfig, store MetricsStoreFunc) *Metr
 		cfg.BatchTimeout = defaultMetricBatchTimeout
 	}
 	return &MetricsPipeline{
-		queue:        make(chan metricBatch, cfg.QueueSize),
+		queue:        newMetricQueue(cfg.QueueSize, cfg.Workers),
 		byteBudget:   semaphore.NewWeighted(cfg.QueueMaxBytes),
 		projectBytes: admission.NewProjects(cfg.QueueMaxBytes),
 		store:        store,
@@ -143,7 +143,8 @@ func (pipeline *MetricsPipeline) split(points []telemetry.MetricDataPoint) (batc
 			oversized++
 			continue
 		}
-		if bytes+pointBytes > limit || int64(index-start) == pipeline.maxQueued {
+		if bytes+pointBytes > limit || index-start == pipeline.batchSize ||
+			points[start].ProjectID != point.ProjectID || points[start].EnvironmentID != point.EnvironmentID {
 			cut(index)
 		}
 		bytes += pointBytes
@@ -189,13 +190,11 @@ func (pipeline *MetricsPipeline) admit(batch metricBatch) error {
 		pipeline.queued.Add(-int64(count))
 		return pipeline.refuse(count, "queue_bytes")
 	}
-	select {
-	case pipeline.queue <- batch:
-		return nil
-	default:
+	if !pipeline.queue.push(batch) {
 		pipeline.release(batch)
 		return pipeline.refuse(count, "queue_full")
 	}
+	return nil
 }
 
 func (pipeline *MetricsPipeline) reservePoints(count int64) bool {
@@ -229,7 +228,7 @@ func (pipeline *MetricsPipeline) Shutdown(ctx context.Context) error {
 		defer pipeline.stateMu.Unlock()
 		pipeline.closed = true
 		pipeline.ready.Store(false)
-		close(pipeline.queue)
+		pipeline.queue.close()
 	})
 
 	done := make(chan struct{})

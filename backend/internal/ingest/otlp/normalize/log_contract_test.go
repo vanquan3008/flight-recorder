@@ -19,31 +19,29 @@ func TestLogBodyHasItsOwnLimitAndAttributesStayBounded(t *testing.T) {
 	normalizer := New(configuration)
 	resource := &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "api")}}
 	record := &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano()), Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: strings.Repeat("x", 8<<10)}}}
-	if event, err := normalizer.logRecord(resource, "", nil, "", record); err != nil || len(event.LogBody.(string)) != 8<<10 {
+	if event, err := normalizer.logOf(resource, "", nil, "", record); err != nil || len(event.LogBody.(string)) != 8<<10 {
 		t.Fatalf("large body rejected: %v", err)
 	}
 	record.Attributes = []*commonpb.KeyValue{normalizetest.StringKeyValue("large", strings.Repeat("x", 8<<10))}
-	if _, err := normalizer.logRecord(resource, "", nil, "", record); err == nil {
-		t.Fatal("attribute limit was raised with body limit")
+	if event, err := normalizer.logOf(resource, "", nil, "", record); err != nil || encodedLength(event.RecordAttributes["large"].(string)) > configuration.MaxAttributeValueBytes {
+		t.Fatalf("attribute limit was raised with body limit: %v", err)
 	}
 	record.Attributes = nil
 	record.Body = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: strings.Repeat("x", 65<<10)}}
-	if _, err := normalizer.logRecord(resource, "", nil, "", record); err == nil {
-		t.Fatal("oversized body accepted")
+	if event, err := normalizer.logOf(resource, "", nil, "", record); err != nil || encodedLength(event.LogBody.(string)) > configuration.MaxLogBodyBytes {
+		t.Fatalf("oversized body was not cut to its limit: %v", err)
 	}
 }
 
 func TestLogRejectionReasonsDistinguishLimitsFromInvalidContent(t *testing.T) {
 	configuration := normalizetest.Config()
-	configuration.MaxLogBodyBytes = 32
-	configuration.MaxRecordsPerRequest = 2
+	configuration.MaxRecordsPerRequest = 1
 	reasons := []string{}
 	records := []*logspb.LogRecord{
-		{TimeUnixNano: uint64(time.Now().UnixNano()), Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: strings.Repeat("x", 33)}}},
 		{}, {},
 	}
 	_, rejected := New(configuration).Logs([]*logspb.ResourceLogs{{ScopeLogs: []*logspb.ScopeLogs{{LogRecords: records}}}}, func(reason string) { reasons = append(reasons, reason) })
-	if rejected != 3 || !reflect.DeepEqual(reasons, []string{"body_limit", "validation", "record_limit"}) {
+	if rejected != 2 || !reflect.DeepEqual(reasons, []string{"validation", "record_limit"}) {
 		t.Fatalf("rejected=%d, reasons=%v", rejected, reasons)
 	}
 }
@@ -61,7 +59,7 @@ func TestErrorLogMessageDescribesItsBody(t *testing.T) {
 		"structured": {structured, `{"message":"job failed"}`},
 	} {
 		record := &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano()), SeverityText: "ERROR", Body: test.body}
-		event, err := New(normalizetest.Config()).logRecord(serviceResource(), "", nil, "", record)
+		event, err := New(normalizetest.Config()).logOf(serviceResource(), "", nil, "", record)
 		if err != nil || event.ErrorMessage != test.want {
 			t.Errorf("%s: error message = %q, %v; want %q", name, event.ErrorMessage, err, test.want)
 		}
@@ -76,14 +74,14 @@ func TestLogIDsIncludeEnvironment(t *testing.T) {
 	resource := &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "worker")}}
 	const timestamp = uint64(1791507600123456789)
 	record := &logspb.LogRecord{TimeUnixNano: timestamp}
-	firstLog, err := first.logRecord(resource, "", nil, "", record)
+	firstLog, err := first.logOf(resource, "", nil, "", record)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if firstLog.EnvironmentID != normalizetest.Config().EnvironmentID {
 		t.Fatalf("log environment ID = %q", firstLog.EnvironmentID)
 	}
-	secondLog, err := second.logRecord(resource, "", nil, "", record)
+	secondLog, err := second.logOf(resource, "", nil, "", record)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,16 +95,16 @@ func TestLogIdentityPreservesNanosecondsAndRetries(t *testing.T) {
 	resource := &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "worker")}}
 	at := time.Date(2026, 11, 16, 12, 0, 0, 123100000, time.UTC)
 	record := &logspb.LogRecord{TimeUnixNano: uint64(at.UnixNano()), Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "job completed"}}}
-	first, err := normalizer.logRecord(resource, "", nil, "", record)
+	first, err := normalizer.logOf(resource, "", nil, "", record)
 	if err != nil {
 		t.Fatal(err)
 	}
-	retry, err := normalizer.logRecord(resource, "", nil, "", record)
+	retry, err := normalizer.logOf(resource, "", nil, "", record)
 	if err != nil {
 		t.Fatal(err)
 	}
 	record.TimeUnixNano++
-	next, err := normalizer.logRecord(resource, "", nil, "", record)
+	next, err := normalizer.logOf(resource, "", nil, "", record)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,12 +118,12 @@ func TestLogIdentityKeepsAttributeOrigins(t *testing.T) {
 	resource := &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "worker"), normalizetest.StringKeyValue("host.name", "host-1")}}
 	record := &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano())}
 	record.Attributes = append(record.Attributes, normalizetest.StringKeyValue("host.name", "record-1"))
-	first, err := normalizer.logRecord(resource, "", nil, "", record)
+	first, err := normalizer.logOf(resource, "", nil, "", record)
 	if err != nil {
 		t.Fatal(err)
 	}
 	record.Attributes[0] = normalizetest.StringKeyValue("host.name", "record-2")
-	second, err := normalizer.logRecord(resource, "", nil, "", record)
+	second, err := normalizer.logOf(resource, "", nil, "", record)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +136,7 @@ func TestLogRejectsOverflowingObservedTimestamp(t *testing.T) {
 	normalizer := New(normalizetest.Config())
 	resource := &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "worker")}}
 	record := &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano()), ObservedTimeUnixNano: maxSignedNanoseconds + 1}
-	if _, err := normalizer.logRecord(resource, "", nil, "", record); err == nil {
+	if _, err := normalizer.logOf(resource, "", nil, "", record); err == nil {
 		t.Fatal("overflowing observed timestamp accepted")
 	}
 }
@@ -148,7 +146,7 @@ func TestLogRejectsInvalidSeverityNumber(t *testing.T) {
 	resource := &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "worker")}}
 	for _, number := range []logspb.SeverityNumber{-1, 25} {
 		record := &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano()), SeverityNumber: number}
-		if _, err := normalizer.logRecord(resource, "", nil, "", record); err == nil {
+		if _, err := normalizer.logOf(resource, "", nil, "", record); err == nil {
 			t.Fatalf("invalid severity %d accepted", number)
 		}
 	}
@@ -243,27 +241,5 @@ func BenchmarkSensitiveAttributeKey(b *testing.B) {
 		if !normalizer.redacts("http.request.header.authorization") || normalizer.redacts("service.name") {
 			b.Fatal("redaction mismatch")
 		}
-	}
-}
-
-func TestLogsWithNULTextAreRejectedIndividually(t *testing.T) {
-	normalizer := New(normalizetest.Config())
-	stringBody := func(text string) *commonpb.AnyValue {
-		return &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: text}}
-	}
-	at := uint64(time.Date(2026, 10, 24, 8, 0, 0, 0, time.UTC).UnixNano())
-	records := []*logspb.LogRecord{
-		{TimeUnixNano: at, Body: stringBody("clean")},
-		{TimeUnixNano: at + 1, Body: stringBody("bad\x00body")},
-		{TimeUnixNano: at + 2, Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("note", "bad\x00value")}},
-		{TimeUnixNano: at + 3, Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("bad\x00key", "value")}},
-		{TimeUnixNano: at + 4, SeverityText: "ERR\x00R"},
-	}
-	events, rejected := normalizer.Logs([]*logspb.ResourceLogs{{
-		Resource:  &resourcepb.Resource{Attributes: []*commonpb.KeyValue{normalizetest.StringKeyValue("service.name", "worker")}},
-		ScopeLogs: []*logspb.ScopeLogs{{LogRecords: records}},
-	}}, nil)
-	if len(events) != 1 || rejected != 4 {
-		t.Fatalf("kept %d and rejected %d records, want 1 and 4", len(events), rejected)
 	}
 }

@@ -26,6 +26,7 @@ var (
 	ErrTooManyProjects     = errors.New("project limit reached")
 	ErrIngestTokenNotFound = errors.New("ingest token not found")
 	ErrIngestTokenExists   = errors.New("ingest token name already exists")
+	ErrIngestTokenInactive = errors.New("ingest token is revoked, expired, or already replaced")
 	ErrInvalidIdentity     = errors.New("invalid identity input")
 	ErrSessionNotFound     = errors.New("session not found")
 	ErrForbiddenRoleChange = errors.New("role change not permitted")
@@ -43,6 +44,7 @@ type User struct {
 	DisplayName        string     `json:"display_name"`
 	PlatformAdmin      bool       `json:"platform_admin"`
 	MustChangePassword bool       `json:"must_change_password"`
+	MFAEnabled         bool       `json:"mfa_enabled,omitempty"`
 	DisabledAt         *time.Time `json:"disabled_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
 	LastLoginAt        *time.Time `json:"last_login_at,omitempty"`
@@ -146,9 +148,14 @@ type UserFilter struct {
 }
 
 type AuditFilter struct {
-	Before   time.Time
-	CursorID string
-	Limit    int
+	// Action matches an action or the start of one, such as "ingest_token.".
+	Action      string
+	ActorUserID string
+	From        time.Time
+	To          time.Time
+	Before      time.Time
+	CursorID    string
+	Limit       int
 }
 
 // NormalizeEmail lowercases and validates an address; it does not verify delivery.
@@ -232,6 +239,8 @@ func NormalizeCreateProjectParams(params CreateProjectParams) (CreateProjectPara
 const (
 	defaultEnvironmentName = "production"
 	maxIngestTokenLifetime = 3 * 365 * 24 * time.Hour
+	// MaxTokenOverlap bounds how long a replaced ingest token may keep working.
+	MaxTokenOverlap = 7 * 24 * time.Hour
 	// MaxOwnedProjects bounds how many projects an ordinary account may own; super administrators are not limited.
 	MaxOwnedProjects = 10
 )

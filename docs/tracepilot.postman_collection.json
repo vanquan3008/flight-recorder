@@ -66,6 +66,10 @@
       "value": ""
     },
     {
+      "key": "alertRuleId",
+      "value": ""
+    },
+    {
       "key": "memberToken",
       "value": ""
     },
@@ -80,6 +84,10 @@
     {
       "key": "runLiveStream",
       "value": "false"
+    },
+    {
+      "key": "incidentId",
+      "value": ""
     },
     {
       "key": "replayIncidentId",
@@ -307,7 +315,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.collectionVariables.set('ownerUserId', pm.response.json().user.id);"
                 ]
               }
             }
@@ -461,6 +470,66 @@
               }
             }
           ]
+        },
+        {
+          "name": "Rotate the ingest token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/projects/{{projectId}}/ingest-tokens/{{ingestTokenId}}/rotate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "projects",
+                "{{projectId}}",
+                "ingest-tokens",
+                "{{ingestTokenId}}",
+                "rotate"
+              ]
+            },
+            "description": "Issues a successor with the same name. Both work for the overlap (0 to 168 hours). The requests that follow send telemetry with the successor.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"overlap_hours\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', function () { pm.response.to.have.status(201); });",
+                  "const body = pm.response.json();",
+                  "pm.test('returns a new token once', function () { pm.expect(body.jwt).to.be.a('string').and.not.equal(pm.collectionVariables.get('ingestToken')); });",
+                  "pm.collectionVariables.set('ingestToken', body.jwt);",
+                  "pm.collectionVariables.set('ingestTokenId', body.token.id);"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -591,7 +660,7 @@
         {
           "name": "Logs: error linked to the trace",
           "request": {
-            "description": "Two identical error logs one nanosecond apart must remain distinct; retrying the same records must keep their IDs. Severity number 20 belongs to ERROR, while raw exporter text Error is preserved. ACK waits for ClickHouse flush and the PostgreSQL incident/outbox transaction of the error logs. Legacy PostgreSQL logs must be copied with the previous release before upgrading to the release that drops that table. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable.",
+            "description": "Two identical error logs one nanosecond apart must remain distinct; retrying the same records must keep their IDs. Severity number 20 belongs to ERROR, while raw exporter text Error is preserved. ACK waits for ClickHouse flush and the PostgreSQL incident/outbox transaction of the error logs. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable.",
             "method": "POST",
             "header": [
               {
@@ -669,7 +738,7 @@
                 }
               }
             },
-            "description": "Body, exception.message and a URL carry credentials. Check them with 'Logs: secrets were masked' in folder 4. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": "Body, exception.message and a URL carry credentials. Check them with 'Logs: secrets were masked' in folder 4. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -944,6 +1013,154 @@
           ]
         },
         {
+          "name": "Logs: filter by attribute",
+          "request": {
+            "description": "attr=key=value keeps logs whose own or resource attribute has the value; attr=key!=value hides them. Repeat it up to ten times.",
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/logs?from={{fromIso}}&to={{toIso}}&attr=deployment.environment=production&attr=http.route!=/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{fromIso}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{toIso}}"
+                },
+                {
+                  "key": "attr",
+                  "value": "deployment.environment=production"
+                },
+                {
+                  "key": "attr",
+                  "value": "http.route!=/health"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Logs: histogram",
+          "request": {
+            "description": "Counts logs, errors, and warnings over time for the same filters as the list. from and to are required.",
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/logs/histogram?from={{fromIso}}&to={{toIso}}&severity=ERROR",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "logs",
+                "histogram"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{fromIso}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{toIso}}"
+                },
+                {
+                  "key": "severity",
+                  "value": "ERROR"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Logs: export as CSV",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/logs/export?from={{fromIso}}&to={{toIso}}&format=csv&limit=1000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "logs",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{fromIso}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{toIso}}"
+                },
+                {
+                  "key": "format",
+                  "value": "csv"
+                },
+                {
+                  "key": "limit",
+                  "value": "1000"
+                }
+              ]
+            },
+            "description": "Streams up to 50,000 logs. from and to, or a traceId, are required. The export is audited as logs.exported."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('is a CSV with a header row', function () { pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv'); pm.expect(pm.response.text()).to.match(/^\"occurred_at\",\"severity\",\"service\",\"body\"/); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Logs: secrets were masked",
           "request": {
             "method": "GET",
@@ -1111,7 +1328,161 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+                  "const newest = pm.response.json().data[0];",
+                  "pm.test('the failed trace opened an incident', function () { pm.expect(newest).to.be.an('object'); });",
+                  "if (newest) { pm.collectionVariables.set('incidentId', newest.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Incident: assign it to me",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/incidents/{{incidentId}}/assignee",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "incidents",
+                "{{incidentId}}",
+                "assignee"
+              ]
+            },
+            "description": "The assignee must be an active member. An empty user_id removes the owner.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{ownerUserId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('has an owner', function () { pm.expect(pm.response.json().assignee.id).to.equal(pm.collectionVariables.get('ownerUserId')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Incident: add a note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/incidents/{{incidentId}}/notes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "incidents",
+                "{{incidentId}}",
+                "notes"
+              ]
+            },
+            "description": "1 to 4,000 characters. Notes cannot be edited.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Checked the provider status page.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', function () { pm.response.to.have.status(201); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Incident: notes and changes of owner",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/incidents/{{incidentId}}/activity",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "incidents",
+                "{{incidentId}}",
+                "activity"
+              ]
+            },
+            "description": "Newest first."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('lists the note, then the assignment', function () { pm.expect(pm.response.json().data.map(function (e) { return e.kind; })).to.eql(['note', 'assigned']); });"
                 ]
               }
             }
@@ -1294,7 +1665,7 @@
                 }
               }
             },
-            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1341,7 +1712,7 @@
                 }
               }
             },
-            "description": "A token for the console is not accepted as a telemetry credential. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": "A token for the console is not accepted as a telemetry credential. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1495,7 +1866,7 @@
                 }
               }
             },
-            "description": "5 MiB, above the default 4 MiB ingestion.max_request_bytes. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": "5 MiB, above the default 4 MiB ingestion.max_request_bytes. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1551,7 +1922,7 @@
                 }
               }
             },
-            "description": "Run only this request, 65 iterations, no delay. After 60 failures from one address OTLP answers 429 without touching the database. WARNING: the whole address is blocked for the next minute, valid keys included. Wait one minute before the other folders. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": "Run only this request, 65 iterations, no delay. After 60 failures from one address OTLP answers 429 without touching the database. WARNING: the whole address is blocked for the next minute, valid keys included. Wait one minute before the other folders. Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1640,7 +2011,7 @@
                 }
               }
             },
-            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Oversized records produce OTLP partial success. Temporary project/global admission failures remain retryable."
+            "description": " Log bodies default to a separate 64 KiB serialized JSON limit; attribute values remain limited to 4 KiB. Logs and spans over a limit are stored cut, ending in …[truncated], with the attributes left out counted; metric points over a limit produce OTLP partial success. Temporary project/global admission failures remain retryable."
           },
           "event": [
             {
@@ -1812,7 +2183,7 @@
               }
             ],
             "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/retention",
-            "description": "Reads the override and the system default. A null retention_days inherits the default."
+            "description": "Reads the override and the system default. The policy is retention_days plus retention_hours. A null retention_days inherits the default."
           }
         },
         {
@@ -1830,10 +2201,10 @@
               }
             ],
             "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/retention",
-            "description": "An owner sets the retention period for logs, traces, and metrics in the project. Use null to inherit the system default. Shortening retention deletes older data at the next cleanup.",
+            "description": "An owner sets the retention period for logs, traces, and metrics in the project. The period is retention_days plus retention_hours (0 to 23), at least one hour in all. Use null days to inherit the system default. Shortening retention deletes older data at the next cleanup.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"retention_days\": 30\n}",
+              "raw": "{\n  \"retention_days\": 30,\n  \"retention_hours\": 0\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1841,6 +2212,160 @@
               }
             }
           }
+        },
+        {
+          "name": "Preview an alert rule on the last day",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/alert-rules/preview",
+            "description": "Replays the rule over the last 24 hours and stores nothing. metric is error_rate (threshold in percent), latency_p95 (milliseconds), or no_data (needs a service).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"High error rate\",\n  \"service\": \"\",\n  \"metric\": \"error_rate\",\n  \"threshold\": 5,\n  \"window_minutes\": 5,\n  \"for_minutes\": 2,\n  \"min_requests\": 20,\n  \"severity\": \"ERROR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create an alert rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/alert-rules",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"High error rate\",\n  \"service\": \"\",\n  \"metric\": \"error_rate\",\n  \"threshold\": 5,\n  \"window_minutes\": 5,\n  \"for_minutes\": 2,\n  \"min_requests\": 20,\n  \"severity\": \"ERROR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('alertRuleId', pm.response.json().id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List alert rules with their alerts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/alert-rules"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Snooze the alert rule for an hour",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/alert-rules/{{alertRuleId}}/snooze",
+            "description": "0 ends the snooze; the longest is 10080 minutes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"minutes\": 60\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Add an environment",
@@ -1960,6 +2485,57 @@
                   "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
                   "pm.collectionVariables.set('accessToken', pm.response.json().access_token);",
                   "pm.test('a new access token', function () { pm.expect(pm.response.json().access_token).to.be.a('string').and.not.empty; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Two-step setup needs the password again -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/mfa/setup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "mfa",
+                "setup"
+              ]
+            },
+            "description": "Setting up two-step sign-in takes the password again, so an open session alone cannot change how the account signs in. With the right password it returns a secret once; POST /auth/mfa/enable with a code from the authenticator app then turns it on and returns the recovery codes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"not-the-password-at-all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 401', function () { pm.response.to.have.status(401); });",
+                  "pm.test('says the password is wrong', function () { pm.expect(pm.response.json().error.code).to.equal('INVALID_CREDENTIALS'); });"
                 ]
               }
             }
@@ -2385,6 +2961,75 @@
           ]
         },
         {
+          "name": "A user cannot create alert rules -> 403",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{memberToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/alert-rules",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"High error rate\",\n  \"service\": \"\",\n  \"metric\": \"error_rate\",\n  \"threshold\": 5,\n  \"window_minutes\": 5,\n  \"for_minutes\": 2,\n  \"min_requests\": 20,\n  \"severity\": \"ERROR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 403', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete the alert rule -> 204",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/alert-rules/{{alertRuleId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 204', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "List members (owner)",
           "request": {
             "method": "GET",
@@ -2503,6 +3148,98 @@
                   "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
                   "pm.test('records who changed access', function () { const actions = pm.response.json().data.map(function (e) { return e.action; }); pm.expect(actions).to.include.members(['member.added', 'project.created', 'ingest_token.created']); });",
                   "pm.test('records where each API change came from', function () { pm.response.json().data.forEach(function (e) { pm.expect(e.request_id).to.be.a('string').and.not.empty; pm.expect(e.client_ip).to.be.a('string').and.not.empty; }); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audit log: exports only",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/audit-events?action=logs.exported",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "audit-events"
+              ],
+              "query": [
+                {
+                  "key": "action",
+                  "value": "logs.exported"
+                }
+              ]
+            },
+            "description": "Filters by an action prefix, an actor, and a time range."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('records who took data out', function () { pm.expect(pm.response.json().data[0].action).to.equal('logs.exported'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audit log: export",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/audit-events/export?action=member.",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "audit-events",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "action",
+                  "value": "member."
+                }
+              ]
+            },
+            "description": "Newline-delimited JSON unless format=csv. The export is itself audited first."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
                 ]
               }
             }

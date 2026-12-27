@@ -26,7 +26,7 @@ type Backend interface {
 
 type RetentionBackend interface {
 	GetProjectRetention(ctx context.Context, projectID string) (*int32, error)
-	UpdateProjectRetention(ctx context.Context, projectID string, days *int32, actor auth.Actor) error
+	UpdateProjectRetention(ctx context.Context, projectID string, hours *int32, actor auth.Actor) error
 }
 
 // Cache is the router's project and environment cache, cleared when a project changes.
@@ -172,12 +172,15 @@ func (handler *Handler) createEnvironment(responseWriter http.ResponseWriter, re
 	render.WriteJSON(responseWriter, http.StatusCreated, environmentResponse{Environment: environment})
 }
 
+// projectRetentionRequest adds the hours to the days, so 3 and 12 keep telemetry for three and a half days.
 type projectRetentionRequest struct {
-	Days *int32 `json:"retention_days"`
+	Days  *int32 `json:"retention_days"`
+	Hours int32  `json:"retention_hours"`
 }
 
 type projectRetentionResponse struct {
 	Days              *int32 `json:"retention_days"`
+	Hours             int32  `json:"retention_hours"`
 	DefaultAgeSeconds int64  `json:"default_age_seconds"`
 	MaxDays           int64  `json:"max_days"`
 }
@@ -186,9 +189,9 @@ func (handler *Handler) getRetention(responseWriter http.ResponseWriter, request
 	if !api.RequireProject(responseWriter, principal) {
 		return
 	}
-	days, err := handler.retention.GetProjectRetention(request.Context(), principal.ProjectID)
+	hours, err := handler.retention.GetProjectRetention(request.Context(), principal.ProjectID)
 	if !handler.errors.Identity(responseWriter, request, "read project retention", err) {
-		handler.writeRetention(responseWriter, days)
+		handler.writeRetention(responseWriter, hours)
 	}
 }
 
@@ -202,19 +205,30 @@ func (handler *Handler) updateRetention(responseWriter http.ResponseWriter, requ
 	if !api.DecodeBody(responseWriter, request, &payload) {
 		return
 	}
-	if days := payload.Days; days != nil && (*days < 1 || int64(*days) > telemetry.MaxRetentionDays) {
-		render.WriteAPIError(responseWriter, http.StatusBadRequest, "INVALID_REQUEST", "retention_days must be a positive supported number of days or null to inherit the default")
+	total, valid := payload.total()
+	if !valid {
+		render.WriteAPIError(responseWriter, http.StatusBadRequest, "INVALID_REQUEST", "retention_days and retention_hours (0 to 23) must add up to a supported period of at least one hour, or retention_days must be null to inherit the default")
 		return
 	}
-	if err := handler.retention.UpdateProjectRetention(request.Context(), principal.ProjectID, payload.Days, principal.Actor()); !handler.errors.Identity(responseWriter, request, "update project retention", err) {
-		handler.writeRetention(responseWriter, payload.Days)
+	if err := handler.retention.UpdateProjectRetention(request.Context(), principal.ProjectID, total, principal.Actor()); !handler.errors.Identity(responseWriter, request, "update project retention", err) {
+		handler.writeRetention(responseWriter, total)
 	}
 }
 
-func (handler *Handler) writeRetention(responseWriter http.ResponseWriter, days *int32) {
+// total returns the policy in hours, or nil to inherit the default.
+func (payload projectRetentionRequest) total() (*int32, bool) {
+	if payload.Days == nil {
+		return nil, payload.Hours == 0
+	}
+	total, valid := telemetry.RetentionHours(*payload.Days, payload.Hours)
+	return &total, valid
+}
+
+func (handler *Handler) writeRetention(responseWriter http.ResponseWriter, total *int32) {
+	days, hours := telemetry.SplitRetention(total)
 	defaultSeconds := int64(handler.defaultRetention / time.Second)
 	if handler.defaultRetention > 0 {
 		defaultSeconds = max(1, defaultSeconds)
 	}
-	render.WriteJSON(responseWriter, http.StatusOK, projectRetentionResponse{Days: days, DefaultAgeSeconds: defaultSeconds, MaxDays: telemetry.MaxRetentionDays})
+	render.WriteJSON(responseWriter, http.StatusOK, projectRetentionResponse{Days: days, Hours: hours, DefaultAgeSeconds: defaultSeconds, MaxDays: telemetry.MaxRetentionDays})
 }

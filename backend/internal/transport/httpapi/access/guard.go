@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/admission"
@@ -19,6 +20,11 @@ import (
 const (
 	// signInSlots bounds concurrent sign-ins, which have their own pool.
 	signInSlots = 16
+	// exportSlots bounds concurrent exports in one process, so they never crowd out searches. One project
+	// takes at most half of them, and one person one.
+	exportSlots = 4
+	// exportTimeout bounds a whole export.
+	exportTimeout = 5 * time.Minute
 	// gateWait is how long a request waits for a free slot before it is refused.
 	// It absorbs a burst without letting a backlog grow.
 	gateWait = 500 * time.Millisecond
@@ -51,6 +57,8 @@ type Config struct {
 	MaxConcurrentLogQueries      int
 	MaxConcurrentMetadataQueries int
 	RequestTimeout               time.Duration
+	// RequireMFA is auth.RequireMFAOff, RequireMFAAdmins or RequireMFAAll.
+	RequireMFA string
 }
 
 // Guard admits API requests. It owns the short-lived project and environment caches and the
@@ -74,7 +82,10 @@ type Guard struct {
 	streamAuth     gate
 	logQueries     gate
 	signIns        gate
+	exports        gate
+	exporting      sync.Map // user ID -> struct{}: who has an export running
 	requestTimeout time.Duration
+	requireMFA     string
 }
 
 // gate is a bounded pool of slots. Log reads and sign-ins have their own, so they never wait behind
@@ -110,7 +121,28 @@ func New(configuration Config, store Store, logger *slog.Logger, registry *metri
 		streamAuth:     newGate("stream_auth", 4),
 		logQueries:     newGate("logs", configuration.MaxConcurrentLogQueries),
 		signIns:        newGate("auth", signInSlots),
+		exports:        newGate("export", exportSlots),
 		requestTimeout: configuration.RequestTimeout,
+		requireMFA:     configuration.RequireMFA,
+	}
+}
+
+// oneExportEach lets a person run one export at a time, so nobody holds every slot for the five minutes
+// an export may take. It also refuses what cannot carry an export safely: HEAD, which matches the route
+// and would run every query for no body, and HTTP/1.0, where a download cut short looks complete.
+func (guard *Guard) oneExportEach(handle api.Handler) api.Handler {
+	return func(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
+		if request.Method != http.MethodGet || !request.ProtoAtLeast(1, 1) {
+			render.WriteAPIError(responseWriter, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "an export is a GET over HTTP/1.1 or later")
+			return
+		}
+		if _, running := guard.exporting.LoadOrStore(principal.UserID, struct{}{}); running {
+			responseWriter.Header().Set("Retry-After", "10")
+			render.WriteAPIError(responseWriter, http.StatusTooManyRequests, "EXPORT_RUNNING", "an export of yours is still running; wait for it to finish")
+			return
+		}
+		defer guard.exporting.Delete(principal.UserID)
+		handle(responseWriter, request, principal)
 	}
 }
 
@@ -125,19 +157,21 @@ func (guard *Guard) Admit(route api.Route) http.HandlerFunc {
 		return guard.public(route.Handler)
 	case route.Streaming:
 		return guard.streaming(route.Scope, route.Handler)
+	case route.Export:
+		return guard.scoped(route.Scope, guard.exports, exportTimeout, guard.oneExportEach(route.Handler))
 	case route.LogQuery:
-		return guard.scoped(route.Scope, guard.logQueries, route.Handler)
+		return guard.scoped(route.Scope, guard.logQueries, guard.requestTimeout, route.Handler)
 	case route.TelemetryQuery:
-		return guard.scoped(route.Scope, guard.queries, route.Handler)
+		return guard.scoped(route.Scope, guard.queries, guard.requestTimeout, route.Handler)
 	default:
-		return guard.scoped(route.Scope, guard.metadata, route.Handler)
+		return guard.scoped(route.Scope, guard.metadata, guard.requestTimeout, route.Handler)
 	}
 }
 
-func (guard *Guard) scoped(scope string, pool gate, handle api.Handler) http.HandlerFunc {
+func (guard *Guard) scoped(scope string, pool gate, timeout time.Duration, handle api.Handler) http.HandlerFunc {
 	return func(responseWriter http.ResponseWriter, request *http.Request) {
 		// 1. Bound total request lifetime before database-backed authentication
-		queryContext, cancel := context.WithTimeout(request.Context(), guard.requestTimeout)
+		queryContext, cancel := context.WithTimeout(request.Context(), timeout)
 		defer cancel()
 		request = request.WithContext(queryContext)
 

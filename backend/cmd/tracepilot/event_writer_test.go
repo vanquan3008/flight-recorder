@@ -97,3 +97,19 @@ func TestEventWriterSkipsFailureWritesForAHealthyBatch(t *testing.T) {
 		t.Fatalf("calls = %v, want only the log write", log.calls)
 	}
 }
+
+func TestEventWriterSharesSignalSlotsAcrossScopes(t *testing.T) {
+	log := &writeLog{}
+	writer := eventWriter{telemetry: log, incidents: log, writeSlots: make(chan struct{}, 2)}
+	writer.writeSlots <- struct{}{}
+	writer.writeSlots <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := writer.StoreEvents(ctx, config.IngestionConfig{}, writerBatch()); !errors.Is(err, context.Canceled) || len(log.calls) != 0 {
+		t.Fatalf("exhausted slots: calls=%v, error=%v", log.calls, err)
+	}
+	<-writer.writeSlots
+	if err := writer.StoreEvents(context.Background(), config.IngestionConfig{}, writerBatch()); err != nil || len(writer.writeSlots) != 1 {
+		t.Fatalf("available slot: used=%d, error=%v", len(writer.writeSlots), err)
+	}
+}

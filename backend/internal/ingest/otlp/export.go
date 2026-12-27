@@ -43,7 +43,7 @@ func (receiver *Receiver) exportLogs(ctx context.Context, request *collectorlogs
 	if rejected+invalid > 0 {
 		response.PartialSuccess = &collectorlogspb.ExportLogsPartialSuccess{
 			RejectedLogRecords: int64(rejected + invalid),
-			ErrorMessage:       rejectionMessage("log records", invalid) + fmt.Sprintf("; body_limit=%d, record_limit=%d, validation=%d", reasons["body_limit"], reasons["record_limit"], reasons["validation"]),
+			ErrorMessage:       rejectionMessage("log records", invalid) + fmt.Sprintf("; record_limit=%d, validation=%d", reasons["record_limit"], reasons["validation"]),
 		}
 	}
 	return response, nil

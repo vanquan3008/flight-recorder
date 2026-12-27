@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
+	"github.com/vanquan3008/tracepilot/internal/query"
 	"github.com/vanquan3008/tracepilot/internal/storage/clickhouse/client"
 )
 
@@ -84,13 +85,13 @@ func metricPoint(point telemetry.MetricDataPoint) (storedMetricPoint, error) {
 	if row.HistBuckets, err = histogramBuckets(point.HistBuckets); err != nil {
 		return row, err
 	}
-	if row.Attributes, err = client.AttributeMap(point.Attributes); err != nil {
+	if row.Attributes, err = query.AttributeText(point.Attributes); err != nil {
 		return row, err
 	}
-	if row.ResourceAttributes, err = client.AttributeMap(point.ResourceAttributes); err != nil {
+	if row.ResourceAttributes, err = query.AttributeText(point.ResourceAttributes); err != nil {
 		return row, err
 	}
-	if row.ScopeAttributes, err = client.AttributeMap(point.ScopeAttributes); err != nil {
+	if row.ScopeAttributes, err = query.AttributeText(point.ScopeAttributes); err != nil {
 		return row, err
 	}
 	row.Exemplars, err = client.JSONArray(point.Exemplars)

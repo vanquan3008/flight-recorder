@@ -61,7 +61,7 @@ var parameterComponents = map[string]func() map[string]any{
 		return queryParameter("status", "OK for traces without a failed span, ERROR for traces with one. A span fails with an ERROR status or an HTTP 5xx response.",
 			map[string]any{"type": "string", "enum": []string{"OK", "ERROR"}})
 	},
-	"Attribute": func() map[string]any {
+	"TraceAttribute": func() map[string]any {
 		return queryParameter("attribute", "key=value a matching span must carry, as a span or resource attribute. Repeat for up to 5; all must match.",
 			map[string]any{"type": "array", "maxItems": 5, "items": map[string]any{"type": "string", "example": "http.route=/checkout"}})
 	},
@@ -76,6 +76,10 @@ var parameterComponents = map[string]func() map[string]any{
 	"Search": func() map[string]any {
 		return queryParameter("search", "Text to find in the log body.", stringSchema())
 	},
+	"Attribute": func() map[string]any {
+		return queryParameter("attr", "Log or resource attribute as key=value, or key!=value to exclude the value. Repeat it to combine up to 10 filters; a log must match them all.",
+			map[string]any{"type": "array", "maxItems": 10, "items": map[string]any{"type": "string", "example": "http.route=/checkout"}})
+	},
 	"Metric": func() map[string]any { return queryParameter("metric", "Metric name.", stringSchema()) },
 	"Endpoint": func() map[string]any {
 		return queryParameter("endpoint", "HTTP endpoint (method and route).", stringSchema())
@@ -85,6 +89,21 @@ var parameterComponents = map[string]func() map[string]any{
 	},
 	"MaxDuration": func() map[string]any {
 		return queryParameter("maxDuration", "Longest span duration, for example 5s.", map[string]any{"type": "string", "example": "5s"})
+	},
+	"Assignee": func() map[string]any {
+		return queryParameter("assignee", "me, none, or the ID of the user who owns the incident.", stringSchema())
+	},
+	"ExportLimit": func() map[string]any {
+		return queryParameter("limit", "Most rows to export. A file with exactly this many rows may be cut short.", map[string]any{"type": "integer", "minimum": 1, "maximum": 50000, "default": 10000})
+	},
+	"ExportFormat": func() map[string]any {
+		return queryParameter("format", "File format.", map[string]any{"type": "string", "enum": []string{"ndjson", "csv"}, "default": "ndjson"})
+	},
+	"AuditAction": func() map[string]any {
+		return queryParameter("action", "Action, or the start of one: session. matches every sign-in entry.", map[string]any{"type": "string", "example": "ingest_token."})
+	},
+	"AuditActor": func() map[string]any {
+		return queryParameter("actor", "ID of the user who acted.", map[string]any{"type": "string", "format": "uuid"})
 	},
 	"ProjectHeader": func() map[string]any {
 		return map[string]any{"name": HeaderProjectID, "in": "header", "required": true, "description": "Project ID or slug the request reads or changes.", "schema": stringSchema()}

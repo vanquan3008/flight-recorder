@@ -21,7 +21,7 @@ export function IncidentAnalysisPanels({ incidentID }: { incidentID: string }) {
   const [relationshipPage, setRelationshipPage] = useState(0);
   const evidenceRef = useRef<HTMLElement>(null);
   const selected = useMemo(() => new Set(selectedIDs), [selectedIDs]);
-  const evidence = query.data?.evidence ?? [];
+  const evidence = useMemo(() => query.data?.evidence ?? [], [query.data]);
   const filtered = useMemo(() => {
     const text = search.trim().toLowerCase();
     return evidence.filter((item) => (!selected.size || selected.has(item.id)) && (!text || `${item.id} ${item.metric_name} ${item.entity_id} ${item.series_id ?? ""} ${item.summary}`.toLowerCase().includes(text)));
@@ -74,11 +74,13 @@ export function IncidentAnalysisPanels({ incidentID }: { incidentID: string }) {
 
 function EvidenceCard({ item }: { item: IncidentEvidence }) {
   const factor = item.baseline_value > 0 && item.observed_value >= 0 ? item.observed_value / item.baseline_value : undefined;
+  // An alert rule compares with the threshold someone set, not with a measured baseline.
+  const limit = item.signal_type === "alert" ? "Threshold" : "Baseline";
   return <article className="evidence-card min-w-0 rounded-xl border border-line-soft bg-surface-sunken/30 p-4">
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><span className="rounded bg-neutral-bg px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-muted uppercase">{item.signal_type}</span><span className="inline-flex items-center gap-1 text-[10px] text-warn-fg">{item.direction === "increase" ? <ArrowUpRight size={12} /> : item.direction === "decrease" ? <ArrowDownRight size={12} /> : null}{item.direction}</span></div>
     <h3 className="m-0 break-words font-mono text-xs font-semibold">{item.metric_name}</h3><p className="mt-1 break-words text-[11px] text-muted">{item.entity_id}</p>
-    <dl className="my-3 grid grid-cols-2 gap-3 rounded-lg border border-line-soft bg-surface-solid p-3"><div><dt className="mb-1 text-[10px] text-muted">Observed</dt><dd className="m-0 break-all font-mono text-sm font-semibold" title={String(item.observed_value)}>{number(item.observed_value)}</dd></div><div><dt className="mb-1 text-[10px] text-muted">Baseline</dt><dd className="m-0 break-all font-mono text-sm" title={String(item.baseline_value)}>{number(item.baseline_value)}</dd></div></dl>
-    {factor !== undefined && Number.isFinite(factor) && <p className="mb-3 text-[11px] text-muted"><strong className="font-semibold text-text">{factor.toLocaleString("en", { maximumSignificantDigits: 3 })}×</strong> baseline</p>}
+    <dl className="my-3 grid grid-cols-2 gap-3 rounded-lg border border-line-soft bg-surface-solid p-3"><div><dt className="mb-1 text-[10px] text-muted">Observed</dt><dd className="m-0 break-all font-mono text-sm font-semibold" title={String(item.observed_value)}>{number(item.observed_value)}</dd></div><div><dt className="mb-1 text-[10px] text-muted">{limit}</dt><dd className="m-0 break-all font-mono text-sm" title={String(item.baseline_value)}>{number(item.baseline_value)}</dd></div></dl>
+    {factor !== undefined && Number.isFinite(factor) && <p className="mb-3 text-[11px] text-muted"><strong className="font-semibold text-text">{factor.toLocaleString("en", { maximumSignificantDigits: 3 })}×</strong> {limit.toLowerCase()}</p>}
     <details className="text-[11px] text-muted"><summary className="cursor-pointer font-medium">Signal details &amp; trace links</summary><div className="mt-3 space-y-2">
       <p className="break-words leading-relaxed">{item.summary}</p>
       <div className="flex items-center justify-between gap-2"><span className="break-all font-mono text-[10px]">ID: {item.id}</span><CopyButton value={item.id} label="Copy evidence ID" /></div>

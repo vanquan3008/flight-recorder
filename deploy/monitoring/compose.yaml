@@ -1,0 +1,48 @@
+# Watches TracePilot from outside. Create metrics-token and webhook-url beside this file first (README: Monitor TracePilot).
+name: tracepilot-monitoring
+
+x-common: &common
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  prometheus:
+    <<: *common
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.5.0}
+    command: ["--config.file=/etc/prometheus/prometheus.yaml", "--config.expand-env", "--storage.tsdb.retention.time=30d"]
+    environment:
+      TRACEPILOT_TARGET: ${TRACEPILOT_TARGET:?set TRACEPILOT_TARGET, for example tracepilot.internal:8080}
+    volumes:
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - ./alerts.yaml:/etc/prometheus/alerts.yaml:ro
+      - ./metrics-token:/etc/prometheus/metrics-token:ro
+      - prometheus:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+  alertmanager:
+    <<: *common
+    image: ${ALERTMANAGER_IMAGE:-prom/alertmanager:v0.28.1}
+    command: ["--config.file=/etc/alertmanager/alertmanager.yaml"]
+    volumes:
+      - ./alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro
+      - ./webhook-url:/etc/alertmanager/webhook-url:ro
+    ports: ["127.0.0.1:9093:9093"]
+  grafana:
+    <<: *common
+    image: ${GRAFANA_IMAGE:-grafana/grafana:12.1.0}
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning.yaml:/etc/grafana/provisioning/datasources/tracepilot.yaml:ro
+      - ./grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/tracepilot.yaml:ro
+      - ./grafana/tracepilot.json:/var/lib/grafana/dashboards/tracepilot.json:ro
+      - grafana:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+
+volumes:
+  prometheus:
+  grafana:

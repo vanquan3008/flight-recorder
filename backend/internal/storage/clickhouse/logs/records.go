@@ -94,12 +94,12 @@ func eventLog(event telemetry.Event) (storedLog, error) {
 		}
 		row.BodyIsJSON = true
 	}
-	if row.ResourceAttributes, err = client.AttributeMap(event.ResourceAttributes); err != nil {
+	if row.ResourceAttributes, err = query.AttributeText(event.ResourceAttributes); err != nil {
 		return row, err
 	}
-	if row.ScopeAttributes, err = client.AttributeMap(event.ScopeAttributes); err != nil {
+	if row.ScopeAttributes, err = query.AttributeText(event.ScopeAttributes); err != nil {
 		return row, err
 	}
-	row.Attributes, err = client.AttributeMap(event.RecordAttributes)
+	row.Attributes, err = query.AttributeText(event.RecordAttributes)
 	return row, err
 }
