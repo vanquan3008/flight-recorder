@@ -31,8 +31,6 @@ func DecodeBody(responseWriter http.ResponseWriter, request *http.Request, paylo
 	return false
 }
 
-var errInvalidActor = errors.New("actor must be a user ID")
-
 // Errors writes the error responses that need the server's logger.
 type Errors struct {
 	Logger *slog.Logger

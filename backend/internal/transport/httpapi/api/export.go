@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vanquan3008/tracepilot/internal/auth"
 )
 
 const (
@@ -25,6 +27,11 @@ const (
 	// maxAuditText is how much of a filter value an audit entry keeps.
 	maxAuditText = 120
 )
+
+// ExportRecorder records in the audit trail that somebody took data out of the system.
+type ExportRecorder interface {
+	RecordExport(ctx context.Context, projectID string, actor auth.Actor, kind string, detail map[string]any) error
+}
 
 // ExportParameters are the OpenAPI names of the query parameters every export reads.
 var ExportParameters = []string{"ExportLimit", "ExportFormat"}

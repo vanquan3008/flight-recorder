@@ -12,6 +12,7 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/api"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/alerts"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/analysis"
+	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/audit"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/incidents"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/ingesttokens"
 	"github.com/vanquan3008/tracepilot/internal/transport/httpapi/features/issues"
@@ -32,6 +33,7 @@ type Backends struct {
 	Access           access.Store
 	Session          session.Backend
 	Users            users.Backend
+	Audit            audit.Backend
 	Projects         projects.Backend
 	ProjectRetention projects.RetentionBackend
 	Members          members.Backend
@@ -89,6 +91,7 @@ func (server *Server) featureRoutes(configuration config.Config, dependencies De
 			RequireMFA:      configuration.Auth.RequireMFA,
 		}, backends.Session, server.rateLimiter, logger),
 		projects.New(backends.Projects, backends.ProjectRetention, combinedProjectCache{guard: server.guard, scopes: dependencies.ScopeInvalidator}, configuration.Storage.Retention.MaxAge, logger),
+		audit.New(backends.Audit, logger),
 		members.New(backends.Members, server.guard, logger),
 		ingesttokens.New(backends.IngestTokens, []byte(configuration.Auth.EffectiveIngestJWTSecret()), dependencies.TokenInvalidator, logger).
 			WithIssuerAudience(configuration.Auth.EffectiveIssuer(), configuration.Auth.EffectiveAudience()),

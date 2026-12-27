@@ -107,7 +107,7 @@ func (server *app) wire(ctx context.Context, selfMetrics *metrics.Registry) erro
 			namedReadyComponent{name: "OTLP listener", reporter: otlpServer},
 		),
 		Backends: httpapi.Backends{
-			Access: database, Session: database, Users: database, Projects: database,
+			Access: database, Session: database, Users: database, Audit: database, Projects: database,
 			ProjectRetention: policies, Members: database, IngestTokens: database,
 			Traces: queries, Logs: queries, Services: queries, Insights: queries, Performance: queries,
 			Incidents: database, IncidentTimeline: queries, IncidentAnalysis: queries, Webhooks: database,

@@ -23,7 +23,7 @@ type linkedTimeline struct{ database *postgres.Database }
 
 func postgresBackends(database *postgres.Database) httpapi.Backends {
 	return httpapi.Backends{
-		Access: database, Session: database, Users: database, Projects: database, ProjectRetention: database,
+		Access: database, Session: database, Users: database, Audit: database, Projects: database, ProjectRetention: database,
 		Members: database, IngestTokens: database, Incidents: database, Webhooks: database,
 		IncidentTimeline: linkedTimeline{database},
 		Traces:           emptyTelemetry{}, Logs: emptyTelemetry{}, Services: emptyTelemetry{},

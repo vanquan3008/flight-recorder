@@ -1,4 +1,4 @@
-// Package members serves who belongs to a project, with which role, and the project's audit trail.
+// Package members manages project membership and roles.
 package members
 
 import (
@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
@@ -16,13 +15,11 @@ import (
 )
 
 type Backend interface {
-	api.ExportRecorder
 	GetUserByEmail(context.Context, string) (auth.User, error)
 	ListMembers(context.Context, string) ([]auth.Member, error)
 	AddMember(ctx context.Context, projectID, userID, role string, actor auth.Actor) error
 	ChangeMemberRole(ctx context.Context, projectID, userID, role string, actor auth.Actor, allowed func(current string) bool) error
 	RemoveMember(ctx context.Context, projectID, userID string, actor auth.Actor, allowed func(current string) bool) error
-	ListAuditEvents(context.Context, string, auth.AuditFilter) ([]auth.AuditEvent, error)
 }
 
 // RoleCache is the router's role cache, cleared when a membership changes.
@@ -42,12 +39,30 @@ func New(backend Backend, roles RoleCache, logger *slog.Logger) *Handler {
 
 func (handler *Handler) Routes() []api.Route {
 	return []api.Route{
-		{Path: "/api/v1/projects/{projectID}/members", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"projects", "members"}, OperationID: "listProjectMembers", Handler: handler.list, Response: openapi.List[auth.Member]()},
-		{Path: "/api/v1/projects/{projectID}/members", Method: http.MethodPost, Scope: auth.ScopeAdmin, Tags: []string{"projects", "members"}, OperationID: "addProjectMember", RequestBody: true, Handler: handler.add, Request: openapi.TypeOf[addMemberRequest](), Response: openapi.Object[auth.Member]()},
-		{Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodPatch, Scope: auth.ScopeAdmin, Tags: []string{"projects", "members"}, OperationID: "changeProjectMemberRole", RequestBody: true, SuccessStatus: http.StatusOK, Handler: handler.changeRole, Request: openapi.TypeOf[changeMemberRoleRequest](), Response: openapi.Object[memberRoleResponse]()},
-		{Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodDelete, Scope: auth.ScopeWrite, Tags: []string{"projects", "members"}, OperationID: "removeProjectMember", Handler: handler.remove, Response: openapi.Empty()},
-		{Path: "/api/v1/audit-events", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"audit"}, OperationID: "listAuditEvents", Query: slices.Concat([]string{"Limit", "Cursor"}, api.AuditParameters), Handler: handler.listAuditEvents, Response: openapi.Page[auth.AuditEvent]()},
-		{Path: "/api/v1/audit-events/export", Method: http.MethodGet, Scope: auth.ScopeAdmin, Tags: []string{"audit"}, OperationID: "exportAuditEvents", Query: slices.Concat(api.ExportParameters, api.AuditParameters), Handler: handler.exportAuditEvents, Response: openapi.File(), Export: true},
+		{
+			Path: "/api/v1/projects/{projectID}/members", Method: http.MethodGet, Scope: auth.ScopeAdmin,
+			Tags: []string{"projects", "members"}, OperationID: "listProjectMembers",
+			Handler: handler.list, Response: openapi.List[auth.Member](),
+		},
+		{
+			Path: "/api/v1/projects/{projectID}/members", Method: http.MethodPost, Scope: auth.ScopeAdmin,
+			Tags: []string{"projects", "members"}, OperationID: "addProjectMember",
+			RequestBody: true,
+			Handler:     handler.add,
+			Request:     openapi.TypeOf[addMemberRequest](), Response: openapi.Object[auth.Member](),
+		},
+		{
+			Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodPatch, Scope: auth.ScopeAdmin,
+			Tags: []string{"projects", "members"}, OperationID: "changeProjectMemberRole",
+			RequestBody: true, SuccessStatus: http.StatusOK,
+			Handler: handler.changeRole,
+			Request: openapi.TypeOf[changeMemberRoleRequest](), Response: openapi.Object[memberRoleResponse](),
+		},
+		{
+			Path: "/api/v1/projects/{projectID}/members/{userID}", Method: http.MethodDelete, Scope: auth.ScopeWrite,
+			Tags: []string{"projects", "members"}, OperationID: "removeProjectMember",
+			Handler: handler.remove, Response: openapi.Empty(),
+		},
 	}
 }
 
@@ -141,20 +156,6 @@ func (handler *Handler) remove(responseWriter http.ResponseWriter, request *http
 	}
 	handler.roles.ForgetRole(principal.ProjectID, userID)
 	responseWriter.WriteHeader(http.StatusNoContent)
-}
-
-func (handler *Handler) listAuditEvents(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
-	handler.errors.ListAudit(responseWriter, request, handler.audit(principal))
-}
-
-func (handler *Handler) exportAuditEvents(responseWriter http.ResponseWriter, request *http.Request, principal auth.Principal) {
-	handler.errors.ExportAudit(responseWriter, request, principal.ProjectID, principal.Actor(), handler.backend, handler.audit(principal))
-}
-
-func (handler *Handler) audit(principal auth.Principal) api.AuditReader {
-	return func(ctx context.Context, filter auth.AuditFilter) ([]auth.AuditEvent, error) {
-		return handler.backend.ListAuditEvents(ctx, principal.ProjectID, filter)
-	}
 }
 
 // allowedRole answers 400 for an unknown role and 403 for a role the caller cannot grant.
