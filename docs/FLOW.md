@@ -15,6 +15,57 @@ Sections 1–10 correspond to the numbered diagrams. Open the HTML file in a bro
 
 ## 1. Overview
 
+### Audit baseline: current write, read and live paths
+
+Reviewed on 2026-12-13 at `d680b84`. Solid arrows below describe implementation. Planned additions are in the separate target diagram; no source behavior changed during this documentation update. Follow the [27-item checklist](audit/MASTER_CHECKLIST.md#checklist-triển-khai), [query plan](audit/QUERY_SCALABILITY.md), and [interactive diagrams](diagrams.html#audit-current).
+
+```mermaid
+flowchart TB
+  SDK["SDK / Collector"] --> AUTH["OTLP auth, admission, normalize, redact"]
+  AUTH --> EQ["Event pipeline: slots + bytes + project budgets"]
+  AUTH --> MQ["Separate metrics pipeline"]
+  EQ --> WRITE["Logs and spans in parallel; each followed by failure events"]
+  WRITE --> CH[("ClickHouse: raw telemetry, failure events, index, rollup")]
+  WRITE --> PGWRITE["After CH success: incident / issue / occurrence / outbox transaction"]
+  PGWRITE --> PG[("PostgreSQL: identity and application state")]
+  MQ --> CH
+  EQ -->|"storage callback succeeds"| ACK["Request ACK after all required writes succeed"]
+  EQ -->|"persisted events only"| HUB["onPersist: process-local live hub"]
+  HUB --> SSE["Scoped SSE on the same replica"]
+  UI["React console"] --> GUARD["Account + scope lookup before handler gates"]
+  GUARD --> META["Metadata handlers"]
+  GUARD --> QUERY["Retention-aware telemetry query service"]
+  META --> PG
+  QUERY --> CH
+  SSE --> UI
+  UI --> POLL["Live logs: REST reconciliation every 5s, latest 100 matches"]
+  POLL --> QUERY
+  CH --> DET["Rollup refresh + heuristic detection under PG lease"]
+  DET --> PG
+```
+
+Only failure candidates require the PostgreSQL incident transaction; healthy logs/spans and metrics do not. There is no atomic transaction across ClickHouse and PostgreSQL (TP-016). Live logs can recover a bounded preview through shared-store polling; the SSE event itself remains local, and live incident alerts have no equivalent periodic backfill in their provider (TP-013/014). Polling does not guarantee every event between requests.
+
+### Target architecture: planned work, not deployed behavior
+
+```mermaid
+flowchart LR
+  UI["Console"] -.-> EDGE["TP-004/005: pre-auth gate + separate metadata/analytics budgets"]
+  EDGE -.-> PG[("PostgreSQL")]
+  EDGE -.-> READ["TP-006–012: budgeted queries, correct series, bounded graphs/top-N"]
+  READ -.-> CH[("ClickHouse")]
+  CH -.-> RECON["TP-016: bounded reconciliation of missing incident metadata"]
+  RECON -.-> PG
+  ING["Committed telemetry from any replica"] -.-> BUS["TP-013/014: shared fanout if required; gap/replay contract"]
+  BUS -.-> UI
+  PG -.-> REV["TP-001–003: session policy and bounded cross-replica revocation"]
+  REV -.-> EDGE
+  CH -.-> REC["TP-019/020/026: capacity, monitoring, backup and restore evidence"]
+  PG -.-> REC
+```
+
+Dashed edges are proposed work. Shared fanout is required only for a full cross-replica live-event contract; a documented bounded preview can retain REST reconciliation. Choose the contract before selecting a broker. Keep the modular monolith until measurements justify process separation.
+
 - Your application sends OTLP data over gRPC (`:4317`) or HTTP (`:4318`) with an **ingest token**.
 - The receiver authenticates and normalizes the data, then sends it to a bounded pipeline that writes
   batches by scope. ClickHouse stores every log, span, and metric point and serves every telemetry
@@ -136,14 +187,14 @@ event details from ClickHouse, and PostgreSQL keeps only administration and inci
 Envelopes are not copied, so occurrences recorded before the upgrade show only the incident's shared fields.
 `000009_audit_context` adds the request ID, client address, and user agent to `audit_events` and a
 trigger that rejects any update, so the trail is append-only.
-`000011_project_retention_hours` counts a project's retention in hours instead of days and keeps the length
-of every policy. Its down migration rounds up to whole days.
+`000011_replay_idempotency` adds a command hash to replay executions.
 `000012_alert_rules` adds `alert_rules` and `alert_states`. Its down migration deletes every rule; incidents stay.
 `000013_ingest_token_rotation` adds `last_used_at` and `replaced_by` to `ingest_tokens`, and keeps names unique only
 among tokens that have not been replaced. Its down migration renames replaced tokens, which still work until they expire.
 `000014_incident_ownership` adds the incident assignee and `incident_activity`. Its down migration deletes every note and assignment.
 `000015_backup_heartbeats` adds the table the [backup job](../deploy/backup/README.md) reports to.
 `000016_mfa` adds the two-step sign-in columns and recovery codes. Its down migration turns two-step sign-in off for everyone.
+`000017_project_retention_hours` converts retention from days to hours. Installations that already used version 11 for hourly retention keep their policies and gain the replay command hash. Rolling back rounds up to whole days.
 Review the down SQL before rollback. Recreating a dropped table does not restore its rows. The baseline has no down SQL, so a baseline rollback is
 rejected before journal or table changes. Add changes under a new ID and leave applied files intact.
 
@@ -304,8 +355,8 @@ The router enforces the **scope** declared in the route table.
 4. The `session` scope is available to signed-in users. The `platform` scope requires a super admin.
 5. Project routes take the project ID or slug from the path or `X-Project-ID` and cache it in memory for
    30 seconds. Missing and inaccessible projects both return 403 to prevent enumerating names.
-6. A super admin is an owner on every project. Other roles come from `project_members`, with a 30-second
-   memory cache invalidated on membership changes. The `user` role grants `read, write`. The `owner`
+6. A super admin is an owner on every project. Other roles come from `project_members` on each project request.
+   All replicas recheck membership after revocation. The `user` role grants `read, write`. The `owner`
    role also grants `replay, admin`. Insufficient scope returns 403.
 7. Resolve the environment from `X-Environment`, defaulting to the first environment and caching for 30
    seconds. An invalid environment returns 400.
@@ -412,6 +463,14 @@ The standard server wires both pipelines. An OTLP success acknowledges the recor
 | Receiver request slots full | 503 with `Retry-After: 1` | `Unavailable` | Resend | `tracepilot_otlp_requests_total{outcome}`. Nothing was decoded |
 | Pipeline full, storage unavailable or shutdown | 503 with `Retry-After: 1` | `Unavailable` | Retry the whole request with backoff | HTTP outcome `unavailable`, gRPC outcome `Unavailable` |
 | Client disconnects before ACK | No confirmed response | No confirmed response | Retry with the original IDs | Check the sender and stored IDs |
+
+Rejection reasons are `validation`, `body_limit`, and `record_limit` for normalizer limits, `invalid` for
+content storage refuses or a record larger than the project's queue byte budget, and `unconfigured`
+when a receiver has no metrics pipeline. Retryable counts include every normalized record in the
+failed request, because the exporter resends all of them. Counters record each attempt: a resent
+request counts its records again. A record committed by a request that still failed counts as both
+ingested and retryable. A load test therefore expects `ingested + rejected + retryable` to be at least
+the records it offered to the pipeline, and checks stored distinct IDs separately.
 
 **Reading the counters.** [Request metrics](../backend/internal/observability/metrics/ingestion.go) use the labels `transport`, `signal` and `outcome`. HTTP reports `overloaded` when the receiver refuses a request before decoding. Failures after submission share the outcome `unavailable`. gRPC reports error status names. A message rejected before reaching the gRPC handler may have no handler metric.
 
@@ -591,13 +650,31 @@ and latency distributions in each bucket for arbitrary window start times and bu
 merges the t-digest states, so p95 and p99 are approximations over individual requests rather than averages
 of per-minute percentiles.
 
-Topology joins each child span to a parent in another service that started up to one hour before the
-window, and adds edges from services to the databases, queues, and external targets they call.
+Topology joins each child span to the span that caused it in another service, up to one hour before the
+window. A parent gives a `service` edge and a span link an `async` edge. It then adds edges from services
+to the databases, queues, and external targets they call, under these rules:
+
+- A consumer span points from its queue to the service. When the parent produced to the same queue, the
+  direct edge between the two services is left out.
+- An external call answered by a stored SERVER span is left out, because the service edge shows it. A call
+  to a name that is itself a service becomes a service edge.
+- Errors follow the same `request_failed` rule as Performance.
+- A service's request count, errors, and latency come from its own SERVER, CONSUMER, and root spans. A
+  dependency's come from the calls made to it. The console marks a node red for these errors, not for
+  those of the nodes it calls.
+
+Incident analysis also reads the edges these rules leave out, so stored evidence that names them still matches.
+The console filters by name and by errors in the browser, without another query.
+
 Topology, service dependency counts, and telemetry quality apply the retention cutoff to both sides
 of the parent join.
 Services without edges still appear as nodes. Trace lists choose their page from matching spans before
 summarizing those traces within an hour of the matching window. Both steps respect the project's
-retention cutoff. Trace pages use `tracepilot_trace_index` to bound the span read to the trace's own
+retention cutoff. Service, operation, and `attribute=key=value` filters (span or resource attributes,
+up to five) apply to one matching span. Duration and status test the whole trace, so they summarize every
+match before choosing the page. A trace is `ERROR` when any span failed: an ERROR status or an HTTP 5xx
+response, the rule Performance and topology count errors by. A trace with only unset statuses is `OK`. The
+summary names the root span's service and operation. Trace pages use `tracepilot_trace_index` to bound the span read to the trace's own
 time range. The backend reads one ClickHouse row at a time and emits a cursor when another span
 would cross the page budget. A single large span can still form its own page. Incident analysis reads its
 evidence from PostgreSQL and the dependencies ClickHouse observed during that evidence window.
@@ -834,8 +911,8 @@ text. SSE also includes `severity_number`.
   when the hub stops. Streams use a separate limit of 256 concurrent connections and a five-second write
   deadline per frame. Each project may open at most 128 of the 256 streams. Streams bypass the bounded query gate. Live log payloads use the complete REST log contract. A full subscriber queue replaces an event with a gap notification and increments tracepilot_live_dropped_events_total.
 - **Stream authorization and recovery.** The stream ends when the JWT expires. Every 15 seconds, it
-  checks the account and membership directly in PostgreSQL with a two-second deadline and bypasses the
-  role cache. A failed check or revoked access closes the stream. The console shares its API client
+  checks the account and membership directly in PostgreSQL with a two-second deadline.
+  A failed check or revoked access closes the stream. The console shares its API client
   between JSON and SSE, including the access JWT, API origin, project and environment scope, and token
   refresh. It displays 4xx access errors and retries transient connection failures with backoff up to 15
   seconds. The [Live Tail buffer](../frontend/src/features/logs/use-live-logs.ts) groups incoming matches by event ID and updates the list at most once per animation frame. It retains up to 100 recent matches. Every five seconds and after gaps or reconnects, the console reconciles with shared storage to pick up writes from other replicas. Stored records take precedence over duplicates. Use historical pagination to investigate the full window.
@@ -887,8 +964,10 @@ flowchart LR
 - Rate limits hold across replicas only with a Redis cache, and per process while Redis is down. Failed OTLP
   authentication is always limited per process. See [rate limits](#rate-limits).
 - Exports cover logs and the audit trail, not traces or metrics, and stop at 50,000 rows. Export a longer period in several time ranges.
-- Live Tail is best-effort and uses memory in the process serving the connection. Events stay within
-  that replica.
+- SSE is best-effort and uses memory in the process serving the connection. Events stay within that
+  replica. Live logs reconcile up to 100 recent matches from shared storage every five seconds and
+  after gaps/reconnect; this bounded preview does not guarantee delivery of every event. Live incident
+  alerts do not have the same periodic backfill. Track the chosen contract in TP-013/014.
 - The ingestion queue lives in memory. No acknowledged record depends on it, because the acknowledgment waits for the
   stores, but records in the queue are lost with the process unless the sender retries. SDK exporters retry for
   about a minute and only from memory. For long outages or heavy load, put the

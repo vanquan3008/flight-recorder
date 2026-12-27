@@ -43,7 +43,7 @@ services:
       - backend
 
   clickhouse-ui:
-    image: ghcr.io/caioricciuti/ch-ui:latest
+    image: ghcr.io/caioricciuti/ch-ui:v2.34.0
     container_name: tracepilot-clickhouse-ui
     restart: unless-stopped
     init: true

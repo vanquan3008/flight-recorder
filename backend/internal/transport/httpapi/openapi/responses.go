@@ -19,6 +19,7 @@ var errorResponses = []struct {
 	{http.StatusNotFound, "NotFound", "The resource does not exist in this project and environment.", false},
 	{http.StatusConflict, "Conflict", "The change conflicts with the current state, for example a duplicate name or a disallowed status transition.", false},
 	{http.StatusRequestEntityTooLarge, "PayloadTooLarge", "The request body exceeds the size limit.", false},
+	{http.StatusUnprocessableEntity, "QueryLimit", "QUERY_LIMIT_EXCEEDED: narrow the time range or filters to stay within query resource budgets.", false},
 	{http.StatusTooManyRequests, "RateLimited", "Too many requests from this client or for this account.", true},
 	{http.StatusInternalServerError, "InternalError", "Unexpected server error. The response carries a request_id for the server log.", false},
 	{http.StatusServiceUnavailable, "Unavailable", "The server is at its concurrency limit or a dependency is unavailable; retry after the given delay.", true},
@@ -108,7 +109,7 @@ func errorStatuses(route Route, streaming bool) []int {
 	if !route.Public {
 		statuses = append(statuses, http.StatusForbidden)
 		if !streaming {
-			statuses = append(statuses, http.StatusGatewayTimeout)
+			statuses = append(statuses, http.StatusGatewayTimeout, http.StatusUnprocessableEntity)
 		}
 	}
 	if strings.Contains(route.Path, "{") {

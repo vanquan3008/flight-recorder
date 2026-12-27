@@ -218,8 +218,8 @@ func TestCachesAndPoolsFollowTheirConfiguration(t *testing.T) {
 		ScopeCacheTTL: 3 * time.Minute, ScopeCacheLimit: 32,
 		MaxConcurrentQueries: 2, MaxConcurrentLogQueries: 5, RequestTimeout: time.Second,
 	}, newStore(), nil, nil)
-	if guard.projects.ttl != 2*time.Minute || guard.projects.limit != 64 || guard.roles.ttl != 2*time.Minute || guard.roles.limit != 64 {
-		t.Fatalf("identity caches = (%s, %d) and (%s, %d)", guard.projects.ttl, guard.projects.limit, guard.roles.ttl, guard.roles.limit)
+	if guard.projects.ttl != 2*time.Minute || guard.projects.limit != 64 {
+		t.Fatalf("project cache = (%s, %d)", guard.projects.ttl, guard.projects.limit)
 	}
 	if guard.environments.ttl != 3*time.Minute || guard.environments.limit != 32 {
 		t.Fatalf("scope cache = (%s, %d)", guard.environments.ttl, guard.environments.limit)
@@ -233,16 +233,11 @@ func TestForgetClearsTheCachedEntries(t *testing.T) {
 	guard := newGuard(newStore())
 	now := time.Now()
 	guard.projects.put(auth.Project{ID: testProjectID}, now, testProjectID)
-	guard.roles.put(auth.RoleOwner, now, roleCacheKey(testProjectID, "owner"))
 	guard.environments.put([]auth.Environment{{ID: "environment"}}, now, testProjectID)
 	guard.ForgetProject(testProjectID)
-	guard.ForgetRole(testProjectID, "owner")
 	guard.ForgetEnvironments(testProjectID)
 	if _, cached := guard.projects.get(testProjectID, now); cached {
 		t.Fatal("project still cached")
-	}
-	if _, cached := guard.roles.get(roleCacheKey(testProjectID, "owner"), now); cached {
-		t.Fatal("role still cached")
 	}
 	if _, cached := guard.environments.get(testProjectID, now); cached {
 		t.Fatal("environments still cached")

@@ -26,10 +26,13 @@ func refreshToken(request *http.Request) string {
 	return ""
 }
 
-func (handler *Handler) setRefreshCookie(responseWriter http.ResponseWriter, request *http.Request, token string) {
+func (handler *Handler) setRefreshCookie(responseWriter http.ResponseWriter, request *http.Request, token string, expiresAt time.Time) {
 	maxAge := int(handler.config.RefreshTokenTTL.Seconds())
 	if maxAge <= 0 {
 		maxAge = int((30 * 24 * time.Hour).Seconds())
+	}
+	if !expiresAt.IsZero() {
+		maxAge = max(1, int(time.Until(expiresAt).Seconds()))
 	}
 	http.SetCookie(responseWriter, handler.refreshCookie(request, token, maxAge))
 }

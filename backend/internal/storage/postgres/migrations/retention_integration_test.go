@@ -2,6 +2,39 @@ package migrations
 
 import "testing"
 
+// Before the branches merged, one version 11 introduced hours instead of replay hashes.
+func TestUpgradeExistingHourlyRetentionIntegration(t *testing.T) {
+	ctx, endpoint, conn := migrationDatabase(t)
+	runner, err := open(ctx, endpoint, Options{}.withDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runner.Migrate(11)
+	sourceErr, dbErr := runner.Close()
+	if err != nil || sourceErr != nil || dbErr != nil {
+		t.Fatalf("prepare v11: %v %v %v", err, sourceErr, dbErr)
+	}
+	_, err = conn.Exec(ctx, `
+ALTER TABLE replay_executions DROP COLUMN command_hash;
+ALTER TABLE projects DROP COLUMN telemetry_retention_days;
+ALTER TABLE projects ADD COLUMN telemetry_retention_hours integer CHECK (telemetry_retention_hours BETWEEN 1 AND 2562047);
+INSERT INTO projects(id, slug, name, telemetry_retention_hours)
+VALUES ('00000000-0000-0000-0000-000000000001', 'hourly', 'Hourly', 25);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, endpoint, "up", 0); err != nil {
+		t.Fatal(err)
+	}
+	var hours int
+	if err := conn.QueryRow(ctx, "SELECT telemetry_retention_hours FROM projects WHERE slug = 'hourly'").Scan(&hours); err != nil || hours != 25 {
+		t.Fatalf("upgraded retention = %d hours, want 25: %v", hours, err)
+	}
+	if _, err := conn.Exec(ctx, "SELECT command_hash FROM replay_executions LIMIT 0"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Going from days to hours keeps every policy's length; going back never shortens one.
 func TestRetentionHoursMigrationKeepsPoliciesIntegration(t *testing.T) {
 	ctx, endpoint, connection := migrationDatabase(t)

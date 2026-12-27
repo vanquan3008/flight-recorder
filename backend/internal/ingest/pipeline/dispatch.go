@@ -41,7 +41,7 @@ func (pipeline *Pipeline) dispatch(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
-			state.abort(ctx.Err())
+			state.abort(asUnavailable(ctx, ctx.Err()))
 			return
 		case project := <-state.done:
 			state.finish(project)

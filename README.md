@@ -30,9 +30,11 @@ TracePilot is a self-hosted observability platform for OpenTelemetry traces, log
 
 One Go process runs the OTLP receiver, the REST API, and the background workers. ClickHouse stores every log, span, and metric point. PostgreSQL stores accounts, projects, tokens, incidents, webhooks, replays, and the audit trail; it holds no telemetry. The exporter receives its acknowledgment only after ClickHouse stores the batch and the PostgreSQL transaction for its failures commits. Redis is optional: it shares the ingest-token cache and the API rate limits between replicas.
 
-![TracePilot architecture: producers send OTLP through the receiver, normalizer, and pipelines; logs.Persist writes telemetry to ClickHouse and failures to PostgreSQL; the console reads through the scope router and REST handlers, and Live Tail flows through live.Hub to SSE](docs/images/architecture-overview.svg)
+![TracePilot architecture: producers send OTLP through bounded pipelines; eventWriter writes raw and failure telemetry to ClickHouse then incident metadata to PostgreSQL; the console uses scoped REST and process-local SSE, with shared-store polling for the live log preview](docs/images/architecture-overview.svg)
 
 See the [application flow](docs/FLOW.md) for each path in detail.
+
+The [2026-12-13 system audit](docs/audit/SYSTEM_ASSESSMENT.md) includes an [implementation checklist](docs/audit/MASTER_CHECKLIST.md#checklist-triển-khai), [six-phase roadmap](docs/audit/DEVELOPMENT_ROADMAP.md), and [query/capacity plan](docs/audit/QUERY_SCALABILITY.md). The [updated diagrams](docs/diagrams.html#audit-current) separate current behavior from proposed work; see the [validation record](docs/audit/AUDIT_PROGRESS.md) for checks run and remaining qualification.
 
 ## Requirements
 
@@ -522,7 +524,8 @@ The PostgreSQL baseline has no down migration. ClickHouse has no automatic downg
 | ClickHouse `000015` | Verify the fingerprint and stack trace columns exist before starting the backend. |
 | ClickHouse `000016`–`000019` | Allow space for a second copy of the logs, and check `TRACEPILOT_CLICKHOUSE_MIGRATION_TIMEOUT` against the measured copy time; a trial with 3 CPUs copied about 50,000 logs per second. Log history is incomplete during the copy. The new table takes the partitions in `TRACEPILOT_CLICKHOUSE_LOG_PARTITION`; set it before upgrading, as [a later change needs a new table](docs/FLOW.md#10-partitioning-and-retention). |
 | PostgreSQL `000010` | Existing incidents acquire an issue when a matching failure recurs. |
-| PostgreSQL `000011` | Renames the project retention column. Stop all backend replicas before migrating: older ones cannot read the policy. |
+| PostgreSQL `000011` | Adds a command hash to replay executions for idempotency. |
+| PostgreSQL `000017` | Converts project retention from days to hours. Stop all backend replicas before migrating: older ones cannot read the policy. |
 
 The ClickHouse runtime account needs `INSERT` and `SELECT` on every TracePilot table, and `ALTER DELETE` and `ALTER DROP PARTITION` on `tracepilot_log_records`, `tracepilot_spans`, `tracepilot_failure_events`, `tracepilot_trace_index`, `tracepilot_metric_points`, `tracepilot_span_minutes`, `tracepilot_span_minute_marks`, and `tracepilot_span_minute_done` for retention, and it must be able to read `system.parts` and `system.mutations`. Existing projects inherit `TRACEPILOT_STORAGE_RETENTION_MAX_AGE` until their owner sets an override.
 

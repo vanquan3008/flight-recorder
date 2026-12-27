@@ -94,10 +94,7 @@ version UInt64, dirty Bool) ENGINE = MergeTree ORDER BY (version, dirty)`, nil);
 			return err
 		}
 	}
-	if len(state.Pending) == 0 {
-		return store.readySchema(ctx)
-	}
-	return nil
+	return store.readySchema(ctx)
 }
 
 func (store *Schema) recordMigration(ctx context.Context, version uint, dirty bool) error {

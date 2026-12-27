@@ -3,13 +3,19 @@ import { Play } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { api, pageItems, usePagedQuery } from "../../shared/api";
 import { useAuth } from "../../shared/session";
-import type { ReplayExecution, ReplayResult } from "../../shared/types";
+import type { ReplayExecution, ReplayOutcome, ReplayResult } from "../../shared/types";
 import { Badge, FormAlert, PagedTable, Panel, TimeCell, formatDuration } from "../../shared/ui";
 import { primaryButtonClass, toolbarClass } from "../../shared/ui/styles";
 
 const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
 
 export function IncidentReplay({ incidentID }: { incidentID: string }) {
+  const { session } = useAuth();
+  const scope = JSON.stringify([session?.user.id, session?.project?.project.id, session?.environment, incidentID]);
+  return <ReplayForm key={scope} incidentID={incidentID} storageKey={`tracepilot-replay:${scope}`} />;
+}
+
+function ReplayForm({ incidentID, storageKey }: { incidentID: string; storageKey: string }) {
   const { credential } = useAuth();
   const client = useQueryClient();
   const [target, setTarget] = useState("");
@@ -18,6 +24,10 @@ export function IncidentReplay({ incidentID }: { incidentID: string }) {
   const [bodyRaw, setBodyRaw] = useState("");
   const [inputError, setInputError] = useState("");
   const [lastOutcome, setLastOutcome] = useState<ReplayResult | null>(null);
+  // Keep only the opaque key. The server checks the payload hash even after a reload.
+  const [unresolved, setUnresolved] = useState(() => {
+    try { return !!sessionStorage.getItem(storageKey); } catch { return false; }
+  });
 
   const executionsQuery = usePagedQuery<ReplayExecution>(
     ["incident-executions", incidentID],
@@ -27,13 +37,33 @@ export function IncidentReplay({ incidentID }: { incidentID: string }) {
   const executions = pageItems(executionsQuery.data?.pages);
 
   const runReplay = useMutation({
-    mutationFn: (payload: { target: string; method: string; headers?: Record<string, string>; body?: unknown }) =>
-      api<ReplayResult>(`/api/v1/incidents/${incidentID}/replays`, credential, {
+    mutationFn: (payload: { target: string; method: string; headers?: Record<string, string>; body?: unknown }) => {
+      const body = JSON.stringify(payload);
+      let key: string;
+      try {
+        key = sessionStorage.getItem(storageKey) || crypto.randomUUID();
+        sessionStorage.setItem(storageKey, key);
+      } catch {
+        throw new Error("Replay requires session storage to safely retry a request.");
+      }
+      setUnresolved(true);
+      return api<ReplayOutcome>(`/api/v1/incidents/${incidentID}/replays`, credential, {
         method: "POST",
-        body: JSON.stringify(payload),
-      }),
+        headers: { "Idempotency-Key": key },
+        body,
+      });
+    },
+    onError: () => {
+      void client.invalidateQueries({ queryKey: ["incident-executions", incidentID] });
+    },
     onSuccess: async (outcome) => {
-      setLastOutcome(outcome);
+      try {
+        sessionStorage.removeItem(storageKey);
+        setUnresolved(false);
+      } catch {
+        setUnresolved(true);
+      }
+      setLastOutcome(outcome.result);
       await client.invalidateQueries({ queryKey: ["incident-executions", incidentID] });
     },
   });
@@ -72,6 +102,7 @@ export function IncidentReplay({ incidentID }: { incidentID: string }) {
       }
     }
 
+    setLastOutcome(null);
     runReplay.mutate({ target: trimmedTarget, method, headers: parsedHeaders, body: parsedBody });
   };
 
@@ -121,6 +152,25 @@ export function IncidentReplay({ incidentID }: { incidentID: string }) {
               />
             </label>
           </div>
+          {unresolved && !runReplay.isPending && (
+            <div role="alert" className="grid gap-2 text-sm">
+              <p>Previous replay outcome is uncertain. Check execution history before retrying. To retry with the same key, enter the original request and select Run replay.</p>
+              <button
+                type="button"
+                className="justify-self-start underline"
+                onClick={() => {
+                  try {
+                    sessionStorage.removeItem(storageKey);
+                    setUnresolved(false);
+                    setLastOutcome(null);
+                    runReplay.reset();
+                  } catch {
+                    setInputError("Cannot clear the previous replay key.");
+                  }
+                }}
+              >I checked history. Prepare a new replay</button>
+            </div>
+          )}
           {inputError && <p className="m-0 text-xs font-medium text-danger-fg">{inputError}</p>}
           {runReplay.error && <FormAlert message={runReplay.error.message} />}
           {lastOutcome && (

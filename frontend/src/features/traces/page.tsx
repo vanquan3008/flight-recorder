@@ -16,6 +16,7 @@ import {
   formatTime,
   useTimeWindow,
 } from "../../shared/ui";
+import { QuickFilters } from "./quick-filters";
 import { useTracesQuery } from "./use-traces-query";
 
 const normalizeDuration = (value: string) => {
@@ -31,6 +32,7 @@ export function TracesPage() {
   const service = params.get("service") || "";
   const operation = params.get("operation") || "";
   const status = params.get("status") || "";
+  const attributes = params.getAll("attribute").filter(Boolean);
   const traceId = params.get("traceId") || "";
   const minDuration = params.get("minDuration") || "";
   const maxDuration = params.get("maxDuration") || "";
@@ -41,6 +43,7 @@ export function TracesPage() {
       service: service || undefined,
       operation: operation || undefined,
       status: status || undefined,
+      attributes,
       traceId: traceId || undefined,
       minDuration: minDuration || undefined,
       maxDuration: maxDuration || undefined,
@@ -55,8 +58,8 @@ export function TracesPage() {
     },
   );
 
-  const filterKey = `${service}|${operation}|${status}|${traceId}|${minDuration}|${maxDuration}|${pagination.pageSize}`;
-  const hasActiveFilters = Boolean(service || operation || status || traceId || minDuration || maxDuration);
+  const filterKey = `${service}|${operation}|${status}|${attributes.join("&")}|${traceId}|${minDuration}|${maxDuration}|${pagination.pageSize}`;
+  const hasActiveFilters = Boolean(service || operation || status || attributes.length || traceId || minDuration || maxDuration);
 
   const clearFilters = () => {
     const next = new URLSearchParams();
@@ -86,7 +89,7 @@ export function TracesPage() {
         <PageHeader title="Trace explorer" action={<TimeWindowFilter {...window} />}>
           Find slow or failed requests, then inspect their spans and correlated logs.
         </PageHeader>
-        <form className="toolbar mb-3 grid grid-cols-2 items-end gap-2 rounded-xl border border-line bg-surface p-3 shadow-glass sm:grid-cols-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_auto] [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1 [&_label]:text-xs [&_label]:font-medium [&_label]:text-muted [&_input]:min-w-0 [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-glass-field-edge [&_input]:px-2.5 [&_input]:text-text [&_input]:bg-glass-field [&_input]:h-9 max-md:[&_input]:h-11" key={filterKey} onSubmit={submit}>
+        <form className="toolbar mb-3 grid grid-cols-2 items-end gap-2 rounded-xl border border-line bg-surface p-3 shadow-glass sm:grid-cols-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_auto] [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1 [&_label]:text-xs [&_label]:font-medium [&_label]:text-muted [&_input]:min-w-0 [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-glass-field-edge [&_input]:px-2.5 [&_input]:text-text [&_input]:bg-glass-field [&_input]:h-9 max-md:[&_input]:h-11" key={filterKey} onSubmit={submit}>
           <label>Service
             <input
               name="service"
@@ -105,10 +108,13 @@ export function TracesPage() {
           </label>
           <label>Status
             <select className="h-9 min-w-0 rounded-lg border border-glass-field-edge bg-glass-field px-2 text-text max-md:h-11" name="status" aria-label="Filter by status" defaultValue={status}>
-              <option value="">All statuses</option>
-              <option value="ERROR">ERROR</option>
-              <option value="OK">OK</option>
+              <option value="">All traces</option>
+              <option value="ERROR">With errors</option>
+              <option value="OK">Without errors</option>
             </select>
+          </label>
+          <label>Attribute
+            <input name="attribute" placeholder="key=value" aria-label="Filter by attribute" title="A span or resource attribute, such as http.route=/checkout" defaultValue={attributes[0] ?? ""} />
           </label>
           <label>Trace ID
             <input
@@ -150,6 +156,7 @@ export function TracesPage() {
             )}
           </div>
         </form>
+        <QuickFilters from={window.from} to={window.to} service={service} />
       </div>
       <Panel
         title="Recent traces"
@@ -177,10 +184,11 @@ export function TracesPage() {
               <>No traces match those filters. <Link to={contextURL("/overview", search, true)}>Review the setup steps.</Link></>
             )
           }
-          headers={["Started", "Service", "Duration", "Spans", "Errors", "Trace ID", ""]}
+          headers={["Started", "Service", "Operation", "Duration", "Spans", "Errors", "Trace ID", ""]}
           rows={traces.map((trace) => [
             formatTime(trace.started_at),
             trace.root_service,
+            <span key={`op-${trace.trace_id}`} className="block max-w-72 truncate" title={trace.root_operation}>{trace.root_operation || "—"}</span>,
             formatDuration(trace.duration_nanos),
             trace.span_count,
             <Badge key={`stat-${trace.trace_id}`} value={trace.error_count ? "ERROR" : "OK"} />,

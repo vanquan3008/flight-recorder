@@ -146,10 +146,6 @@ func (service *Service) dispatchAttempt(ctx context.Context, attempt notificatio
 	service.dispatchWithAttempt(ctx, attempt.ID, attempt.Attempt, hook, attempt.Payload, attempt.ProjectID)
 }
 
-func (service *Service) dispatch(ctx context.Context, deliveryID string, hook notificationdomain.WebhookRecord, payload []byte, projectID string) {
-	service.dispatchWithAttempt(ctx, deliveryID, 0, hook, payload, projectID)
-}
-
 // dispatchWithAttempt sends one claimed delivery. attempt is the number the claim
 // gave it, counting this try; the store uses it to ignore the outcome if the lease
 // expired and another worker took the delivery over.

@@ -17,7 +17,12 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/observability/metrics"
 )
 
-var ErrUnavailable = errors.New("ingestion pipeline unavailable")
+var (
+	// ErrUnavailable means the records were not stored and are worth retrying.
+	ErrUnavailable = errors.New("ingestion pipeline unavailable")
+	// ErrOverloaded is the ErrUnavailable of a pipeline that has no room left.
+	ErrOverloaded = fmt.Errorf("%w: capacity exhausted", ErrUnavailable)
+)
 
 type StoreFunc func(context.Context, []telemetry.Event) error
 

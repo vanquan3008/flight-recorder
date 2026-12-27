@@ -57,7 +57,15 @@ var parameterComponents = map[string]func() map[string]any{
 	"Service":   func() map[string]any { return queryParameter("service", "Service name.", stringSchema()) },
 	"Operation": func() map[string]any { return queryParameter("operation", "Span operation name.", stringSchema()) },
 	"Status":    func() map[string]any { return queryParameter("status", "Status filter.", stringSchema()) },
-	"Severity":  func() map[string]any { return queryParameter("severity", "Severity filter.", stringSchema()) },
+	"TraceStatus": func() map[string]any {
+		return queryParameter("status", "OK for traces without a failed span, ERROR for traces with one. A span fails with an ERROR status or an HTTP 5xx response.",
+			map[string]any{"type": "string", "enum": []string{"OK", "ERROR"}})
+	},
+	"TraceAttribute": func() map[string]any {
+		return queryParameter("attribute", "key=value a matching span must carry, as a span or resource attribute. Repeat for up to 5; all must match.",
+			map[string]any{"type": "array", "maxItems": 5, "items": map[string]any{"type": "string", "example": "http.route=/checkout"}})
+	},
+	"Severity": func() map[string]any { return queryParameter("severity", "Severity filter.", stringSchema()) },
 	"LogSeverity": func() map[string]any {
 		return queryParameter("severity", "Severity group: TRACE, DEBUG, INFO, WARN, ERROR or FATAL (case-insensitive; numbered levels and INFORMATION/WARNING are aliases). OTLP severity_number takes precedence over text; unspecified numbers fall back to normalized text. Custom text is matched case-insensitively. Raw exporter text is preserved.", stringSchema())
 	},
@@ -99,6 +107,9 @@ var parameterComponents = map[string]func() map[string]any{
 	},
 	"ProjectHeader": func() map[string]any {
 		return map[string]any{"name": HeaderProjectID, "in": "header", "required": true, "description": "Project ID or slug the request reads or changes.", "schema": stringSchema()}
+	},
+	"ReplayIdempotencyHeader": func() map[string]any {
+		return map[string]any{"name": "Idempotency-Key", "in": "header", "description": "Required for POST/PUT/PATCH replay methods. Reuse the same key and command after a timeout; a changed command returns 409. GET/HEAD can fall back to X-Request-ID.", "schema": map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"}}
 	},
 	"EnvironmentHeader": func() map[string]any {
 		return map[string]any{"name": HeaderEnvironment, "in": "header", "description": "Environment name; defaults to the project's first environment.", "schema": stringSchema()}

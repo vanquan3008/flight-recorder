@@ -5,6 +5,10 @@ import { compactSearchParams } from "./params";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("api", () => {
+  it("preserves Retry-After for bounded query and stream retry policies", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: "RATE_LIMITED", message: "wait" } }), { status: 429, headers: { "Retry-After": "7" } })));
+    await expect(api("/api/v1/traces", "")).rejects.toMatchObject({ status: 429, retryAfterMs: 7000 });
+  });
   it("only adds the JSON content type for a body", async () => {
     const fetchMock = vi.fn().mockImplementation(() => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

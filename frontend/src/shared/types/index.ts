@@ -32,6 +32,8 @@ export type TraceSummary = {
   ended_at: string;
   duration_nanos: number;
   root_service: string;
+  /** Name of the trace's first root span: the request that started it. */
+  root_operation: string;
   span_count: number;
   error_count: number;
 };
@@ -116,7 +118,11 @@ export type IssueEvent = {
   stacktrace?: string;
 };
 
-export type TopologyNode = { id: string; type: string; name: string };
+/** A node of a single trace carries only its error count. */
+export type TopologyNode = {
+  id: string; type: string; name: string;
+  request_count?: number; error_count?: number; average_latency_nanos?: number; p95_latency_nanos?: number;
+};
 export type TopologyEdge = {
   source_node_id: string;
   target_node_id: string;
@@ -168,6 +174,7 @@ export type MetricExemplar = {
 
 export type MetricPoint = {
   id: string;
+  series_id: string;
   name: string;
   unit: string;
   type: string;
@@ -211,3 +218,5 @@ export type ReplayResult = {
   response_bytes: number;
   body_truncated: boolean;
 };
+
+export type ReplayOutcome = { id: string; result: ReplayResult };

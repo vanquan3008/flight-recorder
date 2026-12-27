@@ -2,6 +2,31 @@
 
 [Milestones](#delivery-scope) · [Release gates](#release-gates) · [Checks by area](#checks-for-each-change) · [Evidence template](#release-evidence) · [Technical qualification](#technical-qualification-roadmap)
 
+## Audit baseline and implementation checklist
+
+The 2026-12-13 source audit at `d680b84` identifies 27 open findings and qualification tasks. Use the [actionable Master Checklist](audit/MASTER_CHECKLIST.md#checklist-triển-khai) for status, evidence, dependencies and acceptance criteria. Existing product milestone IDs below remain delivery references; link them to the relevant TP IDs rather than tracking a second independent completion status.
+
+| Execution order | Audit work | Product alignment | Gate |
+| --- | --- | --- | --- |
+| 1 | TP-001–006, TP-011, TP-017 when replay is enabled | M0 / M1, ACCESS-03 / ACCESS-05 | Correct session/series behavior; bounded auth/query work; metadata usable during telemetry latency |
+| 2 | TP-012–018, with overlap from step 1 | M2 / M3, ALERT-02, AUTO-04 | Typed metrics, declared live preview/replay contract, data reconciliation and detection catch-up |
+| 3 | TP-007–010, TP-019–022, TP-026 | M0, BASE-01 / BASE-04–08 | Query-plan evidence, sustained capacity, resource quotas, monitoring and timed restore |
+| 4 | TP-023–024 | M1–M3, ACCESS / ALERT / SLO / UX | Scoped content access, actionable alerting and qualified SLI/SLO inputs |
+| 5 | TP-025 | M4 / M5, AUTO / AI | Evidence-linked assistance and controlled actions; no unbounded SQL or blind retries |
+| 6 | TP-027 plus TP-003 / TP-013 | Two-replica technical qualification | Shared-service budgets, correct fanout/revocation, verified failover and recovery |
+
+HA can move ahead of AI when availability requires it, after correctness and recovery gates pass. The audit does not establish a production RPS limit. See the [six-phase roadmap](audit/DEVELOPMENT_ROADMAP.md), [query and load plan](audit/QUERY_SCALABILITY.md), [validation record](audit/AUDIT_PROGRESS.md), and [current/target diagrams](diagrams.html#audit-current).
+
+```mermaid
+flowchart LR
+  P1["1. Security and stabilization"] --> P2["2. Functional completeness"]
+  P2 --> P3["3. Capacity and production qualification"]
+  P3 --> P4["4. Advanced observability"]
+  P4 --> P5["5. AI and controlled automation"]
+  P3 --> P6["6. Distributed scale and enterprise"]
+  P1 -. "revocation and live contract required" .-> P6
+```
+
 ## Product roadmap and delivery checklist
 
 TracePilot helps an operator follow a request across services, recover the evidence behind its result, and investigate failures. For an AI request, the operator should be able to start with the trace ID from a customer report and identify the retrieved data, prompt version, model, tool results, and final response available under the project's capture policy. This includes incorrect answers returned with HTTP `200`.
@@ -64,8 +89,8 @@ Use `backend/.env` and `frontend/.env` as documented for development and product
 Priority: P0. Follow the [qualification plan](#technical-qualification-roadmap) and track the [remaining reliability checks](#reliability-changes-and-open-checks) against the gates below.
 
 - [ ] **BASE-01** Define projects, environments, traffic skew, signal rates, event sizes, series cardinality, retention volume, query windows, and concurrent console users for the pilot.
-- [ ] **BASE-02** Reconcile the ACK, rejection, retry, and visibility contracts for traces, logs, and metrics across code, tests, exported metrics, and documentation. Include a ClickHouse success followed by a PostgreSQL failure and an interrupted client request. [Ingestion contract](FLOW.md#ingestion-contract)
-- [ ] **BASE-03** On the candidate revision, run the backend and frontend checks, the database integration tests against disposable PostgreSQL and ClickHouse, and the Playwright browser tests. Preserve the results with the build ID and configuration. Reproduce project creation, token creation, ingestion, and investigation.
+- [x] **BASE-02** Reconcile the ACK, rejection, retry, and visibility contracts for traces, logs, and metrics across code, tests, exported metrics, and documentation. Include a ClickHouse success followed by a PostgreSQL failure and an interrupted client request. [Ingestion contract](FLOW.md#ingestion-contract)
+- [x] **BASE-03** On the candidate revision, run the backend and frontend checks, the database integration tests against disposable PostgreSQL and ClickHouse, and the Playwright browser tests. Preserve the results with the build ID and configuration. Reproduce project creation, token creation, ingestion, and investigation. [Test results](development/test-results.md)
 - [ ] **BASE-04** Seed representative retained volume; run the 60-minute mixed workload twice, then burst and hot-project scenarios. Record offered, persisted, rejected, retryable, and duplicate counts, API p95/p99, visibility delay, queue drain, database waits, CPU, memory, and disk use.
 - [ ] **BASE-05** Exercise both database outages, exporter retry, replica restart, worker lease takeover, and shutdown under load. Verify acknowledged data remains readable and incident occurrences are not duplicated. A short drill passed: 3,500 logs and 35 failures sent through a 15-second hang of each database and a killed backend arrived once each ([runbook](RUNBOOK.md#1-mất-kết-nối-cơ-sở-dữ-liệu)); open: worker lease takeover, pilot load, and longer outages.
 - [ ] **BASE-06** Build an operator dashboard and actionable alerts for ingest failures, queue saturation, storage/query latency, rollup lag, retention failures, and notification backlog. Keep metric labels bounded and document scrape access. The [alert rules, dashboard, and monitoring stack](../README.md#monitor-tracepilot) are written; open: starting the stack against a real deployment, rollup lag, notification backlog, and a drill for each rule.
@@ -190,6 +215,8 @@ Start with BASE-01, BASE-02, and BASE-03. Use their results to schedule BASE-04 
 - [ ] Attach build ID, test configuration, observed outcome, and unresolved limits before marking the implementation issue complete. Preserve existing uncommitted changes and leave real database operations and publication to the owner.
 
 Database integration setup and browser harness commands are maintained in [Development](../README.md#development). Enable PostgreSQL integration with `TRACEPILOT_INTEGRATION_TEST=1` and ClickHouse integration with `TRACEPILOT_CLICKHOUSE_INTEGRATION_TEST=1` against disposable stores. Run `npm --prefix frontend run test:e2e` against a running console (`TRACEPILOT_E2E_BASE_URL`, default `http://127.0.0.1:4173`) when the browser workflow changes; the CI workflow shows the setup. A plain `go test` run with skipped database tests does not complete a storage item.
+
+[Contributing and security](../README.md#contributing-and-security) · [Development checks](../README.md#development)
 
 ### Release evidence
 

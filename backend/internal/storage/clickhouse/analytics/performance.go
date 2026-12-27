@@ -36,6 +36,7 @@ func (store *Analytics) RequestPerformance(ctx context.Context, projectID string
 		return result, err
 	}
 	parameters["from_ns"] = strconv.FormatInt(filter.From.UnixNano(), 10)
+	parameters["group_limit"] = strconv.Itoa(filter.Limit)
 	parameters["bucket_ns"] = strconv.FormatInt(int64(result.BucketSeconds)*int64(time.Second), 10)
 	where = client.AddEquals(where, parameters, [3]string{"service_name", "service", filter.Service}, [3]string{"endpoint", "endpoint", filter.Endpoint})
 	from := client.MaxTime(filter.From, filter.Since)

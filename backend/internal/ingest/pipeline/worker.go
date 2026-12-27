@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"time"
 
@@ -46,13 +47,41 @@ func (pipeline *Pipeline) persistEvents(ctx context.Context, batch []item, event
 		rightInvalid := pipeline.persistEvents(ctx, batch[middle:], events[middle:])
 		return leftInvalid && rightInvalid
 	}
-	if storeError == nil && pipeline.onPersist != nil {
-		pipeline.onPersist(events)
+	if storeError == nil {
+		pipeline.observeCommitted(events)
+		if pipeline.onPersist != nil {
+			pipeline.onPersist(events)
+		}
 	}
+	storeError = asUnavailable(ctx, storeError)
 	for _, queued := range batch {
 		pipeline.settle(queued, storeError)
 	}
 	return errors.Is(storeError, telemetry.ErrInvalidEvent)
+}
+
+// observeCommitted counts events as storage commits them, so those whose request was cancelled or
+// failed elsewhere are counted too.
+func (pipeline *Pipeline) observeCommitted(events []telemetry.Event) {
+	logs, traces := 0, 0
+	for index := range events {
+		switch events[index].Signal {
+		case telemetry.SignalLog:
+			logs++
+		case telemetry.SignalTrace:
+			traces++
+		}
+	}
+	pipeline.metrics.ObserveIngested("logs", logs)
+	pipeline.metrics.ObserveIngested("traces", traces)
+}
+
+// asUnavailable blames a failure on the pipeline rather than on storage once its workers are stopped.
+func asUnavailable(workerContext context.Context, storeError error) error {
+	if storeError == nil || workerContext.Err() == nil {
+		return storeError
+	}
+	return fmt.Errorf("%w: %w", ErrUnavailable, storeError)
 }
 
 // storeWithRetry retries temporary failures only; invalid content fails the

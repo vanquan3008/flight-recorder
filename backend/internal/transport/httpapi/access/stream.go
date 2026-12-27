@@ -10,7 +10,7 @@ import (
 const streamCheckInterval = 15 * time.Second
 
 // watchStream ends a stream when its token expires, and rechecks the account and membership
-// directly, so a revoked permission is not kept alive by an open connection or the role cache.
+// directly, so a revoked permission is not kept alive by an open connection.
 func (guard *Guard) watchStream(ctx context.Context, principal auth.Principal, claims auth.Claims) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithDeadline(ctx, claims.ExpiresAt)
 	go func() {

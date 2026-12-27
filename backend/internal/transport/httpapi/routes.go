@@ -92,7 +92,7 @@ func (server *Server) featureRoutes(configuration config.Config, dependencies De
 		}, backends.Session, server.rateLimiter, logger),
 		projects.New(backends.Projects, backends.ProjectRetention, combinedProjectCache{guard: server.guard, scopes: dependencies.ScopeInvalidator}, configuration.Storage.Retention.MaxAge, logger),
 		audit.New(backends.Audit, logger),
-		members.New(backends.Members, server.guard, logger),
+		members.New(backends.Members, logger),
 		ingesttokens.New(backends.IngestTokens, []byte(configuration.Auth.EffectiveIngestJWTSecret()), dependencies.TokenInvalidator, logger).
 			WithIssuerAudience(configuration.Auth.EffectiveIssuer(), configuration.Auth.EffectiveAudience()),
 		users.New(backends.Users, logger),

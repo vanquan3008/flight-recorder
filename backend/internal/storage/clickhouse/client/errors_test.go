@@ -22,6 +22,7 @@ func TestSafeErrorKeepsTheCauseWithoutLeakingContent(t *testing.T) {
 		"result too large": {failure: &clickhouse.Exception{Code: 396, Message: secret}, is: ErrResultTooLarge, text: "code 396"},
 		"cancelled":        {failure: context.Canceled, is: context.Canceled},
 		"deadline":         {failure: context.DeadlineExceeded, is: context.DeadlineExceeded},
+		"server deadline":  {failure: &clickhouse.Exception{Code: 159, Message: secret}, is: context.DeadlineExceeded, text: "code 159"},
 		"pool exhausted":   {failure: clickhouse.ErrAcquireConnTimeout, is: context.DeadlineExceeded},
 		"network":          {failure: &net.OpError{Op: "dial", Err: errors.New(secret)}, text: "connection failed"},
 		"unknown":          {failure: errors.New(secret), text: "query failed"},

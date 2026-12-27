@@ -9,7 +9,8 @@ type TraceFilter struct {
 	EnvironmentID string
 	Service       string
 	Operation     string
-	Status        string
+	Status        string      // TraceStatusOK or TraceStatusError, a test of the whole trace; empty for any.
+	Attributes    []Attribute // Each must be on one matching span, as a span or resource attribute.
 	TraceID       string
 	From          time.Time
 	To            time.Time
@@ -20,6 +21,18 @@ type TraceFilter struct {
 	Before        time.Time
 	CursorID      string
 	Limit         int
+}
+
+// A trace is in error when any of its spans failed: an ERROR status or an HTTP 5xx response.
+const (
+	TraceStatusOK    = "OK"
+	TraceStatusError = "ERROR"
+)
+
+// Attribute is a key and the exact value it must have.
+type Attribute struct {
+	Key   string
+	Value string
 }
 
 // SpanPage selects one page of a trace's spans, oldest first. After* identify
@@ -41,6 +54,7 @@ type TraceSummary struct {
 	CursorAt      time.Time `json:"-"`
 	DurationNanos int64     `json:"duration_nanos"`
 	RootService   string    `json:"root_service"`
+	RootOperation string    `json:"root_operation"`
 	SpanCount     int       `json:"span_count"`
 	ErrorCount    int       `json:"error_count"`
 }

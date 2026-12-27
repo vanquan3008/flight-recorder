@@ -9,9 +9,9 @@ import (
 	"github.com/vanquan3008/tracepilot/internal/storage/postgres/integration/pgtest"
 )
 
-// TestGetProjectPrefersAnIDOverAMatchingSlug covers a slug that spells another project's UUID.
-// Looking a project up by its ID must find that project, never the one that borrowed the ID as
-// its slug.
+// TestGetProjectPrefersAnIDOverAMatchingSlug covers a slug that spells another project's UUID. New
+// projects cannot take one, but a project created before that rule may still have it. Looking a
+// project up by its ID must find that project, never the one that borrowed the ID as its slug.
 func TestGetProjectPrefersAnIDOverAMatchingSlug(t *testing.T) {
 	database, scope := pgtest.NewScope(t)
 	ctx := context.Background()

@@ -17,6 +17,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     pool: "vmThreads",
+    // Each worker owns a jsdom and loads lazy routes; keep cold-start CPU/RAM bounded on CI.
+    maxWorkers: 2,
     exclude: ["e2e/**", "node_modules/**"],
     setupFiles: ["./src/testing/setup.ts"],
     // The first render of App loads lazy routes; on a loaded machine that can pass vitest's default 5s.

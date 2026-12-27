@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"encoding/json"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -71,10 +72,24 @@ func SpanDependency(attributes map[string]any, kind int32) (dependencyType, depe
 	case firstAttributeText(attributes, messagingSystemKeys...) != "":
 		return "queue", firstAttributeText(attributes, "messaging.destination.name", "messaging.destination", "messaging.system")
 	case kind == spanKindClient:
-		return "external", firstAttributeText(attributes, "peer.service", "server.address", "http.host", "url.full")
+		return "external", externalName(attributes)
 	default:
 		return "", ""
 	}
+}
+
+// externalName names a called system by its service or host. A full URL would make a system of every path.
+func externalName(attributes map[string]any) string {
+	if name := firstAttributeText(attributes, "peer.service", "server.address"); name != "" {
+		return name
+	}
+	if target, err := url.Parse("//" + attributeText(attributes, "http.host")); err == nil && target.Hostname() != "" {
+		return target.Hostname()
+	}
+	if target, err := url.Parse(attributeText(attributes, "url.full")); err == nil {
+		return target.Hostname()
+	}
+	return ""
 }
 
 // attributeText reads a value as text: strings as is, primitives via strconv, others as JSON.

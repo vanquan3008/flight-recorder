@@ -117,7 +117,7 @@ func TestSignInsAndFiltersInTheAuditTrailIntegration(t *testing.T) {
 	database, scope := pgtest.NewScope(t)
 	user := pgtest.User(t, database)
 	ctx := auth.WithOrigin(t.Context(), auth.Origin{RequestID: "req-signin", ClientIP: "203.0.113.9"})
-	if _, _, err := database.CreateSession(ctx, user.ID, "browser"); err != nil {
+	if _, _, err := database.CreateSession(ctx, user.ID, "browser", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{user.ID, ""} {

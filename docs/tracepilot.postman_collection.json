@@ -88,6 +88,18 @@
     {
       "key": "incidentId",
       "value": ""
+    },
+    {
+      "key": "replayIncidentId",
+      "value": ""
+    },
+    {
+      "key": "replayIdempotencyKey",
+      "value": "replace-for-each-new-execution"
+    },
+    {
+      "key": "replayTarget",
+      "value": "https://replace-with-an-allowed-sandbox-host.test/probe"
     }
   ],
   "item": [
@@ -827,6 +839,18 @@
                 {
                   "key": "limit",
                   "value": "10"
+                },
+                {
+                  "key": "status",
+                  "value": "ERROR",
+                  "description": "OK for traces without a failed span, ERROR for traces with one. A span fails with an ERROR status or an HTTP 5xx response.",
+                  "disabled": true
+                },
+                {
+                  "key": "attribute",
+                  "value": "db.system=postgresql",
+                  "description": "key=value that one matching span carries, as a span or resource attribute. Repeat for up to 5.",
+                  "disabled": true
                 }
               ]
             }
@@ -3381,6 +3405,46 @@
               }
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "Optional - Idempotent replay",
+      "description": "Run only against a disposable allowed target with replay enabled. Set replayIncidentId to an incident in projectId. Reuse replayIdempotencyKey and the same body after a timeout; change the key only for a new intentional action. POST/PUT/PATCH replay methods require Idempotency-Key. A pending or mismatched command returns 409 and must not be blindly repeated.",
+      "item": [
+        {
+          "name": "Replay: submit or recover the same execution",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              },
+              {
+                "key": "X-Project-ID",
+                "value": "{{projectId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{replayIdempotencyKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/incidents/{{replayIncidentId}}/replays",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target\": \"{{replayTarget}}\",\n  \"method\": \"POST\",\n  \"headers\": {\"Content-Type\": \"application/json\"},\n  \"body\": {\"probe\": true}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         }
       ]
     }

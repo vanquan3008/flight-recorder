@@ -14,6 +14,7 @@ import (
 
 type metricPointRow struct {
 	ID         string            `ch:"id"`
+	SeriesID   string            `ch:"series_id"`
 	Name       string            `ch:"metric_name"`
 	Unit       string            `ch:"metric_unit"`
 	Type       string            `ch:"metric_type"`
@@ -45,7 +46,7 @@ func (store *Analytics) ListMetricPoints(ctx context.Context, projectID string, 
 	}
 	points := make([]analysis.MetricPoint, 0, len(rows))
 	for _, row := range rows {
-		point := analysis.MetricPoint{ID: row.ID, Name: row.Name, Unit: row.Unit, Type: row.Type, Service: row.Service,
+		point := analysis.MetricPoint{ID: row.ID, SeriesID: row.SeriesID, Name: row.Name, Unit: row.Unit, Type: row.Type, Service: row.Service,
 			OccurredAt: row.OccurredAt, Value: row.Value, Count: row.Count, Sum: row.Sum, Attributes: make(map[string]any, len(row.Attributes))}
 		for key, value := range row.Attributes {
 			point.Attributes[key] = value

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 780" width="1280" height="780" role="img" aria-labelledby="title desc">
   <title id="title">TracePilot architecture overview</title>
-  <desc id="desc">Producers send OTLP to the receiver. The normalizer feeds the event and metrics pipelines. logs.Persist writes logs and spans to ClickHouse and failures to PostgreSQL in one transaction. The console calls the API through middleware and the scope router; REST handlers read ClickHouse and PostgreSQL, and Live Tail flows from the event pipeline through live.Hub to SSE. Background workers run detection, partition maintenance, retention, replay, and webhook delivery.</desc>
+  <desc id="desc">Current implementation reviewed on 2026-12-13. Producers send OTLP through bounded event and metrics pipelines. Logs, spans and failure events are stored in ClickHouse; failure candidates then write incident, issue, occurrence and outbox metadata in a PostgreSQL transaction. ACK waits for all required writes; there is no cross-database transaction. REST reads use the scoped API. SSE is process-local; live logs also reconcile up to 100 recent matches from shared storage every five seconds. Rollup refresh precedes detection; retention and optional replay/webhooks use their existing application services.</desc>
   <style>
     .bg { fill: #0f1820; }
     .frame { fill: none; stroke: #34495a; stroke-width: 1.5; stroke-dasharray: 6 5; }
@@ -32,7 +32,7 @@
   <text class="t" x="243" y="50">tracepilot serve · one Go process</text>
   <text class="lane" x="245" y="96">WRITE PATH · OTLP</text>
   <text class="lane" x="245" y="428">READ PATH · API :8080</text>
-  <text class="lane" x="245" y="608">BACKGROUND WORKERS · restarted with backoff</text>
+  <text class="lane" x="245" y="608">BACKGROUND WORKERS AND OPTIONAL SERVICES</text>
 
   <!-- left column -->
   <rect class="box" x="20" y="104" width="170" height="52" rx="8"/>
@@ -54,13 +54,13 @@
   <rect class="box" x="605" y="36" width="160" height="48" rx="8"/>
   <text class="t" x="617" y="56">Metrics pipeline</text><text class="s" x="617" y="74">separate queue</text>
   <rect class="box" x="605" y="104" width="160" height="84" rx="8"/>
-  <text class="t" x="617" y="126">Event pipeline</text><text class="s" x="617" y="146">queue 4096, 2 workers</text><text class="s" x="617" y="162">batch 256 or 200 ms</text><text class="s" x="617" y="178">grouped by scope</text>
+  <text class="t" x="617" y="126">Event pipeline</text><text class="s" x="617" y="146">queue 4096, 2 workers</text><text class="s" x="617" y="162">batch 1024 or 200 ms</text><text class="s" x="617" y="178">3 attempts per scope</text>
   <rect class="box" x="785" y="104" width="180" height="84" rx="8"/>
-  <text class="t" x="797" y="126">logs.Persist</text><text class="s" x="797" y="146">logs, spans, failures</text><text class="s" x="797" y="162">3 attempts</text><text class="s" x="797" y="178">bisect bad batches</text>
+  <text class="t" x="797" y="126">eventWriter + Persist</text><text class="s" x="797" y="146">CH logs/spans/failures</text><text class="s" x="797" y="162">then PG if candidate</text><text class="s" x="797" y="178">ACK waits for writes</text>
   <rect class="box" x="245" y="300" width="160" height="60" rx="8"/>
   <text class="t" x="257" y="322">Token cache</text><text class="s" x="257" y="340">memory, 30 s TTL</text><text class="s" x="257" y="354">miss: PostgreSQL</text>
   <rect class="box" x="605" y="300" width="160" height="60" rx="8"/>
-  <text class="t" x="617" y="322">live.Hub</text><text class="s" x="617" y="340">in memory</text><text class="s" x="617" y="354">max 256 subscribers</text>
+  <text class="t" x="617" y="322">live.Hub</text><text class="s" x="617" y="340">process-local only</text><text class="s" x="617" y="354">max 256 subscribers</text>
 
   <!-- read path -->
   <rect class="box" x="245" y="440" width="160" height="84" rx="8"/>
@@ -70,13 +70,13 @@
   <rect class="box" x="605" y="440" width="160" height="84" rx="8"/>
   <text class="t" x="617" y="462">SSE live stream</text><text class="s" x="617" y="482">access check / 15 s</text><text class="s" x="617" y="498">outside query gates</text><text class="s" x="617" y="514">ends at JWT expiry</text>
   <rect class="box" x="785" y="440" width="180" height="84" rx="8"/>
-  <text class="t" x="797" y="462">REST handlers</text><text class="s" x="797" y="482">55 routes, /api/v1</text><text class="s" x="797" y="498">20 s deadline</text><text class="s" x="797" y="514">OpenAPI from routes</text>
+  <text class="t" x="797" y="462">REST handlers</text><text class="s" x="797" y="482">scoped /api/v1</text><text class="s" x="797" y="498">20 s deadline</text><text class="s" x="797" y="514">OpenAPI from routes</text>
 
   <!-- workers -->
   <rect class="box" x="245" y="620" width="136" height="64" rx="8"/>
   <text class="t" x="257" y="642">Detection</text><text class="s" x="257" y="660">every minute</text><text class="s" x="257" y="675">CH signals → PG</text>
   <rect class="box" x="391" y="620" width="136" height="64" rx="8"/>
-  <text class="t" x="403" y="642">Partitions</text><text class="s" x="403" y="660">every hour</text><text class="s" x="403" y="675">daily PG events</text>
+  <text class="t" x="403" y="642">Rollup stage</text><text class="s" x="403" y="660">before detection</text><text class="s" x="403" y="675">dirty CH minutes</text>
   <rect class="box" x="537" y="620" width="136" height="64" rx="8"/>
   <text class="t" x="549" y="642">Retention</text><text class="s" x="549" y="660">every hour</text><text class="s" x="549" y="675">expire CH and PG</text>
   <rect class="box opt" x="683" y="620" width="136" height="64" rx="8"/>
@@ -87,12 +87,12 @@
   <!-- stores and external -->
   <rect class="store" x="1030" y="96" width="230" height="158" rx="10"/>
   <text class="t" x="1044" y="120">ClickHouse</text>
-  <text class="s" x="1044" y="142">log_records</text><text class="s" x="1044" y="158">spans, trace_index (MV)</text><text class="s" x="1044" y="174">metric_points</text><text class="s" x="1044" y="190">span_minutes (rollup)</text><text class="s" x="1044" y="206">span_minute_marks, done</text><text class="s" x="1044" y="226">ReplacingMergeTree, FINAL</text><text class="s" x="1044" y="242">weekly partitions</text>
+  <text class="s" x="1044" y="142">log_records, failure_events</text><text class="s" x="1044" y="158">spans, trace_index (MV)</text><text class="s" x="1044" y="174">metric_points</text><text class="s" x="1044" y="190">span_minutes (rollup)</text><text class="s" x="1044" y="206">span_minute_marks, done</text><text class="s" x="1044" y="226">dedup reads use FINAL</text><text class="s" x="1044" y="242">time-based partitions</text>
   <rect class="store" x="1030" y="300" width="230" height="200" rx="10"/>
   <text class="t" x="1044" y="324">PostgreSQL</text>
-  <text class="s" x="1044" y="346">users, sessions, audit</text><text class="s" x="1044" y="362">projects, environments</text><text class="s" x="1044" y="378">members, ingest_tokens</text><text class="s" x="1044" y="394">events (failure envelopes)</text><text class="s" x="1044" y="410">incidents, occurrences</text><text class="s" x="1044" y="426">webhook outbox, deliveries</text><text class="s" x="1044" y="442">replay executions</text><text class="s" x="1044" y="470">no healthy telemetry</text>
+  <text class="s" x="1044" y="346">users, sessions, audit</text><text class="s" x="1044" y="362">projects, environments</text><text class="s" x="1044" y="378">members, ingest_tokens</text><text class="s" x="1044" y="394">issues, incident evidence</text><text class="s" x="1044" y="410">incidents, occurrences</text><text class="s" x="1044" y="426">webhook outbox, deliveries</text><text class="s" x="1044" y="442">replay executions</text><text class="s" x="1044" y="470">no raw telemetry</text>
   <rect class="ext" x="1030" y="620" width="230" height="64" rx="8"/>
-  <text class="t" x="1044" y="642">Webhook and replay targets</text><text class="s" x="1044" y="660">HTTPS only, HMAC signed</text><text class="s" x="1044" y="675">private ranges blocked</text>
+  <text class="t" x="1044" y="642">Webhook and replay targets</text><text class="s" x="1044" y="660">webhook: HTTPS + HMAC</text><text class="s" x="1044" y="675">replay: allowlisted HTTP(S)</text>
 
   <!-- producers to receiver -->
   <path class="ln hot" d="M190,130 L245,132" marker-end="url(#ahh)"/>
@@ -111,7 +111,7 @@
   <path class="ln hot" d="M965,132 L1030,132" marker-end="url(#ahh)"/>
   <text class="lbl hot" x="975" y="124">insert</text>
   <path class="ln hot" d="M965,176 L1005,176 L1005,330 L1030,330" marker-end="url(#ahh)"/>
-  <text class="lbl hot" x="995" y="206" text-anchor="end">failures only</text>
+  <text class="lbl hot" x="995" y="206" text-anchor="end">failure metadata</text>
   <text class="lbl hot" x="995" y="219" text-anchor="end">one transaction</text>
 
   <!-- token cache -->
@@ -130,6 +130,8 @@
   <path class="ln" d="M190,482 L245,482" marker-start="url(#ah)" marker-end="url(#ah)"/>
   <text class="lbl" x="34" y="540">REST + JWT →</text>
   <text class="lbl" x="34" y="553">← JSON, SSE</text>
+  <text class="lbl" x="34" y="572">Live logs: REST / 5 s</text>
+  <text class="lbl" x="34" y="585">100 recent matches</text>
   <path class="ln" d="M405,482 L425,482" marker-end="url(#ah)"/>
   <path class="ln" d="M585,470 L605,470" marker-end="url(#ah)"/>
   <path class="ln" d="M585,506 L595,506 L595,548 L875,548 L875,524" marker-end="url(#ah)"/>

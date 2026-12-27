@@ -70,7 +70,7 @@ func TestTTLCacheIsSafeForConcurrentUse(t *testing.T) {
 	for worker := range 8 {
 		group.Go(func() {
 			for index := range 200 {
-				key := roleCacheKey("project", string(rune('a'+worker)))
+				key := "project:" + string(rune('a'+worker))
 				cache.put(index, now, key)
 				cache.get(key, now)
 				if index%10 == 0 {

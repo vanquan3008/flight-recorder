@@ -1,5 +1,6 @@
 SELECT
     toString(id) AS id,
+    series_id,
     metric_name,
     metric_unit,
     metric_type,

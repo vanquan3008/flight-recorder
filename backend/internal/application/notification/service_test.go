@@ -91,7 +91,7 @@ func TestDispatchSignsWithRawWebhookSecret(t *testing.T) {
 	observer := observerStub{outcomes: make(chan string, 1)}
 	service := NewService(deliveryStoreStub{}, slog.Default(), Config{Observer: observer})
 	service.client = testServer.Client()
-	service.dispatch(context.Background(), "delivery-1", notificationdomain.WebhookRecord{
+	service.dispatchWithAttempt(context.Background(), "delivery-1", 0, notificationdomain.WebhookRecord{
 		ID: "webhook-1", URL: testServer.URL, Secret: secret,
 	}, payload, "project-1")
 	select {
@@ -112,7 +112,7 @@ func TestDispatchRecordsNon2xxAsFailure(t *testing.T) {
 	store := &recordingStoreStub{called: make(chan struct{})}
 	service := NewService(store, slog.Default())
 	service.client = server.Client()
-	service.dispatch(context.Background(), "delivery-1", notificationdomain.WebhookRecord{
+	service.dispatchWithAttempt(context.Background(), "delivery-1", 0, notificationdomain.WebhookRecord{
 		ID: "webhook-1", URL: server.URL, Secret: "failure-secret-that-is-long",
 	}, []byte(`{"event":"incident.opened"}`), "project-1")
 	select {

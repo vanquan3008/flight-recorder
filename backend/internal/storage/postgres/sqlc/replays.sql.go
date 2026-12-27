@@ -62,7 +62,7 @@ const getReplayExecution = `-- name: GetReplayExecution :one
 SELECT execution.id, execution.incident_id, execution.target, execution.status,
        execution.started_at, execution.completed_at, execution.duration_ns, execution.http_status,
        COALESCE(execution.comparison, '{}'::jsonb)::jsonb AS comparison,
-       execution.created_by, execution.created_at
+       execution.created_by, execution.created_at, execution.command_hash
 FROM replay_executions AS execution
 JOIN incidents
   ON incidents.project_id = execution.project_id AND incidents.id = execution.incident_id
@@ -91,6 +91,7 @@ type GetReplayExecutionRow struct {
 	Comparison  []byte
 	CreatedBy   string
 	CreatedAt   time.Time
+	CommandHash string
 }
 
 func (q *Queries) GetReplayExecution(ctx context.Context, arg GetReplayExecutionParams) (GetReplayExecutionRow, error) {
@@ -113,6 +114,7 @@ func (q *Queries) GetReplayExecution(ctx context.Context, arg GetReplayExecution
 		&i.Comparison,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CommandHash,
 	)
 	return i, err
 }
@@ -121,7 +123,7 @@ const listReplayExecutions = `-- name: ListReplayExecutions :many
 SELECT execution.id, execution.incident_id, execution.target, execution.status,
        execution.started_at, execution.completed_at, execution.duration_ns, execution.http_status,
        COALESCE(execution.comparison, '{}'::jsonb)::jsonb AS comparison,
-       execution.created_by, execution.created_at
+       execution.created_by, execution.created_at, execution.command_hash
 FROM replay_executions AS execution
 JOIN incidents
   ON incidents.project_id = execution.project_id AND incidents.id = execution.incident_id
@@ -156,6 +158,7 @@ type ListReplayExecutionsRow struct {
 	Comparison  []byte
 	CreatedBy   string
 	CreatedAt   time.Time
+	CommandHash string
 }
 
 func (q *Queries) ListReplayExecutions(ctx context.Context, arg ListReplayExecutionsParams) ([]ListReplayExecutionsRow, error) {
@@ -186,6 +189,7 @@ func (q *Queries) ListReplayExecutions(ctx context.Context, arg ListReplayExecut
 			&i.Comparison,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.CommandHash,
 		); err != nil {
 			return nil, err
 		}
@@ -198,12 +202,13 @@ func (q *Queries) ListReplayExecutions(ctx context.Context, arg ListReplayExecut
 }
 
 const startReplayExecution = `-- name: StartReplayExecution :execrows
-INSERT INTO replay_executions (id, project_id, incident_id, target, status, started_at, created_by)
-SELECT $1, $2, incidents.id, $3, 'started', now(), $4
+INSERT INTO replay_executions (id, project_id, incident_id, target, status, started_at, created_by, command_hash)
+SELECT $1, $2, incidents.id, $3, 'started', now(), $4, $5
 FROM incidents
 WHERE incidents.project_id = $2
-  AND incidents.environment_id = $5
-  AND incidents.id = $6
+  AND incidents.environment_id = $6
+  AND incidents.id = $7
+ON CONFLICT (id) DO NOTHING
 `
 
 type StartReplayExecutionParams struct {
@@ -211,6 +216,7 @@ type StartReplayExecutionParams struct {
 	ProjectID     string
 	Target        string
 	CreatedBy     string
+	CommandHash   string
 	EnvironmentID string
 	IncidentID    string
 }
@@ -223,6 +229,7 @@ func (q *Queries) StartReplayExecution(ctx context.Context, arg StartReplayExecu
 		arg.ProjectID,
 		arg.Target,
 		arg.CreatedBy,
+		arg.CommandHash,
 		arg.EnvironmentID,
 		arg.IncidentID,
 	)

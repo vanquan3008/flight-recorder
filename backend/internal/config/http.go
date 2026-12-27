@@ -12,23 +12,24 @@ import (
 
 // HTTPConfig controls the management HTTP server and security policies.
 type HTTPConfig struct {
-	MetricsToken            string        `config:"metrics_token"`
-	Address                 string        `config:"address"`
-	AllowedOrigins          []string      `config:"allowed_origins"`
-	TrustedProxies          []string      `config:"trusted_proxies"`
-	MaxConcurrentQueries    int           `config:"max_concurrent_queries"`
-	MaxConcurrentLogQueries int           `config:"max_concurrent_log_queries"`
-	RequestTimeout          time.Duration `config:"request_timeout"`
-	ReadHeaderTimeout       time.Duration `config:"read_header_timeout"`
-	ReadTimeout             time.Duration `config:"read_timeout"`
-	WriteTimeout            time.Duration `config:"write_timeout"`
-	IdleTimeout             time.Duration `config:"idle_timeout"`
-	MaxHeaderBytes          int           `config:"max_header_bytes"`
-	ManagementMaxBodyBytes  int64         `config:"management_max_body_bytes"`
-	RateLimitRequests       int           `config:"rate_limit_requests"`
-	RateLimitWindow         time.Duration `config:"rate_limit_window"`
-	RateLimitAuthRequests   int           `config:"rate_limit_auth_requests"`
-	RateLimitReplayRequests int           `config:"rate_limit_replay_requests"`
+	MetricsToken                 string        `config:"metrics_token"`
+	Address                      string        `config:"address"`
+	AllowedOrigins               []string      `config:"allowed_origins"`
+	TrustedProxies               []string      `config:"trusted_proxies"`
+	MaxConcurrentQueries         int           `config:"max_concurrent_queries"`
+	MaxConcurrentLogQueries      int           `config:"max_concurrent_log_queries"`
+	MaxConcurrentMetadataQueries int           `config:"max_concurrent_metadata_queries"`
+	RequestTimeout               time.Duration `config:"request_timeout"`
+	ReadHeaderTimeout            time.Duration `config:"read_header_timeout"`
+	ReadTimeout                  time.Duration `config:"read_timeout"`
+	WriteTimeout                 time.Duration `config:"write_timeout"`
+	IdleTimeout                  time.Duration `config:"idle_timeout"`
+	MaxHeaderBytes               int           `config:"max_header_bytes"`
+	ManagementMaxBodyBytes       int64         `config:"management_max_body_bytes"`
+	RateLimitRequests            int           `config:"rate_limit_requests"`
+	RateLimitWindow              time.Duration `config:"rate_limit_window"`
+	RateLimitAuthRequests        int           `config:"rate_limit_auth_requests"`
+	RateLimitReplayRequests      int           `config:"rate_limit_replay_requests"`
 }
 
 // WithRequestDefaults fills request limits when the HTTP server is constructed with a partial config.
@@ -39,6 +40,9 @@ func (http HTTPConfig) WithRequestDefaults() HTTPConfig {
 	}
 	if http.MaxConcurrentLogQueries <= 0 {
 		http.MaxConcurrentLogQueries = defaults.MaxConcurrentLogQueries
+	}
+	if http.MaxConcurrentMetadataQueries <= 0 {
+		http.MaxConcurrentMetadataQueries = defaults.MaxConcurrentMetadataQueries
 	}
 	if http.RequestTimeout <= 0 {
 		http.RequestTimeout = defaults.RequestTimeout
@@ -92,6 +96,9 @@ func (http HTTPConfig) validateLimits(v *validator) {
 	}
 	if http.MaxConcurrentLogQueries <= 0 {
 		v.add("http.max_concurrent_log_queries", "must be positive")
+	}
+	if http.MaxConcurrentMetadataQueries <= 0 {
+		v.add("http.max_concurrent_metadata_queries", "must be positive")
 	}
 	if http.MaxHeaderBytes <= 0 {
 		v.add("http.max_header_bytes", "must be positive")

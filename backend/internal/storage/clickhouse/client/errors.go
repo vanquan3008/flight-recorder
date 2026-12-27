@@ -7,6 +7,8 @@ import (
 	"net"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/vanquan3008/tracepilot/internal/query"
 )
 
 var (
@@ -49,7 +51,11 @@ func safeError(ctx context.Context, err error, message string) error {
 	if errors.As(err, &exception) {
 		switch exception.Code {
 		case codeTooManyRows, codeTooManyBytes, codeTooManyRowsOrBytes:
-			return fmt.Errorf("%w: %w", ErrResultTooLarge, &ServerError{Code: exception.Code})
+			return fmt.Errorf("%w: %w: %w", query.ErrResourceLimit, ErrResultTooLarge, &ServerError{Code: exception.Code})
+		case 241: // MEMORY_LIMIT_EXCEEDED
+			return fmt.Errorf("%w: %w", query.ErrResourceLimit, &ServerError{Code: exception.Code})
+		case 159: // TIMEOUT_EXCEEDED
+			return fmt.Errorf("%w: %w", context.DeadlineExceeded, &ServerError{Code: exception.Code})
 		}
 		return fmt.Errorf("%s: %w", message, &ServerError{Code: exception.Code})
 	}

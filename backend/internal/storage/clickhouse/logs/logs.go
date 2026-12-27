@@ -59,8 +59,7 @@ func (store *Logs) ListLogs(ctx context.Context, projectID string, filter query.
 		return nil, false, err
 	}
 	where = append(where, inKeys(keys, parameters))
-	rows, err := store.client.Query(ctx, fmt.Sprintf(listLogsSQL, Columns, strings.Join(where, " AND ")), parameters,
-		client.Settings{"max_block_size": pageBlockRows, "preferred_block_size_bytes": 1 << 20})
+	rows, err := store.client.QueryPage(ctx, fmt.Sprintf(listLogsSQL, Columns, strings.Join(where, " AND ")), parameters, pageBlockRows)
 	if err != nil {
 		return nil, false, err
 	}

@@ -10,6 +10,8 @@ type TraceQueryFilters = {
   service?: string;
   operation?: string;
   status?: string;
+  /** key=value pairs that one matching span must carry. */
+  attributes?: string[];
   traceId?: string;
   minDuration?: string;
   maxDuration?: string;
@@ -27,12 +29,12 @@ export function useTracesQuery(
   const [pageSize, setPageSize] = useState(validInitialSize);
   const [pageIndex, setPageIndex] = useState(0);
 
-  const filterKey = `${filters.service || ""}|${filters.operation || ""}|${filters.status || ""}|${filters.traceId || ""}|${filters.minDuration || ""}|${filters.maxDuration || ""}|${filters.from}|${filters.to}|${pageSize}`;
+  const filterKey = `${filters.service || ""}|${filters.operation || ""}|${filters.status || ""}|${(filters.attributes ?? []).join("&")}|${filters.traceId || ""}|${filters.minDuration || ""}|${filters.maxDuration || ""}|${filters.from}|${filters.to}|${pageSize}`;
   useEffect(() => {
     setPageIndex(0);
   }, [filterKey]);
 
-  const path = `/api/v1/traces?${queryString({
+  const search = new URLSearchParams(queryString({
     service: filters.service || undefined,
     operation: filters.operation || undefined,
     status: filters.status || undefined,
@@ -42,7 +44,9 @@ export function useTracesQuery(
     from: filters.from,
     to: filters.to,
     limit: String(pageSize),
-  })}`;
+  }));
+  for (const attribute of filters.attributes ?? []) search.append("attribute", attribute);
+  const path = `/api/v1/traces?${search}`;
 
   const query = usePagedQuery<TraceSummary>(["traces"], path, credential);
   const pages = query.data?.pages ?? [];
