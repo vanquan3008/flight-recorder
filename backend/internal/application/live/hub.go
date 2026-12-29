@@ -101,6 +101,10 @@ func (hub *Hub) Broadcast(event Event) {
 	if hub.closed {
 		return
 	}
+	hub.broadcastLocked(event)
+}
+
+func (hub *Hub) broadcastLocked(event Event) {
 	for _, sub := range hub.subscribers {
 		if sub.receives(event.ProjectID, event.EnvironmentID) {
 			select {
@@ -127,10 +131,7 @@ func (hub *Hub) Broadcast(event Event) {
 	}
 }
 
-// watched reports whether a stream would receive the environment's events.
-func (hub *Hub) watched(projectID, environmentID string) bool {
-	hub.mutex.RLock()
-	defer hub.mutex.RUnlock()
+func (hub *Hub) watchedLocked(projectID, environmentID string) bool {
 	for _, sub := range hub.subscribers {
 		if sub.receives(projectID, environmentID) {
 			return true
@@ -139,33 +140,59 @@ func (hub *Hub) watched(projectID, environmentID string) bool {
 	return false
 }
 
+// hasWatched checks under a single read lock whether any event in the batch has a subscriber,
+// avoiding allocations and repeated lock acquisitions for unwatched batches.
+func (hub *Hub) hasWatched(events []telemetry.Event) bool {
+	hub.mutex.RLock()
+	defer hub.mutex.RUnlock()
+	if hub.closed || len(hub.subscribers) == 0 {
+		return false
+	}
+	var project, environment string
+	for index := range events {
+		if index == 0 || events[index].ProjectID != project || events[index].EnvironmentID != environment {
+			project, environment = events[index].ProjectID, events[index].EnvironmentID
+			if hub.watchedLocked(project, environment) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // BroadcastEvents converts and sends only what somebody watches: it runs for every stored batch,
 // before the batch is acknowledged, and usually nobody does.
 func (hub *Hub) BroadcastEvents(events []telemetry.Event) {
+	if len(events) == 0 || !hub.hasWatched(events) {
+		return
+	}
 	var project, environment string
 	var watched bool
-	for index, event := range events {
+	var outbound []Event
+	for index := range events {
+		event := events[index]
 		if index == 0 || event.ProjectID != project || event.EnvironmentID != environment {
 			project, environment = event.ProjectID, event.EnvironmentID
-			watched = hub.watched(project, environment)
+			hub.mutex.RLock()
+			watched = !hub.closed && hub.watchedLocked(project, environment)
+			hub.mutex.RUnlock()
 		}
 		if !watched {
 			continue
 		}
 		if event.Signal == telemetry.SignalLog || event.Type == telemetry.EventLog {
 			record, err := query.LogRecordOf(event)
-			if err != nil {
-				continue
+			if err == nil {
+				outbound = append(outbound, Event{
+					Type:          "log",
+					ProjectID:     event.ProjectID,
+					EnvironmentID: event.EnvironmentID,
+					Payload:       record,
+				})
 			}
-			hub.Broadcast(Event{
-				Type:          "log",
-				ProjectID:     event.ProjectID,
-				EnvironmentID: event.EnvironmentID,
-				Payload:       record,
-			})
 		}
 		if incident.Candidate(event) {
-			hub.Broadcast(Event{
+			outbound = append(outbound, Event{
 				Type:          "incident",
 				ProjectID:     event.ProjectID,
 				EnvironmentID: event.EnvironmentID,
@@ -181,6 +208,17 @@ func (hub *Hub) BroadcastEvents(events []telemetry.Event) {
 				},
 			})
 		}
+	}
+	if len(outbound) == 0 {
+		return
+	}
+	hub.mutex.RLock()
+	defer hub.mutex.RUnlock()
+	if hub.closed {
+		return
+	}
+	for _, event := range outbound {
+		hub.broadcastLocked(event)
 	}
 }
 

@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"sort"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
 	"github.com/vanquan3008/tracepilot/internal/config"
@@ -22,13 +25,19 @@ type scopeSource interface {
 const (
 	scopeCacheTTL = 30 * time.Second
 	// scopeCacheLimit bounds the cache; senders choose the environment text, so it must not grow without limit.
-	scopeCacheLimit = 1024
+	scopeCacheLimit    = 1024
+	scopeLookupTimeout = 5 * time.Second
 )
 
 type cachedScope struct {
 	scope    config.IngestionConfig
 	err      error
 	loadedAt time.Time
+}
+
+type scopeLoadResult struct {
+	scope config.IngestionConfig
+	stale bool
 }
 
 // scopeCatalog resolves and briefly caches ingestion scopes per project/environment.
@@ -38,9 +47,12 @@ type scopeCatalog struct {
 	now        func() time.Time
 	cacheTTL   time.Duration
 	cacheLimit int
+	flight     singleflight.Group
 
-	mu    sync.Mutex
-	cache map[string]cachedScope
+	mu           sync.RWMutex
+	cache        map[string]cachedScope
+	nextRevision uint64
+	revisions    map[string]uint64
 }
 
 func newScopeCatalog(base config.IngestionConfig, source scopeSource) *scopeCatalog {
@@ -51,6 +63,7 @@ func newScopeCatalog(base config.IngestionConfig, source scopeSource) *scopeCata
 		cacheTTL:   scopeCacheTTL,
 		cacheLimit: scopeCacheLimit,
 		cache:      make(map[string]cachedScope),
+		revisions:  make(map[string]uint64),
 	}
 }
 
@@ -80,27 +93,54 @@ func (catalog *scopeCatalog) Resolve(ctx context.Context, projectID, environment
 		return base, nil
 	}
 
-	// 2. Check TTL cache
 	key := projectID + "\x00" + environment
-	now := catalog.now()
-	catalog.mu.Lock()
-	entry, cached := catalog.cache[key]
-	catalog.mu.Unlock()
-	if cached && now.Sub(entry.loadedAt) < catalog.cacheTTL {
-		return entry.scope, entry.err
-	}
-
-	// 3. Load from database and cache hits or ErrUnknownEnvironment
-	scope, resolveError := catalog.load(ctx, projectID, environment)
-	if resolveError == nil || errors.Is(resolveError, ingestotlp.ErrUnknownEnvironment) {
-		catalog.mu.Lock()
-		if len(catalog.cache) >= catalog.cacheLimit {
-			catalog.evictLocked(now)
+	for ctx.Err() == nil {
+		// 2. Check TTL cache under read lock
+		now := catalog.now()
+		catalog.mu.RLock()
+		entry, cached := catalog.cache[key]
+		revision := catalog.revisions[projectID]
+		catalog.mu.RUnlock()
+		if cached && now.Sub(entry.loadedAt) < catalog.cacheTTL {
+			return entry.scope, entry.err
 		}
-		catalog.cache[key] = cachedScope{scope: scope, err: resolveError, loadedAt: now}
-		catalog.mu.Unlock()
+
+		// 3. Coalesce concurrent misses for the same key and avoid caching stale reads after invalidation.
+		lookup := catalog.flight.DoChan(key, func() (any, error) {
+			lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scopeLookupTimeout)
+			defer cancel()
+			loadedAt := catalog.now()
+			scope, resolveError := catalog.load(lookupCtx, projectID, environment)
+			if resolveError != nil && !errors.Is(resolveError, ingestotlp.ErrUnknownEnvironment) {
+				return scopeLoadResult{}, resolveError
+			}
+			catalog.mu.Lock()
+			stale := catalog.revisions[projectID] != revision
+			if !stale {
+				if len(catalog.cache) >= catalog.cacheLimit {
+					catalog.evictLocked(loadedAt)
+				}
+				catalog.cache[key] = cachedScope{scope: scope, err: resolveError, loadedAt: loadedAt}
+			}
+			catalog.mu.Unlock()
+			if stale {
+				return scopeLoadResult{stale: true}, nil
+			}
+			return scopeLoadResult{scope: scope}, resolveError
+		})
+		select {
+		case <-ctx.Done():
+			return config.IngestionConfig{}, ctx.Err()
+		case outcome := <-lookup:
+			if outcome.Err != nil {
+				return config.IngestionConfig{}, outcome.Err
+			}
+			if result := outcome.Val.(scopeLoadResult); !result.stale {
+				return result.scope, nil
+			}
+		}
 	}
-	return scope, resolveError
+	return config.IngestionConfig{}, ctx.Err()
 }
 
 func (catalog *scopeCatalog) evictLocked(now time.Time) {
@@ -112,13 +152,20 @@ func (catalog *scopeCatalog) evictLocked(now time.Time) {
 	if len(catalog.cache) < catalog.cacheLimit {
 		return
 	}
-	removed := 0
-	for k := range catalog.cache {
-		delete(catalog.cache, k)
-		removed++
-		if removed >= max(1, catalog.cacheLimit/4) {
-			break
-		}
+	type agedKey struct {
+		key      string
+		loadedAt time.Time
+	}
+	entries := make([]agedKey, 0, len(catalog.cache))
+	for k, entry := range catalog.cache {
+		entries = append(entries, agedKey{key: k, loadedAt: entry.loadedAt})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].loadedAt.Before(entries[j].loadedAt)
+	})
+	removeCount := min(len(entries), max(1, catalog.cacheLimit/4))
+	for i := range removeCount {
+		delete(catalog.cache, entries[i].key)
 	}
 }
 
@@ -130,13 +177,20 @@ func (catalog *scopeCatalog) ForgetProject(projectID string) {
 // ForgetEnvironments clears cached scope entries (including negative unknown-environment entries) for projectID.
 func (catalog *scopeCatalog) ForgetEnvironments(projectID string) {
 	prefix := projectID + "\x00"
+	var forgotten []string
 	catalog.mu.Lock()
+	catalog.nextRevision++
+	catalog.revisions[projectID] = catalog.nextRevision
 	for key := range catalog.cache {
 		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
 			delete(catalog.cache, key)
+			forgotten = append(forgotten, key)
 		}
 	}
 	catalog.mu.Unlock()
+	for _, key := range forgotten {
+		catalog.flight.Forget(key)
+	}
 }
 
 func (catalog *scopeCatalog) load(ctx context.Context, projectID, environment string) (config.IngestionConfig, error) {

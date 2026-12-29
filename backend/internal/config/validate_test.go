@@ -185,3 +185,27 @@ func TestValidateProductionRejectsSampleSecrets(t *testing.T) {
 		t.Fatalf("the sample secrets must keep working outside production: %v", err)
 	}
 }
+
+func TestValidateMaxRequestBytesZeroDoesNotMisreportMaxLogBodyBytes(t *testing.T) {
+	configuration := validConfig()
+	configuration.Ingestion.MaxRequestBytes = 0
+	configuration.Ingestion.MaxLogBodyBytes = 1024
+	err := configuration.Validate()
+	if err == nil {
+		t.Fatal("expected max_request_bytes=0 to fail")
+	}
+	if errText := err.Error(); !containsSubstring(errText, "ingestion.max_request_bytes") || containsSubstring(errText, "ingestion.max_log_body_bytes") {
+		t.Fatalf("unexpected validation error: %v", err)
+	}
+}
+
+func containsSubstring(text, substr string) bool {
+	return len(substr) == 0 || (len(text) >= len(substr) && func() bool {
+		for i := 0; i <= len(text)-len(substr); i++ {
+			if text[i:i+len(substr)] == substr {
+				return true
+			}
+		}
+		return false
+	}())
+}

@@ -262,3 +262,33 @@ func TestMetricsSplitStopsOnStorageFailure(t *testing.T) {
 		t.Fatalf("persisted=%d rejected=%d error=%v calls=%d queued=%d", n, rejected, err, calls, pipe.queued.Load())
 	}
 }
+
+func TestMetricsPipelineRetriesTransientFailureAndSkipsInvalid(t *testing.T) {
+	calls := 0
+	pipe := NewMetricsPipeline(MetricsPipelineConfig{QueueSize: 4, BatchSize: 4, Workers: 1, MaxRetries: 2},
+		func(context.Context, []telemetry.MetricDataPoint) error {
+			calls++
+			if calls < 3 {
+				return errors.New("transient clickhouse error")
+			}
+			return nil
+		})
+	pipe.Start()
+	persisted, rejected, err := pipe.SubmitMetrics(context.Background(), []telemetry.MetricDataPoint{{MetricName: "cpu"}})
+	if err != nil || persisted != 1 || rejected != 0 || calls != 3 {
+		t.Fatalf("transient retry: persisted=%d rejected=%d err=%v calls=%d", persisted, rejected, err, calls)
+	}
+	calls = 0
+	pipe2 := NewMetricsPipeline(MetricsPipelineConfig{QueueSize: 4, BatchSize: 4, Workers: 1, MaxRetries: 2},
+		func(context.Context, []telemetry.MetricDataPoint) error {
+			calls++
+			return telemetry.ErrInvalidEvent
+		})
+	pipe2.Start()
+	persisted, rejected, err = pipe2.SubmitMetrics(context.Background(), []telemetry.MetricDataPoint{{MetricName: "bad"}})
+	if err != nil || persisted != 0 || rejected != 1 || calls != 1 {
+		t.Fatalf("invalid must not retry: persisted=%d rejected=%d err=%v calls=%d", persisted, rejected, err, calls)
+	}
+	_ = pipe.Shutdown(context.Background())
+	_ = pipe2.Shutdown(context.Background())
+}

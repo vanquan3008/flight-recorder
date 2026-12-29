@@ -97,3 +97,31 @@ func TestReleasingTwiceDoesNotRaiseTheLimit(t *testing.T) {
 		t.Fatal("idle projects retained")
 	}
 }
+
+func TestCanceledWaiterReleasesWaiterState(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		budget := NewProjects(8)
+		release, ok := budget.TryAcquire("busy", 4)
+		if !ok {
+			t.Fatal("initial acquire failed")
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := budget.Acquire(ctx, "busy", 4)
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		budget.mu.Lock()
+		waiters := len(budget.waiters)
+		budget.mu.Unlock()
+		if waiters != 0 {
+			t.Fatalf("expected canceled waiter to be cleaned up, got %d", waiters)
+		}
+		release()
+	})
+}

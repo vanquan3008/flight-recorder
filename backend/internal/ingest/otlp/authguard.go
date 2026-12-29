@@ -66,7 +66,13 @@ func (guard *authGuard) knownBad(rawKey string) bool {
 	if guard == nil {
 		return false
 	}
-	digest := sha256.Sum256([]byte(rawKey))
+	return guard.knownBadDigest(sha256.Sum256([]byte(rawKey)))
+}
+
+func (guard *authGuard) knownBadDigest(digest [sha256.Size]byte) bool {
+	if guard == nil {
+		return false
+	}
 	guard.mu.Lock()
 	defer guard.mu.Unlock()
 	expires, found := guard.badKeys[digest]
@@ -76,6 +82,17 @@ func (guard *authGuard) knownBad(rawKey string) bool {
 // failed records one failed attempt. rememberKey is set when the key itself is
 // unknown; a valid key that merely lacks the ingest scope is not remembered.
 func (guard *authGuard) failed(client, rawKey string, rememberKey bool) {
+	if guard == nil {
+		return
+	}
+	var digest [sha256.Size]byte
+	if rememberKey {
+		digest = sha256.Sum256([]byte(rawKey))
+	}
+	guard.failedDigest(client, digest, rememberKey)
+}
+
+func (guard *authGuard) failedDigest(client string, digest [sha256.Size]byte, rememberKey bool) {
 	if guard == nil {
 		return
 	}
@@ -99,7 +116,7 @@ func (guard *authGuard) failed(client, rawKey string, rememberKey bool) {
 				return !now.Before(expires)
 			})
 		}
-		guard.badKeys[sha256.Sum256([]byte(rawKey))] = now.Add(badKeyTTL)
+		guard.badKeys[digest] = now.Add(badKeyTTL)
 	}
 }
 

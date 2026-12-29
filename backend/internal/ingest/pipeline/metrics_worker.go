@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/vanquan3008/tracepilot/internal/domain/telemetry"
 )
@@ -94,15 +95,38 @@ func (pipeline *MetricsPipeline) storePoints(ctx context.Context, points []telem
 	return metricResult{rejected: first.rejected + second.rejected, err: second.err}
 }
 
-// write stores points and counts them as they commit, even if their request fails elsewhere.
-func (pipeline *MetricsPipeline) write(ctx context.Context, points []telemetry.MetricDataPoint) error {
-	storeContext, cancel := context.WithTimeout(ctx, pipeline.batchTimeout)
-	defer cancel()
-	if storeError := pipeline.store(storeContext, points); storeError != nil {
-		return asUnavailable(ctx, storeError)
+// write stores points with bounded retry for transient failures and counts them as they commit,
+// even if their request fails elsewhere.
+func (pipeline *MetricsPipeline) write(ctx context.Context, points []telemetry.MetricDataPoint) (writeError error) {
+	startedAt := time.Now()
+	defer func() { pipeline.metrics.ObserveMetricsBatch(time.Since(startedAt), writeError != nil) }()
+	attempts := pipeline.maxRetries + 1
+	for attempt := range attempts {
+		if attempt > 0 {
+			retryDelay := time.NewTimer(retryBackoff(attempt - 1))
+			select {
+			case <-retryDelay.C:
+			case <-ctx.Done():
+				retryDelay.Stop()
+				return asUnavailable(ctx, ctx.Err())
+			}
+			pipeline.metrics.ObserveMetricsRetry()
+		}
+		if err := ctx.Err(); err != nil {
+			return asUnavailable(ctx, err)
+		}
+		storeContext, cancel := context.WithTimeout(ctx, pipeline.batchTimeout)
+		writeError = pipeline.store(storeContext, points)
+		cancel()
+		if writeError == nil {
+			pipeline.metrics.ObserveIngested("metrics", len(points))
+			return nil
+		}
+		if errors.Is(writeError, telemetry.ErrInvalidEvent) || ctx.Err() != nil {
+			return asUnavailable(ctx, writeError)
+		}
 	}
-	pipeline.metrics.ObserveIngested("metrics", len(points))
-	return nil
+	return asUnavailable(ctx, writeError)
 }
 
 // settle gives back everything a request reserved, then tells it what became of its points.
@@ -112,7 +136,7 @@ func (pipeline *MetricsPipeline) settle(batch metricBatch, result metricResult) 
 }
 
 func (pipeline *MetricsPipeline) release(batch metricBatch) {
-	pipeline.queued.Add(-int64(len(batch.points)))
+	pipeline.releasePoints(int64(len(batch.points)))
 	pipeline.byteBudget.Release(batch.bytes)
 	batch.releaseProject()
 }

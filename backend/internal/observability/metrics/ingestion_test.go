@@ -26,6 +26,10 @@ func TestIngestionAndOTLPMetrics(t *testing.T) {
 	registry.ObserveRetry()
 	registry.ObserveAdmissionTimeout()
 	registry.ObserveLiveDropped(4)
+	registry.AddMetricsQueueDepth(9)
+	registry.ObserveMetricsDropped(3)
+	registry.ObserveMetricsBatch(15*time.Millisecond, true)
+	registry.ObserveMetricsRetry()
 
 	body := scrape(t, registry)
 	for _, want := range []string{
@@ -45,6 +49,11 @@ func TestIngestionAndOTLPMetrics(t *testing.T) {
 		`tracepilot_ingestion_retries_total 1`,
 		`tracepilot_ingestion_admission_timeouts_total 1`,
 		`tracepilot_live_dropped_events_total 4`,
+		`tracepilot_metrics_queue_depth 9`,
+		`tracepilot_metrics_dropped_points_total 3`,
+		`tracepilot_metrics_batch_duration_seconds_count 1`,
+		`tracepilot_metrics_storage_errors_total 1`,
+		`tracepilot_metrics_ingestion_retries_total 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q:\n%s", want, body)
