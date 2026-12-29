@@ -123,3 +123,23 @@ func TestAStuckSharedCacheDelaysOnlyTheTokenItHolds(t *testing.T) {
 		t.Fatal("a token must be usable locally before it reaches the shared cache")
 	}
 }
+
+func TestInvalidatingAnotherTokenDoesNotStaleInFlightLookup(t *testing.T) {
+	source := &blockingTokenSource{started: make(chan struct{}), release: make(chan struct{})}
+	cache := NewCachedTokenSource(source, time.Minute, 16)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := cache.GetIngestToken(context.Background(), "tok-a")
+		done <- err
+	}()
+	<-source.started
+	cache.Invalidate("tok-b")
+	close(source.release)
+	if err := <-done; err != nil {
+		t.Fatalf("lookup failed: %v", err)
+	}
+	if calls := source.calls.Load(); calls != 1 {
+		t.Fatalf("invalidating tok-b forced tok-a to reload (%d calls)", calls)
+	}
+}

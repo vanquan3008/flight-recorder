@@ -26,6 +26,7 @@ type MetricsPipeline struct {
 	batchSize     int
 	batchTimeout  time.Duration
 	workers       int
+	maxRetries    int
 	metrics       *metrics.Registry
 	maxQueued     int64
 	waitGroup     sync.WaitGroup
@@ -45,6 +46,7 @@ type MetricsPipelineConfig struct {
 	BatchSize     int
 	BatchTimeout  time.Duration
 	Workers       int
+	MaxRetries    int
 	Metrics       *metrics.Registry
 }
 
@@ -87,6 +89,7 @@ func NewMetricsPipeline(cfg MetricsPipelineConfig, store MetricsStoreFunc) *Metr
 		batchSize:    cfg.BatchSize,
 		batchTimeout: cfg.BatchTimeout,
 		workers:      cfg.Workers,
+		maxRetries:   max(cfg.MaxRetries, 0),
 		metrics:      cfg.Metrics,
 		maxQueued:    int64(cfg.QueueSize) * int64(cfg.BatchSize),
 	}
@@ -181,13 +184,13 @@ func (pipeline *MetricsPipeline) admit(batch metricBatch) error {
 	}
 	releaseProject, allowed := pipeline.projectBytes.TryAcquire(batch.points[0].ProjectID, batch.bytes)
 	if !allowed {
-		pipeline.queued.Add(-int64(count))
+		pipeline.releasePoints(int64(count))
 		return pipeline.refuse(count, "project_bytes")
 	}
 	batch.releaseProject = releaseProject
 	if !pipeline.byteBudget.TryAcquire(batch.bytes) {
 		releaseProject()
-		pipeline.queued.Add(-int64(count))
+		pipeline.releasePoints(int64(count))
 		return pipeline.refuse(count, "queue_bytes")
 	}
 	if !pipeline.queue.push(batch) {
@@ -204,14 +207,21 @@ func (pipeline *MetricsPipeline) reservePoints(count int64) bool {
 			return false
 		}
 		if pipeline.queued.CompareAndSwap(queued, queued+count) {
+			pipeline.metrics.AddMetricsQueueDepth(count)
 			return true
 		}
 	}
 }
 
+func (pipeline *MetricsPipeline) releasePoints(count int64) {
+	pipeline.queued.Add(-count)
+	pipeline.metrics.AddMetricsQueueDepth(-count)
+}
+
 // refuse counts points turned away because the pipeline is full. Their sender retries them.
 func (pipeline *MetricsPipeline) refuse(count int, reason string) error {
 	pipeline.dropped.Add(int64(count))
+	pipeline.metrics.ObserveMetricsDropped(count)
 	return fmt.Errorf("%w: metrics %s", ErrOverloaded, reason)
 }
 

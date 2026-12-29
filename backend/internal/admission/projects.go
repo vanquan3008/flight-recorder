@@ -9,6 +9,11 @@ import (
 
 var errExceedsCapacity = errors.New("request exceeds project capacity")
 
+type projectWaiters struct {
+	changed chan struct{}
+	count   int
+}
+
 // Projects divides one capacity between projects, so that a busy one cannot starve the rest. It caps
 // each project's share only: the caller still guards the capacity itself.
 type Projects struct {
@@ -17,12 +22,17 @@ type Projects struct {
 
 	mu      sync.Mutex
 	used    map[string]int64
-	changed chan struct{} // closed and replaced whenever a share is released
+	waiters map[string]*projectWaiters // per-project signal to avoid waking unrelated projects
 }
 
 // NewProjects leaves half the shared capacity available to other projects.
 func NewProjects(capacity int64) *Projects {
-	return &Projects{limit: max(1, capacity/2), capacity: capacity, used: make(map[string]int64), changed: make(chan struct{})}
+	return &Projects{
+		limit:    max(1, capacity/2),
+		capacity: capacity,
+		used:     make(map[string]int64),
+		waiters:  make(map[string]*projectWaiters),
+	}
 }
 
 // Limit is the most a project can hold at once. Work without a project may use the whole capacity.
@@ -53,8 +63,10 @@ func (budget *Projects) tryAcquire(project string, weight int64) (func(), bool) 
 		if budget.used[project] == 0 {
 			delete(budget.used, project)
 		}
-		close(budget.changed)
-		budget.changed = make(chan struct{})
+		if waiter, found := budget.waiters[project]; found {
+			close(waiter.changed)
+			delete(budget.waiters, project)
+		}
 	}), true
 }
 
@@ -74,14 +86,27 @@ func (budget *Projects) Acquire(ctx context.Context, project string, weight int6
 		}
 		budget.mu.Lock()
 		release, allowed := budget.tryAcquire(project, weight)
-		changed := budget.changed
-		budget.mu.Unlock()
 		if allowed {
+			budget.mu.Unlock()
 			return release, nil
 		}
+		waiter, found := budget.waiters[project]
+		if !found {
+			waiter = &projectWaiters{changed: make(chan struct{})}
+			budget.waiters[project] = waiter
+		}
+		waiter.count++
+		changed := waiter.changed
+		budget.mu.Unlock()
 		select {
 		case <-changed:
 		case <-ctx.Done():
+			budget.mu.Lock()
+			waiter.count--
+			if waiter.count == 0 && budget.waiters[project] == waiter {
+				delete(budget.waiters, project)
+			}
+			budget.mu.Unlock()
 			return nil, ctx.Err()
 		}
 	}

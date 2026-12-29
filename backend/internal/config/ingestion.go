@@ -85,11 +85,11 @@ func (ingestion IngestionConfig) validateScope(validator *validator) {
 }
 
 func (ingestion IngestionConfig) validateLimits(validator *validator) {
-	if ingestion.MaxLogBodyBytes <= 0 || int64(ingestion.MaxLogBodyBytes) > ingestion.MaxRequestBytes {
-		validator.add("ingestion.max_log_body_bytes", "must be positive and <= max_request_bytes")
-	}
 	if ingestion.MaxRequestBytes <= 0 || ingestion.MaxRequestBytes > maxIngestionRequestBytes {
 		validator.add("ingestion.max_request_bytes", "must be between 1 and 67108864")
+	}
+	if ingestion.MaxLogBodyBytes <= 0 || (ingestion.MaxRequestBytes > 0 && int64(ingestion.MaxLogBodyBytes) > ingestion.MaxRequestBytes) {
+		validator.add("ingestion.max_log_body_bytes", "must be positive and <= max_request_bytes")
 	}
 	if ingestion.MaxRecordsPerRequest <= 0 || ingestion.MaxRecordsPerRequest > maxIngestionRecords {
 		validator.add("ingestion.max_records_per_request", "must be between 1 and 100000")

@@ -2,6 +2,7 @@ package otlp
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 
 	"github.com/vanquan3008/tracepilot/internal/auth"
@@ -50,28 +51,32 @@ func (receiver *Receiver) authorizeScope(ctx context.Context, rawKey, environmen
 	if retryAfter, blocked := receiver.guard.throttled(client); blocked {
 		return ctx, &throttledError{retryAfter: retryAfter}
 	}
-	if receiver.guard.knownBad(rawKey) {
-		receiver.guard.failed(client, rawKey, false)
-		return ctx, auth.ErrUnauthorized
+	var keyDigest [sha256.Size]byte
+	if receiver.guard != nil {
+		keyDigest = sha256.Sum256([]byte(rawKey))
+		if receiver.guard.knownBadDigest(keyDigest) {
+			receiver.guard.failedDigest(client, keyDigest, false)
+			return ctx, auth.ErrUnauthorized
+		}
 	}
 
 	// 2. Authenticate ingest token and check scope
 	principal, authError := receiver.authenticate(ctx, rawKey)
 	if authError != nil {
 		if errors.Is(authError, auth.ErrUnauthorized) {
-			receiver.guard.failed(client, rawKey, true)
+			receiver.guard.failedDigest(client, keyDigest, true)
 		}
 		return ctx, authError
 	}
 	if !principal.HasScope("ingest") {
-		receiver.guard.failed(client, rawKey, false)
+		receiver.guard.failedDigest(client, keyDigest, false)
 		return ctx, auth.ErrUnauthorized
 	}
 
 	// 3. Resolve target project/environment ingestion scope
 	if receiver.scopes == nil {
 		if principal.ProjectID != receiver.projectID {
-			receiver.guard.failed(client, rawKey, false)
+			receiver.guard.failedDigest(client, keyDigest, false)
 			return ctx, auth.ErrUnauthorized
 		}
 		return ctx, nil

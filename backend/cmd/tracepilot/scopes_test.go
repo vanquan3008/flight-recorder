@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,5 +213,58 @@ func TestScopeCatalogRespectsCustomCacheTTLAndLimit(t *testing.T) {
 	current = current.Add(2 * time.Second)
 	if _, err := catalog.Resolve(context.Background(), "alpha", "production"); err != nil || source.lookups == lookups {
 		t.Fatalf("expected cache miss after custom TTL expiry, lookups stayed %d, err=%v", source.lookups, err)
+	}
+}
+
+type blockingScopeSource struct {
+	calls   atomic.Int64
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (source *blockingScopeSource) GetProject(_ context.Context, id string) (auth.Project, error) {
+	source.calls.Add(1)
+	source.once.Do(func() { close(source.started) })
+	<-source.release
+	return auth.Project{ID: id, Slug: id, Name: id}, nil
+}
+
+func (source *blockingScopeSource) ListEnvironments(_ context.Context, projectID string) ([]auth.Environment, error) {
+	return []auth.Environment{{ID: projectID + "-prod", ProjectID: projectID, Name: "production"}}, nil
+}
+
+func (source *blockingScopeSource) ListScopes(context.Context) ([]auth.Scope, error) { return nil, nil }
+
+func TestScopeCatalogCoalescesConcurrentMisses(t *testing.T) {
+	source := &blockingScopeSource{started: make(chan struct{}), release: make(chan struct{})}
+	base := config.IngestionConfig{ProjectID: "default", EnvironmentID: "env-default", EnvironmentName: "development"}
+	catalog := newScopeCatalog(base, source)
+
+	const callers = 8
+	var wg sync.WaitGroup
+	wg.Add(callers)
+	errs := make(chan error, callers)
+	for range callers {
+		go func() {
+			defer wg.Done()
+			scope, err := catalog.Resolve(context.Background(), "alpha", "production")
+			if err == nil && scope.EnvironmentID != "alpha-prod" {
+				err = errors.New("unexpected environment ID")
+			}
+			errs <- err
+		}()
+	}
+	<-source.started
+	close(source.release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls := source.calls.Load(); calls != 1 {
+		t.Fatalf("expected concurrent misses to collapse to 1 lookup, got %d", calls)
 	}
 }

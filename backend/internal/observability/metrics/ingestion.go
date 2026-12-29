@@ -17,10 +17,15 @@ type ingestionMetrics struct {
 	batchDuration     prometheus.Histogram
 	storageErrors     prometheus.Counter
 	retries           prometheus.Counter
-	admissionTimeouts prometheus.Counter
-	otlpRequests      *prometheus.CounterVec
-	otlpDuration      *prometheus.HistogramVec
-	liveDropped       prometheus.Counter
+	admissionTimeouts    prometheus.Counter
+	otlpRequests         *prometheus.CounterVec
+	otlpDuration         *prometheus.HistogramVec
+	liveDropped          prometheus.Counter
+	metricsQueueDepth    prometheus.Gauge
+	metricsDropped       prometheus.Counter
+	metricsBatchDuration prometheus.Histogram
+	metricsStorageErrors prometheus.Counter
+	metricsRetries       prometheus.Counter
 }
 
 func newIngestionMetrics(registry prometheus.Registerer) ingestionMetrics {
@@ -87,12 +92,34 @@ func newIngestionMetrics(registry prometheus.Registerer) ingestionMetrics {
 			Name: "live_dropped_events_total",
 			Help: "Live preview events skipped for slow subscribers.",
 		}),
+		metricsQueueDepth: newGauge(metricSpec{
+			Name: "metrics_queue_depth",
+			Help: "Metric data points currently admitted to the bounded metrics pipeline.",
+		}),
+		metricsDropped: newCounter(metricSpec{
+			Name: "metrics_dropped_points_total",
+			Help: "Metric data points refused because the metrics pipeline was full.",
+		}),
+		metricsBatchDuration: newHistogram(metricSpec{
+			Name: "metrics_batch_duration_seconds",
+			Help: "Metrics batch commit latency in ClickHouse.",
+		}),
+		metricsStorageErrors: newCounter(metricSpec{
+			Name: "metrics_storage_errors_total",
+			Help: "Metrics batch persistence failures after bounded retries.",
+		}),
+		metricsRetries: newCounter(metricSpec{
+			Name: "metrics_ingestion_retries_total",
+			Help: "Retries attempted for failed metrics batch persistence.",
+		}),
 	}
 	registry.MustRegister(
 		group.ingestedRecords, group.rejectedRecords, group.retryableRecords, group.queueDepth,
 		group.inflightBytes, group.inflightEvents, group.shutdowns, group.batchDuration, group.storageErrors,
 		group.retries, group.admissionTimeouts, group.otlpRequests, group.otlpDuration,
 		group.liveDropped,
+		group.metricsQueueDepth, group.metricsDropped, group.metricsBatchDuration,
+		group.metricsStorageErrors, group.metricsRetries,
 	)
 	return group
 }
@@ -210,4 +237,34 @@ func (registry *Registry) ObserveLiveDropped(count int) {
 		return
 	}
 	observePositive(registry.ingestion.liveDropped, count)
+}
+
+func (registry *Registry) AddMetricsQueueDepth(delta int64) {
+	if registry != nil && registry.ingestion.metricsQueueDepth != nil {
+		registry.ingestion.metricsQueueDepth.Add(float64(delta))
+	}
+}
+
+func (registry *Registry) ObserveMetricsDropped(count int) {
+	if registry == nil || registry.ingestion.metricsDropped == nil {
+		return
+	}
+	observePositive(registry.ingestion.metricsDropped, count)
+}
+
+func (registry *Registry) ObserveMetricsBatch(duration time.Duration, failed bool) {
+	if registry == nil || registry.ingestion.metricsBatchDuration == nil {
+		return
+	}
+	observeDuration(registry.ingestion.metricsBatchDuration, duration)
+	if failed {
+		registry.ingestion.metricsStorageErrors.Inc()
+	}
+}
+
+func (registry *Registry) ObserveMetricsRetry() {
+	if registry == nil || registry.ingestion.metricsRetries == nil {
+		return
+	}
+	registry.ingestion.metricsRetries.Inc()
 }

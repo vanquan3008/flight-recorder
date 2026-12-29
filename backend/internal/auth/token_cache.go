@@ -46,11 +46,18 @@ type CachedTokenSource struct {
 	mu      sync.RWMutex
 	entries map[string]*list.Element // each holds a cachedToken
 	loads   *list.List               // the same elements, most recently loaded first
-	// revision counts invalidations: a lookup that began before one must not publish what it read.
+	// revision tracks the latest per-token invalidation generation so revoking one token does not
+	// force unrelated in-flight lookups to reload.
+	nextRevision uint64
+	// invalidated holds when each token was invalidated and its generation, for at least one TTL
+	// (and tokenLookupTimeout). Until then a copy from before may survive in the shared cache, so
+	// those tokens are read from the source alone.
+	invalidated map[string]tokenInvalidation
+}
+
+type tokenInvalidation struct {
+	at       time.Time
 	revision uint64
-	// invalidated holds when each token was invalidated, for one TTL. Until then a copy from before
-	// may survive in the shared cache, so those tokens are read from the source alone.
-	invalidated map[string]time.Time
 }
 
 // cachedToken is the outcome of one lookup: a token, or ErrIngestTokenNotFound.
@@ -90,7 +97,7 @@ func NewCachedTokenSource(source IngestTokenSource, ttl time.Duration, limit int
 		now:         time.Now,
 		entries:     make(map[string]*list.Element),
 		loads:       list.New(),
-		invalidated: make(map[string]time.Time),
+		invalidated: make(map[string]tokenInvalidation),
 	}
 }
 
@@ -141,16 +148,17 @@ func (cache *CachedTokenSource) GetIngestToken(ctx context.Context, tokenID stri
 func (cache *CachedTokenSource) Invalidate(tokenID string) {
 	cache.mu.Lock()
 	now := cache.now()
-	cache.revision++
+	cache.nextRevision++
+	retention := max(cache.ttl, tokenLookupTimeout)
 	if element, found := cache.entries[tokenID]; found {
 		cache.removeLocked(element)
 	}
-	for id, at := range cache.invalidated {
-		if now.Sub(at) >= cache.ttl {
+	for id, entry := range cache.invalidated {
+		if now.Sub(entry.at) >= retention {
 			delete(cache.invalidated, id)
 		}
 	}
-	cache.invalidated[tokenID] = now
+	cache.invalidated[tokenID] = tokenInvalidation{at: now, revision: cache.nextRevision}
 	cache.mu.Unlock()
 
 	cache.flight.Forget(tokenID)
@@ -233,31 +241,32 @@ func (cache *CachedTokenSource) storeShared(ctx context.Context, loaded cachedTo
 	}
 }
 
-// lookup returns the local copy of a token, whether it is fresh, and the current revision.
+// lookup returns the local copy of a token, whether it is fresh, and that token's invalidation revision.
 func (cache *CachedTokenSource) lookup(tokenID string) (cachedToken, bool, uint64) {
 	now := cache.now()
 	cache.mu.RLock()
 	defer cache.mu.RUnlock()
+	revision := cache.invalidated[tokenID].revision
 	element, found := cache.entries[tokenID]
 	if !found {
-		return cachedToken{}, false, cache.revision
+		return cachedToken{}, false, revision
 	}
 	cached := element.Value.(cachedToken)
-	return cached, now.Sub(cached.loadedAt) < cache.ttl, cache.revision
+	return cached, now.Sub(cached.loadedAt) < cache.ttl, revision
 }
 
 func (cache *CachedTokenSource) recentlyInvalidated(tokenID string, now time.Time) bool {
 	cache.mu.RLock()
 	defer cache.mu.RUnlock()
-	at, found := cache.invalidated[tokenID]
-	return found && now.Sub(at) < cache.ttl
+	entry, found := cache.invalidated[tokenID]
+	return found && now.Sub(entry.at) < cache.ttl
 }
 
-// publish keeps a looked-up token, unless an invalidation happened since revision.
+// publish keeps a looked-up token, unless that token was invalidated since revision.
 func (cache *CachedTokenSource) publish(loaded cachedToken, revision uint64) bool {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	if cache.revision != revision {
+	if cache.invalidated[loaded.id].revision != revision {
 		return false
 	}
 	if element, found := cache.entries[loaded.id]; found {

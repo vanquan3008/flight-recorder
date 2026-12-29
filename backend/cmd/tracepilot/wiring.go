@@ -31,6 +31,7 @@ func buildMetricsPipeline(
 			BatchSize:     cfg.Queue.BatchSize,
 			BatchTimeout:  cfg.Queue.BatchTimeout,
 			Workers:       cfg.Queue.Workers,
+			MaxRetries:    2,
 			Metrics:       selfMetrics,
 		},
 		storeMetricsByScope(catalog, storeMetrics),

@@ -27,9 +27,12 @@ func New(configuration config.IngestionConfig) *Normalizer {
 	if configuration.MaxLogBodyBytes <= 0 {
 		configuration.MaxLogBodyBytes = configuration.MaxAttributeValueBytes
 	}
-	redactedKeys := make(map[string]struct{}, len(configuration.RedactedKeys))
-	for _, key := range configuration.RedactedKeys {
-		redactedKeys[strings.ToLower(strings.TrimSpace(key))] = struct{}{}
+	var redactedKeys map[string]struct{}
+	if len(configuration.RedactedKeys) > 0 {
+		redactedKeys = make(map[string]struct{}, len(configuration.RedactedKeys))
+		for _, key := range configuration.RedactedKeys {
+			redactedKeys[strings.ToLower(strings.TrimSpace(key))] = struct{}{}
+		}
 	}
 	return &Normalizer{configuration: configuration, redactedKeys: redactedKeys}
 }
